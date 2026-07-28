@@ -11,9 +11,9 @@ That engine is what this project is.
 
 ## Status
 
-Early. `packages/core` (the domain engine) and `packages/schemas` (the shared
-validation contracts) are implemented and tested. The API, the mobile app and
-the tag tooling are next.
+The engine, the validation contracts and the API are implemented and tested. You
+can already write tags, tap them and get correct progress back. Reminders and the
+mobile app are next.
 
 ## Documentation
 
@@ -27,10 +27,14 @@ the tag tooling are next.
 ```
 packages/core      pure domain engine — no I/O, no ambient clock
 packages/schemas   shared validation contracts (zod) + generated JSON Schema
-apps/api           backend + scheduler (next)
+apps/api           Hono + SQLite: ingest, windows, progress
 apps/mobile        Expo app, Android first (next)
 profiles/          declarative account seeds; only example.json is tracked
 ```
+
+Storage is SQLite for now. Every instant is stored as epoch milliseconds and all
+SQL lives in the service layer, so moving to Postgres is a schema swap rather
+than a rewrite.
 
 ## Design rules
 
@@ -49,9 +53,33 @@ profiles/          declarative account seeds; only example.json is tracked
 
 ```bash
 pnpm install
-pnpm test        # 97 tests
+pnpm test        # 116 tests
 pnpm typecheck
 pnpm build
+```
+
+Requires Node 20+ and pnpm.
+
+### Running it
+
+Copy a profile, seed an account, start the API:
+
+```bash
+cp profiles/example.json profiles/mine.json   # edit to taste — gitignored
+cd apps/api
+cp .env.example .env
+pnpm seed ../../profiles/mine.json "My phone"
+pnpm dev
+```
+
+The seed prints a device token (once) and a tag id per habit. Write
+`https://<host>/t/<tag id>` to a sticker, then a tap is:
+
+```bash
+curl -X POST http://localhost:8787/v1/events \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"client_event_id":"'"$(uuidgen)"'","tag_id":"<tag id>","source":"nfc"}'
 ```
 
 Regenerate the profile JSON Schema after changing the zod definitions:
@@ -59,8 +87,6 @@ Regenerate the profile JSON Schema after changing the zod definitions:
 ```bash
 pnpm --filter @nfc-tags/schemas emit:json-schema
 ```
-
-Requires Node 20+ and pnpm.
 
 ## License
 
