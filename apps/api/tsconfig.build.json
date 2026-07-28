@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    // See packages/schemas/tsconfig.build.json: development resolves workspace
+    // packages to their sources, the build resolves them to their built types.
+    "paths": {}
+  },
+  "include": ["src/**/*"]
+}

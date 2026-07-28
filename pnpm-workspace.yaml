@@ -3,5 +3,7 @@ packages:
   - apps/*
 
 # esbuild ships a platform binary that its install script unpacks; vitest needs it.
+# better-sqlite3 is a native addon and fetches or compiles its binding.
 allowBuilds:
   esbuild: true
+  better-sqlite3: true
