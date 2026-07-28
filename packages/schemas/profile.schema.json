@@ -66,7 +66,8 @@
               "deadline",
               "fixed_times",
               "limit",
-              "periodic"
+              "periodic",
+              "quota"
             ]
           },
           "unit": {
@@ -229,6 +230,68 @@
                   "kind",
                   "every_days"
                 ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "quota"
+                  },
+                  "period": {
+                    "type": "string",
+                    "enum": [
+                      "week",
+                      "month"
+                    ]
+                  },
+                  "target_count": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  },
+                  "week_starts_on": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "const": 1
+                      },
+                      {
+                        "type": "number",
+                        "const": 2
+                      },
+                      {
+                        "type": "number",
+                        "const": 3
+                      },
+                      {
+                        "type": "number",
+                        "const": 4
+                      },
+                      {
+                        "type": "number",
+                        "const": 5
+                      },
+                      {
+                        "type": "number",
+                        "const": 6
+                      },
+                      {
+                        "type": "number",
+                        "const": 7
+                      }
+                    ]
+                  },
+                  "preferred_time": {
+                    "type": "string",
+                    "pattern": "^(?:(?:[01]?\\d|2[0-3]):[0-5]\\d|24:00)$"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "period",
+                  "target_count"
+                ]
               }
             ]
           },
@@ -236,6 +299,9 @@
             "type": "object",
             "properties": {
               "offsets_minutes": {
+                "default": [
+                  0
+                ],
                 "minItems": 1,
                 "maxItems": 6,
                 "type": "array",
@@ -266,10 +332,7 @@
                 "minimum": 1,
                 "maximum": 20
               }
-            },
-            "required": [
-              "offsets_minutes"
-            ]
+            }
           },
           "dedupe_seconds": {
             "default": 60,

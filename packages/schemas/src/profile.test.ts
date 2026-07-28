@@ -104,6 +104,43 @@ describe('cross-field habit rules', () => {
   });
 });
 
+describe('quota habits', () => {
+  const gym: HabitDefinitionInput = {
+    key: 'gym',
+    name: 'Gym',
+    type: 'quota',
+    unit: 'sessions',
+    step_value: 1,
+    schedule: { kind: 'quota', period: 'week', target_count: 3 },
+  };
+
+  it('accepts a weekly target', () => {
+    expect(habitDefinitionSchema.safeParse(gym).success).toBe(true);
+  });
+
+  it('defaults reminder offsets, since cadence comes from the period', () => {
+    const parsed = habitDefinitionSchema.parse({
+      ...gym,
+      reminders: { max_per_day: 1 },
+    });
+    expect(parsed.reminders?.offsets_minutes).toEqual([0]);
+  });
+
+  it('rejects a target that does not fit in the period', () => {
+    const result = habitDefinitionSchema.safeParse({
+      ...gym,
+      schedule: { kind: 'quota', period: 'week', target_count: 8 },
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.message).toContain('not enough days');
+  });
+
+  it('rejects a quota schedule on a non-quota habit', () => {
+    const result = habitDefinitionSchema.safeParse({ ...gym, type: 'count' });
+    expect(result.success).toBe(false);
+  });
+});
+
 describe('profile consistency', () => {
   it('rejects duplicate habit keys', () => {
     const result = profileSchema.safeParse(profile({ habits: [hydration(), hydration()] }));

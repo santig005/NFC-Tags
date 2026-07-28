@@ -9,7 +9,14 @@
 import { z } from 'zod';
 import { localTimeSchema, slugSchema, weekdaySchema } from './common.js';
 
-export const habitTypeSchema = z.enum(['count', 'deadline', 'fixed_times', 'limit', 'periodic']);
+export const habitTypeSchema = z.enum([
+  'count',
+  'deadline',
+  'fixed_times',
+  'limit',
+  'periodic',
+  'quota',
+]);
 
 export const eventSourceSchema = z.enum([
   'nfc',
@@ -50,11 +57,22 @@ export const scheduleSchema = z.discriminatedUnion('kind', [
     every_days: z.number().int().min(1).max(365),
     preferred_time: localTimeSchema.optional(),
   }),
+  z.object({
+    kind: z.literal('quota'),
+    period: z.enum(['week', 'month']),
+    target_count: z.number().int().min(1).max(100),
+    week_starts_on: weekdaySchema.optional(),
+    preferred_time: localTimeSchema.optional(),
+  }),
 ]);
 
 export const reminderConfigSchema = z.object({
-  /** Minutes relative to `due_at`; negative fires before, positive after. */
-  offsets_minutes: z.array(z.number().int().min(-1440).max(1440)).min(1).max(6),
+  /**
+   * Minutes relative to `due_at`; negative fires before, positive after.
+   * Ignored by `quota` habits, whose cadence comes from how much of the period
+   * is left — so the default is simply "at the deadline".
+   */
+  offsets_minutes: z.array(z.number().int().min(-1440).max(1440)).min(1).max(6).default([0]),
   max_per_window: z.number().int().min(0).max(10).optional(),
   max_per_day: z.number().int().min(0).max(50).optional(),
   respect_quiet_hours: z.boolean().optional(),
@@ -73,6 +91,7 @@ export const SCHEDULE_KIND_BY_HABIT_TYPE = {
   fixed_times: 'fixed_times',
   limit: 'limit',
   periodic: 'periodic',
+  quota: 'quota',
 } as const satisfies Record<z.infer<typeof habitTypeSchema>, z.infer<typeof scheduleSchema>['kind']>;
 
 export const habitDefinitionSchema = z
@@ -140,6 +159,17 @@ export const habitDefinitionSchema = z
         path: ['schedule', 'due_at'],
         message: 'A deadline cannot be due the moment it opens',
       });
+    }
+
+    if (habit.schedule.kind === 'quota') {
+      const maxPerPeriod = habit.schedule.period === 'week' ? 7 : 31;
+      if (habit.schedule.target_count > maxPerPeriod) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['schedule', 'target_count'],
+          message: `A ${habit.schedule.period}ly quota cannot exceed ${maxPerPeriod} — there are not enough days`,
+        });
+      }
     }
 
     if (habit.schedule.kind === 'fixed_times') {
