@@ -42,7 +42,31 @@
       "unit": "sessions",
       "step_value": 1,
       "schedule": { "kind": "quota", "period": "week", "target_count": 3, "preferred_time": "18:00" },
-      "reminders": { "max_per_day": 1 }
+      "reminders": { "at": ["05:30"], "max_per_day": 1 }
+    },
+    {
+      "key": "reading",
+      "name": "Read for five minutes",
+      "icon": "📖",
+      "type": "deadline",
+      "schedule": { "kind": "deadline", "opens_at": "06:00", "due_at": "23:59" },
+      "reminders": { "at": ["20:00"], "max_per_window": 1 }
+    },
+    {
+      "key": "tidy",
+      "name": "Tidy one space",
+      "icon": "🧹",
+      "type": "deadline",
+      "schedule": { "kind": "deadline", "opens_at": "06:00", "due_at": "23:59" },
+      "reminders": { "at": ["20:00"], "max_per_window": 1 }
+    },
+    {
+      "key": "journal",
+      "name": "Journal",
+      "icon": "📓",
+      "type": "deadline",
+      "schedule": { "kind": "deadline", "opens_at": "06:00", "due_at": "23:59" },
+      "reminders": { "at": ["20:00"], "max_per_window": 1 }
     }
   ],
   "tags": []
