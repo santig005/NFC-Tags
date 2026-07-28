@@ -67,7 +67,11 @@ export function buildQuotaMessage(options: BuildQuotaMessageOptions): string {
     case 'lost':
       return `${headline} · not reachable this ${period}`;
     case 'critical':
-      return `${headline} · ${plural(pace.days_remaining, 'day')} left, go today`;
+      // "Go today" is wrong advice on a day the habit cannot happen — a
+      // weekend-only commitment read on a Wednesday needs the other wording.
+      return pace.available_today
+        ? `${headline} · ${plural(pace.days_remaining, 'day')} left, go today`
+        : `${headline} · ${plural(pace.days_remaining, 'day')} left, every one counts`;
     case 'tight':
     case 'relaxed':
       return `${headline} · ${plural(pace.days_remaining, 'day')} left`;

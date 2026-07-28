@@ -6,7 +6,12 @@ export { applyEvent } from './apply/applyEvent.js';
 export type { ApplyEventOptions } from './apply/applyEvent.js';
 export { computeProgress } from './progress.js';
 export type { ComputeProgressOptions } from './progress.js';
-export { computeQuotaPace, quotaNudgeIntervalDays, isCurrentPeriod } from './quota.js';
+export {
+  computeQuotaPace,
+  quotaNudgeIntervalDays,
+  isCurrentPeriod,
+  appliesOnDate,
+} from './quota.js';
 export type { QuotaPace, QuotaUrgency, ComputeQuotaPaceOptions } from './quota.js';
 export { evaluateAchievements } from './achievements.js';
 export type {

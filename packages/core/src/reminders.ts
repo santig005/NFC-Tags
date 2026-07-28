@@ -16,7 +16,12 @@
 
 import type { Habit, HabitWindow, Instant, LocalDate, LocalTime, ReminderConfig } from './types.js';
 import { DAY_MS, MINUTE_MS, isWithinLocalRange, minutesOfDay, toInstant } from './time.js';
-import { computeQuotaPace, isCurrentPeriod, quotaNudgeIntervalDays } from './quota.js';
+import {
+  appliesOnDate,
+  computeQuotaPace,
+  isCurrentPeriod,
+  quotaNudgeIntervalDays,
+} from './quota.js';
 
 export type ReminderReason = 'due_soon' | 'overdue' | 'quota_pace';
 
@@ -163,6 +168,10 @@ function quotaNudge(
 
   const window = windows.find((candidate) => isCurrentPeriod(habit, candidate, today));
   if (!window || window.status !== 'pending') return null;
+
+  // Nudging on a day the habit cannot happen is pure noise: there is nothing
+  // the user could do about it today.
+  if (!appliesOnDate(habit, today)) return null;
 
   const pace = computeQuotaPace({ habit, window, today });
   if (!pace) return null;

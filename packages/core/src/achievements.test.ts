@@ -129,6 +129,7 @@ describe('quota', () => {
         sessions_remaining: 0,
         days_remaining: 3,
         slack: 3,
+        available_today: true,
         urgency: 'complete',
       },
     });
@@ -154,6 +155,7 @@ describe('quota', () => {
         sessions_remaining: 2,
         days_remaining: 3,
         slack: 1,
+        available_today: true,
         urgency: 'tight',
       },
     });

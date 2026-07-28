@@ -12,7 +12,7 @@
  */
 
 import type { Habit, HabitWindow, LocalDate } from './types.js';
-import { daysBetween } from './time.js';
+import { addDays, weekdayOf } from './time.js';
 import { periodEndDate, windowDateFor } from './windows/generate.js';
 
 export type QuotaUrgency = 'complete' | 'relaxed' | 'tight' | 'critical' | 'lost';
@@ -25,6 +25,8 @@ export interface QuotaPace {
   days_remaining: number;
   /** Spare days: how much room there is to skip a day. */
   slack: number;
+  /** Whether today is one of the days this habit may happen on. */
+  available_today: boolean;
   urgency: QuotaUrgency;
 }
 
@@ -47,8 +49,11 @@ export function computeQuotaPace(options: ComputeQuotaPaceOptions): QuotaPace | 
   // window must report zero days left rather than borrow the current period's.
   const periodStart = window.local_date;
   const periodEnd = periodEndDate(habit, periodStart);
-  const daysRemaining = Math.max(0, daysBetween(today, periodEnd));
 
+  // Only days the habit may actually happen on count. A weekend-only call to
+  // family has two chances left on a Wednesday, not five, and pretending
+  // otherwise would report comfortable slack right up until it is too late.
+  const daysRemaining = countApplicableDays(habit, today, periodEnd);
   const slack = daysRemaining - sessionsRemaining;
 
   return {
@@ -57,6 +62,7 @@ export function computeQuotaPace(options: ComputeQuotaPaceOptions): QuotaPace | 
     sessions_remaining: sessionsRemaining,
     days_remaining: daysRemaining,
     slack,
+    available_today: appliesOnDate(habit, today),
     urgency: classify(sessionsRemaining, daysRemaining, slack),
   };
 }
@@ -90,4 +96,29 @@ export function quotaNudgeIntervalDays(urgency: QuotaUrgency): number | null {
 /** True when `today` still belongs to the window's period. */
 export function isCurrentPeriod(habit: Habit, window: HabitWindow, today: LocalDate): boolean {
   return windowDateFor(habit, today) === window.local_date;
+}
+
+/** Whether the habit may happen on this date at all. */
+export function appliesOnDate(habit: Habit, date: LocalDate): boolean {
+  return !habit.days_of_week || habit.days_of_week.includes(weekdayOf(date));
+}
+
+/**
+ * Days in `[from, toExclusive)` the habit may happen on.
+ *
+ * A quota's `days_of_week` does not remove the period's window — that would
+ * erase the whole week's target on a Wednesday. It constrains which days are
+ * *opportunities*, which is what pacing has to be measured against.
+ */
+function countApplicableDays(habit: Habit, from: LocalDate, toExclusive: LocalDate): number {
+  let total = 0;
+  let cursor = from;
+
+  // Bounded by a month at most, so walking dates is cheaper than being clever.
+  while (cursor < toExclusive) {
+    if (appliesOnDate(habit, cursor)) total += 1;
+    cursor = addDays(cursor, 1);
+  }
+
+  return total;
 }
