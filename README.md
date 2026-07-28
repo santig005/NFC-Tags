@@ -11,8 +11,9 @@ That engine is what this project is.
 
 ## Status
 
-Early. `packages/core` — the domain engine — is implemented and tested. The API,
-the mobile app and the tag tooling are next.
+Early. `packages/core` (the domain engine) and `packages/schemas` (the shared
+validation contracts) are implemented and tested. The API, the mobile app and
+the tag tooling are next.
 
 ## Documentation
 
@@ -25,7 +26,7 @@ the mobile app and the tag tooling are next.
 
 ```
 packages/core      pure domain engine — no I/O, no ambient clock
-packages/schemas   shared validation contracts (next)
+packages/schemas   shared validation contracts (zod) + generated JSON Schema
 apps/api           backend + scheduler (next)
 apps/mobile        Expo app, Android first (next)
 profiles/          declarative account seeds; only example.json is tracked
@@ -48,9 +49,15 @@ profiles/          declarative account seeds; only example.json is tracked
 
 ```bash
 pnpm install
-pnpm test        # 63 tests across the engine
+pnpm test        # 97 tests
 pnpm typecheck
 pnpm build
+```
+
+Regenerate the profile JSON Schema after changing the zod definitions:
+
+```bash
+pnpm --filter @nfc-tags/schemas emit:json-schema
 ```
 
 Requires Node 20+ and pnpm.
