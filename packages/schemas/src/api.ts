@@ -52,6 +52,12 @@ export const habitSummarySchema = z.object({
   color: z.string().optional(),
 });
 
+export const achievementSchema = z.object({
+  code: z.enum(['first_log', 'goal_met', 'streak', 'personal_best', 'comeback', 'quota_complete']),
+  title: z.string(),
+  detail: z.string(),
+});
+
 export const logEventResponseSchema = z.object({
   status: eventOutcomeSchema,
   habit: habitSummarySchema.optional(),
@@ -59,6 +65,11 @@ export const logEventResponseSchema = z.object({
   /** Always present, always displayable as-is. */
   message: z.string(),
   streak_days: z.number().int().min(0).optional(),
+  /**
+   * Anything newly earned by this tap, so the phone can show it in the same
+   * toast without a second round trip.
+   */
+  unlocked: z.array(achievementSchema).default([]),
   /** Set when `status` is `rejected` or `duplicate`, for debugging. */
   reason: z.string().optional(),
 });
@@ -92,6 +103,7 @@ export const bindTagRequestSchema = z.object({
 export type LogEventRequest = z.infer<typeof logEventRequestSchema>;
 export type LogEventRequestInput = z.input<typeof logEventRequestSchema>;
 export type LogEventResponse = z.infer<typeof logEventResponseSchema>;
+export type AchievementPayload = z.infer<typeof achievementSchema>;
 export type LogEventBatchRequest = z.infer<typeof logEventBatchRequestSchema>;
 export type ProgressPayload = z.infer<typeof progressSchema>;
 export type TodayResponse = z.infer<typeof todayResponseSchema>;

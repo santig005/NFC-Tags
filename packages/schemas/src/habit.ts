@@ -68,6 +68,12 @@ export const scheduleSchema = z.discriminatedUnion('kind', [
 
 export const reminderConfigSchema = z.object({
   /**
+   * Wall-clock times to nudge at while the window is still pending — the
+   * natural way to say "remind me at 20:00 if I have not done it yet". When
+   * present it replaces `offsets_minutes` entirely.
+   */
+  at: z.array(localTimeSchema).min(1).max(6).optional(),
+  /**
    * Minutes relative to `due_at`; negative fires before, positive after.
    * Ignored by `quota` habits, whose cadence comes from how much of the period
    * is left — so the default is simply "at the deadline".
