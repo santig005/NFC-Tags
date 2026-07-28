@@ -17,6 +17,7 @@ import type {
   EventSource,
   HabitType,
   ReminderConfig,
+  ReminderReason,
   Schedule,
   Weekday,
   WindowStatus,
@@ -169,6 +170,39 @@ export const events = sqliteTable(
     // Idempotency, enforced by the database rather than by a race-prone read.
     uniqueIndex('events_user_client_idx').on(table.userId, table.clientEventId),
     index('events_habit_time_idx').on(table.habitId, table.occurredAt),
+  ],
+);
+
+/**
+ * Delivery log. It is not just an audit trail — it is the state the reminder
+ * engine reads back: how many went out today, when the last quota nudge was,
+ * and how many in a row were ignored.
+ */
+export const reminders = sqliteTable(
+  'reminders',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    habitId: text('habit_id')
+      .notNull()
+      .references(() => habits.id),
+    windowId: text('window_id')
+      .notNull()
+      .references(() => windows.id),
+    sentAt: integer('sent_at').notNull(),
+    /** The user's local date when it was sent, for the per-day cap. */
+    localDate: text('local_date').notNull(),
+    reason: text('reason').$type<ReminderReason>().notNull(),
+    urgency: text('urgency').$type<'normal' | 'high'>().notNull(),
+    /** Set when an event arrives afterwards. Still null means it was ignored. */
+    acknowledgedAt: integer('acknowledged_at'),
+    delivered: integer('delivered', { mode: 'boolean' }).notNull().default(false),
+  },
+  (table) => [
+    index('reminders_habit_sent_idx').on(table.habitId, table.sentAt),
+    index('reminders_user_date_idx').on(table.userId, table.localDate),
   ],
 );
 

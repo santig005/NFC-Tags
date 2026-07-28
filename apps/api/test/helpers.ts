@@ -37,8 +37,28 @@ export const baseProfile: ProfileInput = {
   tags: [],
 };
 
+/** A weekly quota: three gym sessions, nudged at 18:00. */
+export const gymProfile: ProfileInput = {
+  timezone: TZ,
+  day_start: '04:00',
+  habits: [
+    {
+      key: 'gym',
+      name: 'Gym',
+      icon: '🏋️',
+      type: 'quota',
+      unit: 'sessions',
+      step_value: 1,
+      schedule: { kind: 'quota', period: 'week', target_count: 3, preferred_time: '18:00' },
+      reminders: { offsets_minutes: [0], max_per_day: 1 },
+    },
+  ],
+  tags: [],
+};
+
 export interface TestHarness {
   app: ReturnType<typeof createApp>;
+  db: ReturnType<typeof createDb>;
   token: string;
   tagFor: (habitKey: string) => string;
   request: (path: string, init?: RequestInit) => Promise<Response>;
@@ -69,6 +89,7 @@ export function createHarness(
 
   return {
     app,
+    db,
     token: seed.deviceToken,
     tagFor: (habitKey) => {
       const tag = seed.tags.find((candidate) => candidate.habitKey === habitKey);

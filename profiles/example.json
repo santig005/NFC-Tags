@@ -33,6 +33,16 @@
       "step_value": 1,
       "schedule": { "kind": "fixed_times", "times": ["08:00"], "grace_minutes": 60 },
       "reminders": { "offsets_minutes": [0, 20, 45], "max_per_window": 3 }
+    },
+    {
+      "key": "gym",
+      "name": "Gym",
+      "icon": "🏋️",
+      "type": "quota",
+      "unit": "sessions",
+      "step_value": 1,
+      "schedule": { "kind": "quota", "period": "week", "target_count": 3, "preferred_time": "18:00" },
+      "reminders": { "max_per_day": 1 }
     }
   ],
   "tags": []

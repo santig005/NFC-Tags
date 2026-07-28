@@ -7,7 +7,7 @@
  */
 
 import { and, desc, eq } from 'drizzle-orm';
-import { generateWindows } from '@nfc-tags/core';
+import { generateWindows, windowDateFor } from '@nfc-tags/core';
 import type { LocalDate } from '@nfc-tags/core';
 import type { Db } from '../db/client.js';
 import { windows } from '../db/schema.js';
@@ -15,11 +15,17 @@ import type { HabitRow, UserRow, WindowRow } from '../db/schema.js';
 import { toCoreHabit } from '../domain/mappers.js';
 import { newId } from '../ids.js';
 
-export function findWindows(db: Db, habitId: string, localDate: LocalDate): WindowRow[] {
+/**
+ * Looks up the windows covering `localDate`. Day-scoped habits are filed under
+ * the date itself; a quota is filed under its period start, so this resolves
+ * the key rather than assuming one.
+ */
+export function findWindows(db: Db, habit: HabitRow, localDate: LocalDate): WindowRow[] {
+  const key = windowDateFor(toCoreHabit(habit), localDate);
   return db
     .select()
     .from(windows)
-    .where(and(eq(windows.habitId, habitId), eq(windows.localDate, localDate)))
+    .where(and(eq(windows.habitId, habit.id), eq(windows.localDate, key)))
     .orderBy(windows.idx)
     .all();
 }
@@ -42,7 +48,7 @@ export function ensureWindows(
   habit: HabitRow,
   localDate: LocalDate,
 ): WindowRow[] {
-  const existing = findWindows(db, habit.id, localDate);
+  const existing = findWindows(db, habit, localDate);
   if (existing.length > 0) return existing;
 
   const plans = generateWindows({
@@ -60,7 +66,9 @@ export function ensureWindows(
     id: newId(),
     userId: user.id,
     habitId: habit.id,
-    localDate,
+    // The generator decides which date a window belongs to — a quota window
+    // spans a period and is filed under its first day.
+    localDate: plan.local_date,
     idx: plan.index,
     opensAt: plan.opens_at,
     dueAt: plan.due_at,
@@ -76,5 +84,5 @@ export function ensureWindows(
   // so both re-read the same materialised set.
   db.insert(windows).values(rows).onConflictDoNothing().run();
 
-  return findWindows(db, habit.id, localDate);
+  return findWindows(db, habit, localDate);
 }

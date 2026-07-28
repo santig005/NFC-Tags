@@ -5,22 +5,17 @@
  * tapped, feeds the engine, and persists the answer atomically.
  */
 
-import { and, eq, gte, lte } from 'drizzle-orm';
-import {
-  applyEvent,
-  buildProgressMessage,
-  computeProgress,
-  resolveLocalDate,
-} from '@nfc-tags/core';
+import { and, eq, gte, isNull, lte } from 'drizzle-orm';
+import { applyEvent, resolveLocalDate } from '@nfc-tags/core';
 import type { EventSource, RecentEvent } from '@nfc-tags/core';
 import type { LogEventRequest, LogEventResponse } from '@nfc-tags/schemas';
 import type { Db } from '../db/client.js';
-import { events, habits, tagBindings, windows } from '../db/schema.js';
+import { events, habits, reminders, tagBindings, windows } from '../db/schema.js';
 import type { DeviceRow, HabitRow, UserRow } from '../db/schema.js';
 import { toCoreHabit, toCoreWindow, toProgressPayload } from '../domain/mappers.js';
+import { describeHabit } from '../domain/state.js';
 import { newId } from '../ids.js';
-import { ensureWindows, findWindows } from './windows.js';
-import { computeStreak } from './streak.js';
+import { ensureWindows } from './windows.js';
 
 export interface LogEventContext {
   db: Db;
@@ -128,6 +123,13 @@ export function logEvent(ctx: LogEventContext, body: LogEventRequest): LogEventR
         .where(eq(windows.id, window.id))
         .run();
     }
+
+    // The tap answers whatever reminder prompted it. Without this every
+    // reminder would count as ignored and the habit would auto-mute itself.
+    tx.update(reminders)
+      .set({ acknowledgedAt: now })
+      .where(and(eq(reminders.habitId, habit.id), isNull(reminders.acknowledgedAt)))
+      .run();
   });
 
   return respond(ctx, habit, localDate, 'applied', undefined, result.over_limit);
@@ -199,9 +201,7 @@ function respond(
   reason?: string,
   overLimit = false,
 ): LogEventResponse {
-  const { db, now } = ctx;
-  const coreWindows = findWindows(db, habit.id, localDate).map(toCoreWindow);
-  const progress = computeProgress({ habit: toCoreHabit(habit), windows: coreWindows, now });
+  const state = describeHabit(ctx.db, habit, localDate, ctx.now, { overLimit });
 
   return {
     status,
@@ -211,9 +211,9 @@ function respond(
       ...(habit.icon ? { icon: habit.icon } : {}),
       ...(habit.color ? { color: habit.color } : {}),
     },
-    progress: toProgressPayload(progress),
-    message: buildProgressMessage({ progress, overLimit }),
-    streak_days: computeStreak(db, habit, localDate),
+    progress: toProgressPayload(state.progress),
+    message: state.message,
+    streak_days: state.streakDays,
     ...(reason ? { reason } : {}),
   };
 }

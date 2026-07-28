@@ -1,12 +1,12 @@
 import { and, eq, isNull } from 'drizzle-orm';
-import { buildProgressMessage, computeProgress, resolveLocalDate } from '@nfc-tags/core';
+import { resolveLocalDate } from '@nfc-tags/core';
 import type { TodayResponse } from '@nfc-tags/schemas';
 import type { Db } from '../db/client.js';
 import { habits } from '../db/schema.js';
 import type { UserRow } from '../db/schema.js';
-import { toCoreHabit, toCoreWindow, toProgressPayload } from '../domain/mappers.js';
+import { toProgressPayload } from '../domain/mappers.js';
+import { describeHabit } from '../domain/state.js';
 import { ensureWindows } from './windows.js';
-import { computeStreak } from './streak.js';
 
 /**
  * The dashboard payload. Materialising windows here as well as on ingest means
@@ -27,8 +27,7 @@ export function getToday(db: Db, user: UserRow, now: number): TodayResponse {
     timezone: user.timezone,
     habits: rows.map((habit) => {
       const windowRows = ensureWindows(db, user, habit, localDate);
-      const coreWindows = windowRows.map(toCoreWindow);
-      const progress = computeProgress({ habit: toCoreHabit(habit), windows: coreWindows, now });
+      const state = describeHabit(db, habit, localDate, now);
 
       // The window to act on: the one currently open, else the earliest still
       // owed. Both are "pending" — the difference is whether it is overdue.
@@ -43,10 +42,10 @@ export function getToday(db: Db, user: UserRow, now: number): TodayResponse {
           ...(habit.icon ? { icon: habit.icon } : {}),
           ...(habit.color ? { color: habit.color } : {}),
         },
-        progress: toProgressPayload(progress),
-        message: buildProgressMessage({ progress }),
+        progress: toProgressPayload(state.progress),
+        message: state.message,
         current_window_id: current?.id ?? null,
-        streak_days: computeStreak(db, habit, localDate),
+        streak_days: state.streakDays,
       };
     }),
   };

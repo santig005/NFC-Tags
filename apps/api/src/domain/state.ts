@@ -1,0 +1,61 @@
+/**
+ * The habit's current state, described once for every caller.
+ *
+ * Both ingest and the dashboard need the same three things — progress, a
+ * sentence describing it, and the streak — so they compute it here rather than
+ * drifting apart. A quota reads in sessions and days left instead of a
+ * shortfall, which is the only branch in the whole shape.
+ */
+
+import {
+  buildProgressMessage,
+  buildQuotaMessage,
+  computeProgress,
+  computeQuotaPace,
+  isCurrentPeriod,
+} from '@nfc-tags/core';
+import type { LocalDate, Progress, QuotaPace } from '@nfc-tags/core';
+import type { Db } from '../db/client.js';
+import type { HabitRow } from '../db/schema.js';
+import { toCoreHabit, toCoreWindow } from './mappers.js';
+import { findWindows } from '../services/windows.js';
+import { computeStreak } from '../services/streak.js';
+
+export interface HabitState {
+  progress: Progress;
+  message: string;
+  streakDays: number;
+  quota: QuotaPace | null;
+  windows: ReturnType<typeof toCoreWindow>[];
+}
+
+export function describeHabit(
+  db: Db,
+  habit: HabitRow,
+  localDate: LocalDate,
+  now: number,
+  options: { overLimit?: boolean } = {},
+): HabitState {
+  const coreHabit = toCoreHabit(habit);
+  const windows = findWindows(db, habit, localDate).map(toCoreWindow);
+  const progress = computeProgress({ habit: coreHabit, windows, now });
+
+  const window = windows.find((candidate) => isCurrentPeriod(coreHabit, candidate, localDate));
+  const quota =
+    coreHabit.schedule.kind === 'quota' && window
+      ? computeQuotaPace({ habit: coreHabit, window, today: localDate })
+      : null;
+
+  const message =
+    quota && coreHabit.schedule.kind === 'quota'
+      ? buildQuotaMessage({ pace: quota, period: coreHabit.schedule.period })
+      : buildProgressMessage({ progress, overLimit: options.overLimit ?? false });
+
+  return {
+    progress,
+    message,
+    streakDays: computeStreak(db, habit, localDate),
+    quota,
+    windows,
+  };
+}
