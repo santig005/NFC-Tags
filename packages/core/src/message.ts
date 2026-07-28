@@ -7,6 +7,7 @@
  */
 
 import type { Progress } from './types.js';
+import type { QuotaPace } from './quota.js';
 
 /** Renders a quantity, promoting millilitres to litres once it reads better. */
 export function formatQuantity(value: number, unit: string | null): string {
@@ -45,6 +46,36 @@ export function buildProgressMessage(options: BuildProgressMessageOptions): stri
     return `${headline} · done for today`;
   }
   return `${headline} · on track`;
+}
+
+export interface BuildQuotaMessageOptions {
+  pace: QuotaPace;
+  period: 'week' | 'month';
+}
+
+/**
+ * Quota progress reads in sessions and days, not litres and shortfalls — and
+ * it says plainly when the period is out of reach rather than pretending.
+ */
+export function buildQuotaMessage(options: BuildQuotaMessageOptions): string {
+  const { pace, period } = options;
+  const headline = `${pace.done} of ${pace.target} this ${period}`;
+
+  switch (pace.urgency) {
+    case 'complete':
+      return `${headline} · done 🎉`;
+    case 'lost':
+      return `${headline} · not reachable this ${period}`;
+    case 'critical':
+      return `${headline} · ${plural(pace.days_remaining, 'day')} left, go today`;
+    case 'tight':
+    case 'relaxed':
+      return `${headline} · ${plural(pace.days_remaining, 'day')} left`;
+  }
+}
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 function trim(value: number): string {

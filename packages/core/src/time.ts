@@ -94,6 +94,25 @@ export function minutesOfDay(time: LocalTime): number {
   return hour * 60 + minute;
 }
 
+/** Minutes since local midnight for an absolute instant, in a given zone. */
+export function minutesOfDayAt(instant: Instant, timeZone: string): number {
+  const wall = wallClockAt(instant, timeZone);
+  return wall.hour * 60 + wall.minute;
+}
+
+/** Whether an instant falls inside a wall-clock range that may wrap midnight. */
+export function isWithinLocalRange(
+  instant: Instant,
+  timeZone: string,
+  from: LocalTime,
+  to: LocalTime,
+): boolean {
+  const current = minutesOfDayAt(instant, timeZone);
+  const start = minutesOfDay(from);
+  const end = minutesOfDay(to);
+  return start <= end ? current >= start && current < end : current >= start || current < end;
+}
+
 /**
  * Resolves a wall-clock date and time in `timeZone` to an absolute instant.
  *
@@ -172,4 +191,23 @@ export function weekdayOf(date: LocalDate): Weekday {
   const { year, month, day } = parseLocalDate(date);
   const jsDay = new Date(Date.UTC(year, month - 1, day)).getUTCDay(); // 0 = Sunday
   return (jsDay === 0 ? 7 : jsDay) as Weekday;
+}
+
+export function startOfWeek(date: LocalDate, weekStartsOn: Weekday = 1): LocalDate {
+  const offset = (weekdayOf(date) - weekStartsOn + 7) % 7;
+  return addDays(date, -offset);
+}
+
+export function startOfMonth(date: LocalDate): LocalDate {
+  const { year, month } = parseLocalDate(date);
+  return formatLocalDate(year, month, 1);
+}
+
+export function startOfNextMonth(date: LocalDate): LocalDate {
+  const { year, month } = parseLocalDate(date);
+  return month === 12 ? formatLocalDate(year + 1, 1, 1) : formatLocalDate(year, month + 1, 1);
+}
+
+export function daysInMonth(date: LocalDate): number {
+  return daysBetween(startOfMonth(date), startOfNextMonth(date));
 }

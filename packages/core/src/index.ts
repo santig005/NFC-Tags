@@ -1,10 +1,14 @@
 export * from './types.js';
 export * from './time.js';
-export { generateWindows } from './windows/generate.js';
+export { generateWindows, windowDateFor, periodEndDate } from './windows/generate.js';
 export type { GenerateWindowsOptions } from './windows/generate.js';
 export { applyEvent } from './apply/applyEvent.js';
 export type { ApplyEventOptions } from './apply/applyEvent.js';
 export { computeProgress } from './progress.js';
 export type { ComputeProgressOptions } from './progress.js';
-export { buildProgressMessage, formatQuantity } from './message.js';
-export type { BuildProgressMessageOptions } from './message.js';
+export { computeQuotaPace, quotaNudgeIntervalDays, isCurrentPeriod } from './quota.js';
+export type { QuotaPace, QuotaUrgency, ComputeQuotaPaceOptions } from './quota.js';
+export { evaluateReminders } from './reminders.js';
+export type { DueReminder, EvaluateRemindersOptions, ReminderReason } from './reminders.js';
+export { buildProgressMessage, buildQuotaMessage, formatQuantity } from './message.js';
+export type { BuildProgressMessageOptions, BuildQuotaMessageOptions } from './message.js';

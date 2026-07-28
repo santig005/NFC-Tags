@@ -86,7 +86,13 @@ describe('deadline schedules', () => {
   it('produces one window', () => {
     const windows = generateWindows({ habit: windDown, localDate: DATE, timezone: TZ_NO_DST });
     expect(windows).toEqual([
-      { index: 0, opens_at: at('20:00'), due_at: at('21:30'), expected_value: null },
+      {
+        index: 0,
+        local_date: DATE,
+        opens_at: at('20:00'),
+        due_at: at('21:30'),
+        expected_value: null,
+      },
     ]);
   });
 

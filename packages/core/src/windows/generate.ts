@@ -10,7 +10,38 @@
  */
 
 import type { Habit, LocalDate, LocalTime, Schedule, WindowPlan } from '../types.js';
-import { MINUTE_MS, toInstant, minutesOfDay, addDays, daysBetween, weekdayOf } from '../time.js';
+import {
+  MINUTE_MS,
+  toInstant,
+  minutesOfDay,
+  addDays,
+  daysBetween,
+  weekdayOf,
+  startOfWeek,
+  startOfMonth,
+  startOfNextMonth,
+} from '../time.js';
+
+/**
+ * The logical date a habit's windows are filed under.
+ *
+ * Day-scoped habits use the date itself. A `quota` window spans a whole period,
+ * so it is filed under the period's first day — which is how a lookup for
+ * "today" finds this week's gym window.
+ */
+export function windowDateFor(habit: Habit, localDate: LocalDate): LocalDate {
+  if (habit.schedule.kind !== 'quota') return localDate;
+  return habit.schedule.period === 'week'
+    ? startOfWeek(localDate, habit.schedule.week_starts_on ?? 1)
+    : startOfMonth(localDate);
+}
+
+/** The day after a quota period ends — its exclusive upper bound. */
+export function periodEndDate(habit: Habit, localDate: LocalDate): LocalDate {
+  const start = windowDateFor(habit, localDate);
+  if (habit.schedule.kind !== 'quota') return addDays(start, 1);
+  return habit.schedule.period === 'week' ? addDays(start, 7) : startOfNextMonth(start);
+}
 
 /** Upper bound on windows per habit per day — a guard against absurd configs. */
 const MAX_WINDOWS_PER_DAY = 48;
@@ -30,6 +61,9 @@ export interface GenerateWindowsOptions {
   lastCompletedDate?: LocalDate;
 }
 
+/** Every kind except `quota` files its windows under the requested date. */
+type DayPlan = Omit<WindowPlan, 'local_date'>;
+
 /**
  * Returns the windows for `localDate`, ordered by `index`.
  * An empty array means the habit does not apply that day.
@@ -38,20 +72,58 @@ export function generateWindows(options: GenerateWindowsOptions): WindowPlan[] {
   const { habit, localDate } = options;
 
   if (habit.active === false) return [];
-  if (habit.days_of_week && !habit.days_of_week.includes(weekdayOf(localDate))) return [];
+
+  // A quota is not a daily obligation, so a weekday filter would wrongly erase
+  // the whole period's window on an excluded day.
+  if (
+    habit.schedule.kind !== 'quota' &&
+    habit.days_of_week &&
+    !habit.days_of_week.includes(weekdayOf(localDate))
+  ) {
+    return [];
+  }
+
+  const fileUnder = (plans: DayPlan[]): WindowPlan[] =>
+    plans.map((plan) => ({ ...plan, local_date: localDate }));
 
   switch (habit.schedule.kind) {
     case 'distributed':
-      return distributedWindows(habit.schedule, options);
+      return fileUnder(distributedWindows(habit.schedule, options));
     case 'deadline':
-      return deadlineWindows(habit.schedule, options);
+      return fileUnder(deadlineWindows(habit.schedule, options));
     case 'fixed_times':
-      return fixedTimeWindows(habit.schedule, options);
+      return fileUnder(fixedTimeWindows(habit.schedule, options));
     case 'limit':
-      return limitWindows(habit.schedule, options);
+      return fileUnder(limitWindows(habit.schedule, options));
     case 'periodic':
-      return periodicWindows(habit.schedule, options);
+      return fileUnder(periodicWindows(habit.schedule, options));
+    case 'quota':
+      return quotaWindows(habit, options);
   }
+}
+
+/**
+ * One window for the whole period, holding the full target.
+ *
+ * The existing partial-fill rule does the rest: each session adds one, and the
+ * window only becomes satisfied on the last one.
+ */
+function quotaWindows(habit: Habit, options: GenerateWindowsOptions): WindowPlan[] {
+  const { localDate, timezone } = options;
+  if (habit.schedule.kind !== 'quota') return [];
+
+  const start = windowDateFor(habit, localDate);
+  const end = periodEndDate(habit, localDate);
+
+  return [
+    {
+      index: 0,
+      local_date: start,
+      opens_at: toInstant(start, options.dayStart ?? '00:00', timezone),
+      due_at: toInstant(end, options.dayStart ?? '00:00', timezone),
+      expected_value: habit.schedule.target_count,
+    },
+  ];
 }
 
 /**
@@ -72,7 +144,7 @@ function instantOf(
 function distributedWindows(
   schedule: Extract<Schedule, { kind: 'distributed' }>,
   options: GenerateWindowsOptions,
-): WindowPlan[] {
+): DayPlan[] {
   const { habit, localDate, timezone } = options;
   const start =
     schedule.start === 'wake' ? (options.wakeTime ?? options.dayStart ?? '07:00') : schedule.start;
@@ -111,7 +183,7 @@ function distributedWindows(
 function deadlineWindows(
   schedule: Extract<Schedule, { kind: 'deadline' }>,
   options: GenerateWindowsOptions,
-): WindowPlan[] {
+): DayPlan[] {
   const { habit, localDate, timezone } = options;
   return [
     {
@@ -126,7 +198,7 @@ function deadlineWindows(
 function fixedTimeWindows(
   schedule: Extract<Schedule, { kind: 'fixed_times' }>,
   options: GenerateWindowsOptions,
-): WindowPlan[] {
+): DayPlan[] {
   const { habit, localDate, timezone } = options;
   const grace = (schedule.grace_minutes ?? 60) * MINUTE_MS;
   const expected = habit.step_value ?? 1;
@@ -145,7 +217,7 @@ function fixedTimeWindows(
 function limitWindows(
   schedule: Extract<Schedule, { kind: 'limit' }>,
   options: GenerateWindowsOptions,
-): WindowPlan[] {
+): DayPlan[] {
   const { localDate, timezone } = options;
   const dayStart = options.dayStart ?? '00:00';
   const opensAt = toInstant(localDate, dayStart, timezone);
@@ -159,7 +231,7 @@ function limitWindows(
 function periodicWindows(
   schedule: Extract<Schedule, { kind: 'periodic' }>,
   options: GenerateWindowsOptions,
-): WindowPlan[] {
+): DayPlan[] {
   const { habit, localDate, timezone, lastCompletedDate } = options;
   const every = Math.max(1, Math.round(schedule.every_days));
 

@@ -47,17 +47,22 @@ export const bedsheets: Habit = {
   schedule: { kind: 'periodic', every_days: 7, preferred_time: '10:00' },
 };
 
+export const gym: Habit = {
+  id: 'habit-gym',
+  key: 'gym',
+  type: 'quota',
+  unit: 'sessions',
+  step_value: 1,
+  schedule: { kind: 'quota', period: 'week', target_count: 3, preferred_time: '18:00' },
+  reminders: { offsets_minutes: [0], max_per_day: 1 },
+};
+
 /** Materialises generated plans into windows with default state. */
-export function materialise(
-  plans: WindowPlan[],
-  habit: Habit,
-  localDate: LocalDate,
-): HabitWindow[] {
+export function materialise(plans: WindowPlan[], habit: Habit, _localDate?: LocalDate): HabitWindow[] {
   return plans.map((plan) => ({
     ...plan,
-    id: `${habit.id}-${localDate}-${plan.index}`,
+    id: `${habit.id}-${plan.local_date}-${plan.index}`,
     habit_id: habit.id,
-    local_date: localDate,
     filled_value: 0,
     status: 'pending',
     satisfied_at: null,

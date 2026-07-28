@@ -19,7 +19,7 @@ export type LocalTime = string;
 /** ISO weekday, 1 = Monday … 7 = Sunday. */
 export type Weekday = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
-export type HabitType = 'count' | 'deadline' | 'fixed_times' | 'limit' | 'periodic';
+export type HabitType = 'count' | 'deadline' | 'fixed_times' | 'limit' | 'periodic' | 'quota';
 
 export type WindowStatus = 'pending' | 'satisfied' | 'missed' | 'skipped';
 
@@ -49,7 +49,21 @@ export type Schedule =
   /** A daily ceiling rather than a goal. */
   | { kind: 'limit'; max_value: number; window: 'day' }
   /** Recurs every `every_days` days, anchored on the last completion. */
-  | { kind: 'periodic'; every_days: number; preferred_time?: LocalTime };
+  | { kind: 'periodic'; every_days: number; preferred_time?: LocalTime }
+  /**
+   * N times within a period, on no particular days — a gym target, say.
+   * Unlike every other kind, its window spans the whole period rather than a
+   * day, and urgency comes from days left versus sessions left.
+   */
+  | {
+      kind: 'quota';
+      period: 'week' | 'month';
+      target_count: number;
+      /** ISO weekday the week begins on. Defaults to Monday. */
+      week_starts_on?: Weekday;
+      /** When the daily nudge is anchored. Defaults to 18:00. */
+      preferred_time?: LocalTime;
+    };
 
 export interface ReminderConfig {
   /** Minutes relative to `due_at`. Negative fires before, positive after. */
@@ -82,6 +96,12 @@ export interface Habit {
 /** A window as produced by the generator, before it is persisted. */
 export interface WindowPlan {
   index: number;
+  /**
+   * The logical date this window is filed under. For day-scoped habits it is
+   * the date it was generated for; for `quota` it is the period start, since
+   * one window spans the whole period.
+   */
+  local_date: LocalDate;
   opens_at: Instant;
   due_at: Instant;
   /** `null` when the habit has no numeric target (a plain check-off). */
@@ -92,7 +112,6 @@ export interface WindowPlan {
 export interface HabitWindow extends WindowPlan {
   id: string;
   habit_id: string;
-  local_date: LocalDate;
   filled_value: number;
   status: WindowStatus;
   satisfied_at?: Instant | null;
