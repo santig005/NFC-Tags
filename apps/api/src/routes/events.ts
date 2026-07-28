@@ -1,0 +1,59 @@
+import { Hono } from 'hono';
+import { logEventBatchRequestSchema, logEventRequestSchema } from '@nfc-tags/schemas';
+import type { LogEventResponse } from '@nfc-tags/schemas';
+import type { Db } from '../db/client.js';
+import type { AuthEnv } from '../auth.js';
+import type { Clock } from '../clock.js';
+import { logEvent } from '../services/logEvent.js';
+
+/**
+ * Status codes are chosen so an offline queue can decide retry policy from the
+ * class alone: 2xx means recorded (a duplicate already is), 4xx means do not
+ * bother sending it again.
+ */
+function statusFor(outcome: LogEventResponse['status']): 200 | 201 | 404 | 422 {
+  switch (outcome) {
+    case 'applied':
+      return 201;
+    case 'duplicate':
+      return 200;
+    case 'unbound':
+      return 404;
+    case 'rejected':
+      return 422;
+  }
+}
+
+export function eventsRoute(db: Db, clock: Clock) {
+  const route = new Hono<AuthEnv>();
+
+  route.post('/', async (c) => {
+    const raw: unknown = await c.req.json().catch(() => null);
+    const parsed = logEventRequestSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: 'invalid_request', issues: parsed.error.issues }, 400);
+    }
+
+    const { user, device } = c.get('auth');
+    const response = logEvent({ db, user, device, now: clock() }, parsed.data);
+    return c.json(response, statusFor(response.status));
+  });
+
+  // Offline queue drain. Each entry is independent: one rejection must not
+  // discard the rest of a day's taps.
+  route.post('/batch', async (c) => {
+    const raw: unknown = await c.req.json().catch(() => null);
+    const parsed = logEventBatchRequestSchema.safeParse(raw);
+    if (!parsed.success) {
+      return c.json({ error: 'invalid_request', issues: parsed.error.issues }, 400);
+    }
+
+    const { user, device } = c.get('auth');
+    const now = clock();
+    const results = parsed.data.events.map((event) => logEvent({ db, user, device, now }, event));
+
+    return c.json({ results }, 200);
+  });
+
+  return route;
+}
