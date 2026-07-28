@@ -7,8 +7,14 @@
  */
 
 import { z } from 'zod';
-import { isoDateTimeSchema, slugSchema, tagIdSchema } from './common.js';
-import { eventSourceSchema } from './habit.js';
+import {
+  isoDateTimeSchema,
+  localDateSchema,
+  slugSchema,
+  tagIdSchema,
+  weekdaySchema,
+} from './common.js';
+import { eventSourceSchema, reminderConfigSchema, scheduleSchema } from './habit.js';
 
 export const logEventRequestSchema = z
   .object({
@@ -94,6 +100,38 @@ export const registerDeviceRequestSchema = z.object({
   push_token: z.string().min(1).max(512).optional(),
 });
 
+/**
+ * Editing a habit. Every field is optional, but the habit's `type` is absent on
+ * purpose: changing "hydration, five times a day" into "gym, three times a
+ * week" is not an edit, it is a different habit with a different history.
+ */
+export const updateHabitRequestSchema = z
+  .object({
+    name: z.string().min(1).max(80).optional(),
+    icon: z.string().max(8).nullish(),
+    color: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/, 'Expected a hex colour such as #4F9DDE')
+      .nullish(),
+    unit: z.string().max(16).nullish(),
+    target_value: z.number().positive().nullish(),
+    step_value: z.number().positive().nullish(),
+    schedule: scheduleSchema.optional(),
+    reminders: reminderConfigSchema.nullish(),
+    dedupe_seconds: z.number().int().min(0).max(3600).optional(),
+    backfill_hours: z
+      .number()
+      .int()
+      .min(0)
+      .max(24 * 14)
+      .optional(),
+    days_of_week: z.array(weekdaySchema).min(1).max(7).nullish(),
+    active: z.boolean().optional(),
+  })
+  .refine((patch) => Object.values(patch).some((value) => value !== undefined), {
+    message: 'Provide at least one field to change',
+  });
+
 export const bindTagRequestSchema = z.object({
   habit_key: slugSchema,
   label: z.string().max(80).optional(),
@@ -109,3 +147,56 @@ export type ProgressPayload = z.infer<typeof progressSchema>;
 export type TodayResponse = z.infer<typeof todayResponseSchema>;
 export type RegisterDeviceRequest = z.infer<typeof registerDeviceRequestSchema>;
 export type BindTagRequest = z.infer<typeof bindTagRequestSchema>;
+export type UpdateHabitRequest = z.infer<typeof updateHabitRequestSchema>;
+
+/**
+ * `GET /v1/calendar` — per-day history for a heatmap.
+ *
+ * Both bounds are optional so the common call is parameterless; the server
+ * decides the default span rather than every client inventing its own.
+ */
+export const calendarQuerySchema = z.object({
+  habit: slugSchema.optional(),
+  from: localDateSchema.optional(),
+  to: localDateSchema.optional(),
+});
+
+/**
+ * `none` is not a failure: it means the habit did not apply that day, which is
+ * why it is a status of its own rather than a zero-valued `missed`. A heatmap
+ * leaves those cells blank and the completion rate ignores them entirely.
+ */
+export const dayStatusSchema = z.enum(['complete', 'partial', 'missed', 'none']);
+
+export const calendarDaySchema = z.object({
+  local_date: localDateSchema,
+  status: dayStatusSchema,
+  done: z.number(),
+  target: z.number().nullable(),
+  windows_total: z.number().int().min(0),
+  windows_satisfied: z.number().int().min(0),
+});
+
+export const calendarHabitSchema = z.object({
+  habit: habitSummarySchema,
+  /** Anchored on today, not on the requested range — "current" means current. */
+  current_streak: z.number().int().min(0),
+  best_streak: z.number().int().min(0),
+  /** Fraction 0..1 of the days in range on which the habit applied. */
+  completion_rate: z.number().min(0).max(1),
+  /** Every date in the range, in order, with no gaps. */
+  days: z.array(calendarDaySchema),
+});
+
+export const calendarResponseSchema = z.object({
+  from: localDateSchema,
+  to: localDateSchema,
+  timezone: z.string(),
+  habits: z.array(calendarHabitSchema),
+});
+
+export type CalendarQuery = z.infer<typeof calendarQuerySchema>;
+export type DayStatus = z.infer<typeof dayStatusSchema>;
+export type CalendarDay = z.infer<typeof calendarDaySchema>;
+export type CalendarHabit = z.infer<typeof calendarHabitSchema>;
+export type CalendarResponse = z.infer<typeof calendarResponseSchema>;
