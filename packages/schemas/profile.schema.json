@@ -196,7 +196,7 @@
                   },
                   "max_value": {
                     "type": "number",
-                    "exclusiveMinimum": 0
+                    "minimum": 0
                   },
                   "window": {
                     "type": "string",

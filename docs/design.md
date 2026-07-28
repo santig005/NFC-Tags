@@ -230,7 +230,26 @@ The last two rows matter as much as the first three. Nagging about a target that
 
 Nudges are anchored to a wall-clock `preferred_time` rather than firing whenever the scheduler ticks, so they land when acting on them is realistic.
 
-### 2.5 End of day
+### 2.5 Restricted days for a quota
+
+`days_of_week` on a quota does **not** remove the period's window — that would erase the whole week's target on an excluded day. It constrains which days are *opportunities*, which is what pacing must be measured against. A weekend-only commitment has two chances left on a Wednesday, not five, and reporting comfortable slack until Saturday would defeat the point.
+
+Two consequences follow: nudges never fire on a day the habit cannot happen (there is nothing the user could do about it), and the critical message drops the "go today" wording on such a day.
+
+### 2.6 Editing a goal
+
+Goals are meant to move — five minutes of reading becomes ten, three gym sessions become four. A goal is not just a number, though: it has already produced windows, some filled, some referenced by reminders already sent, and a streak genuinely earned under the old target.
+
+The rule is that **only the current day or period is rebuilt.** Yesterday happened under yesterday's goal and stays that way, so an edit can never retroactively destroy — or invent — a streak.
+
+Within the current day:
+
+- windows are regenerated against the new goal, and whatever was already logged is re-spread through the same cascade a real tap uses, so the day reads exactly as if the new goal had been in place all along;
+- surplus windows are marked `skipped`, never deleted, because reminders reference those rows and a skipped window never counts against a streak — shrinking a goal cannot punish someone for windows that no longer exist.
+
+**Changing a habit's type is refused.** Turning "hydration, five times a day" into "gym, three times a week" would move its windows to a different date key and orphan everything recorded. That is a new habit, not an edit.
+
+### 2.7 End of day
 
 A job at `day_start` marks every `pending` window whose `due_at` has passed as `missed`, then recomputes streaks. A day counts as complete when `filled_total >= target_value` (for `count`) or when all windows are `satisfied`/`skipped` (for the rest).
 
