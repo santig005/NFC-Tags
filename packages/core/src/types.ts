@@ -66,6 +66,15 @@ export type Schedule =
     };
 
 export interface ReminderConfig {
+  /**
+   * Wall-clock times to nudge at, when the window is still pending.
+   *
+   * This is the natural way to say "remind me at 20:00 if I have not done it
+   * yet", which as an offset would have to be written as some number of minutes
+   * before an arbitrary end-of-day deadline. When present it replaces
+   * `offsets_minutes` entirely.
+   */
+  at?: LocalTime[];
   /** Minutes relative to `due_at`. Negative fires before, positive after. */
   offsets_minutes: number[];
   max_per_window?: number;

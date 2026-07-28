@@ -15,7 +15,7 @@
  */
 
 import type { Habit, HabitWindow, Instant, LocalDate, LocalTime, ReminderConfig } from './types.js';
-import { DAY_MS, MINUTE_MS, isWithinLocalRange, toInstant } from './time.js';
+import { DAY_MS, MINUTE_MS, isWithinLocalRange, minutesOfDay, toInstant } from './time.js';
 import { computeQuotaPace, isCurrentPeriod, quotaNudgeIntervalDays } from './quota.js';
 
 export type ReminderReason = 'due_soon' | 'overdue' | 'quota_pace';
@@ -91,24 +91,44 @@ function windowReminder(
   config: ReminderConfig,
   ignoredStreak: number,
 ): DueReminder | null {
-  const { habit, windows, now } = options;
-  const offsets = [...config.offsets_minutes].sort((a, b) => a - b);
+  const { habit, windows, now, timezone, today } = options;
   const maxPerWindow = effectiveMaxPerWindow(config, ignoredStreak);
 
-  let best: { window: HabitWindow; offset: number; index: number; fireAt: number } | null = null;
+  // Absolute times win when configured: "nudge me at 20:00" is a different
+  // intent from "nudge me relative to the deadline", not a variation of it.
+  const absoluteTimes =
+    config.at && config.at.length > 0
+      ? [...config.at].sort((a, b) => minutesOfDay(a) - minutesOfDay(b))
+      : null;
+  const offsets = [...config.offsets_minutes].sort((a, b) => a - b);
+  const scheduleLength = absoluteTimes ? absoluteTimes.length : offsets.length;
+
+  let best: { window: HabitWindow; offset: number | null; index: number; fireAt: number } | null =
+    null;
 
   for (const window of windows) {
     if (window.status !== 'pending') continue;
 
-    // `reminders_sent` is the cursor into the offsets: it makes each reminder
+    // `reminders_sent` is the cursor into the schedule: it makes each reminder
     // fire exactly once without a separate delivery log.
     const nextIndex = window.reminders_sent ?? 0;
-    if (nextIndex >= offsets.length || nextIndex >= maxPerWindow) continue;
+    if (nextIndex >= scheduleLength || nextIndex >= maxPerWindow) continue;
 
-    const offset = offsets[nextIndex];
-    if (offset === undefined) continue;
+    let fireAt: number;
+    let offset: number | null;
 
-    const fireAt = window.due_at + offset * MINUTE_MS;
+    if (absoluteTimes) {
+      const time = absoluteTimes[nextIndex];
+      if (time === undefined) continue;
+      fireAt = toInstant(today, time, timezone);
+      offset = null;
+    } else {
+      const configured = offsets[nextIndex];
+      if (configured === undefined) continue;
+      fireAt = window.due_at + configured * MINUTE_MS;
+      offset = configured;
+    }
+
     if (now < fireAt || now > fireAt + MAX_LATENESS_MS) continue;
 
     // Latest eligible wins: it is the window still worth acting on.
@@ -127,7 +147,7 @@ function windowReminder(
   return {
     habit_key: habit.key,
     window_id: best.window.id,
-    reason: best.offset < 0 ? 'due_soon' : 'overdue',
+    reason: best.fireAt < best.window.due_at ? 'due_soon' : 'overdue',
     urgency: config.escalate && best.index > 0 ? 'high' : 'normal',
     offset_minutes: best.offset,
     suggested_value: shortfall,
@@ -151,8 +171,11 @@ function quotaNudge(
   if (intervalDays === null) return null;
 
   // Anchored to a wall-clock time so the nudge lands when acting is realistic,
-  // not at whatever minute the scheduler happens to tick.
-  const anchor = toInstant(today, habit.schedule.preferred_time ?? '18:00', timezone);
+  // not at whatever minute the scheduler happens to tick. An explicit reminder
+  // time wins — that is how "tell me at 05:30 so I can plan the day" is said.
+  const anchorTime =
+    config.at?.[0] ?? habit.schedule.preferred_time ?? '18:00';
+  const anchor = toInstant(today, anchorTime, timezone);
   if (now < anchor || now > anchor + MAX_LATENESS_MS) return null;
 
   if (lastNudgeAt != null && now - lastNudgeAt < intervalDays * DAY_MS) return null;
