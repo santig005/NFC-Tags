@@ -8,6 +8,12 @@ export { computeProgress } from './progress.js';
 export type { ComputeProgressOptions } from './progress.js';
 export { computeQuotaPace, quotaNudgeIntervalDays, isCurrentPeriod } from './quota.js';
 export type { QuotaPace, QuotaUrgency, ComputeQuotaPaceOptions } from './quota.js';
+export { evaluateAchievements } from './achievements.js';
+export type {
+  Achievement,
+  AchievementCode,
+  EvaluateAchievementsOptions,
+} from './achievements.js';
 export { evaluateReminders } from './reminders.js';
 export type { DueReminder, EvaluateRemindersOptions, ReminderReason } from './reminders.js';
 export { buildProgressMessage, buildQuotaMessage, formatQuantity } from './message.js';
