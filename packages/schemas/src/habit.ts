@@ -49,7 +49,12 @@ export const scheduleSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('limit'),
-    max_value: z.number().positive(),
+    /**
+     * Zero is allowed and is the point of the type: "no coffee after 16:00",
+     * "no cigarettes" — quitting something entirely is the most common ceiling
+     * anyone sets, and requiring a positive number would make it inexpressible.
+     */
+    max_value: z.number().min(0),
     window: z.literal('day'),
   }),
   z.object({

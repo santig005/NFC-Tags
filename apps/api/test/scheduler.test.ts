@@ -122,6 +122,51 @@ describe('closing windows', () => {
   });
 });
 
+describe('closing a habit with a ceiling', () => {
+  const coffeeProfile = {
+    timezone: TZ,
+    day_start: '04:00',
+    habits: [
+      {
+        key: 'late-coffee',
+        name: 'No coffee after 16:00',
+        type: 'limit' as const,
+        unit: 'cups',
+        step_value: 1,
+        schedule: { kind: 'limit' as const, max_value: 0, window: 'day' as const },
+      },
+    ],
+    tags: [],
+  };
+
+  it('treats staying under the ceiling as success, not as a miss', async () => {
+    const harness = createHarness({ now: at('08:00'), profile: coffeeProfile });
+    await harness.request('/v1/today');
+
+    // Reaching the end of the day without exceeding the limit is the whole
+    // point. Closing it as `missed` would destroy the streak of every habit
+    // someone is trying to reduce.
+    closeExpiredWindows(harness.db, on('2026-07-29', '12:00'));
+
+    const closed = harness.db.select().from(windows).all();
+    expect(closed[0]?.status).toBe('satisfied');
+  });
+
+  it('marks the day missed once the ceiling is exceeded', async () => {
+    const harness = createHarness({ now: at('08:00'), profile: coffeeProfile });
+    await harness.post('/v1/events', {
+      client_event_id: nextClientEventId(),
+      habit_key: 'late-coffee',
+      source: 'manual',
+    });
+
+    closeExpiredWindows(harness.db, on('2026-07-29', '12:00'));
+
+    const closed = harness.db.select().from(windows).all();
+    expect(closed[0]?.status).toBe('missed');
+  });
+});
+
 describe('weekly quota nudges', () => {
   const gymHarness = (now: number) => createHarness({ now, profile: gymProfile });
 

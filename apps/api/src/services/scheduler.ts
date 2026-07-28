@@ -79,12 +79,37 @@ const CLOSE_GRACE_MS = 3 * 60 * 60 * 1000;
  */
 export function closeExpiredWindows(db: Db, now: number): number {
   const cutoff = now - CLOSE_GRACE_MS;
-  const isExpired = and(eq(windows.status, 'pending'), lt(windows.dueAt, cutoff));
 
-  const expired = db.select({ id: windows.id }).from(windows).where(isExpired).all();
+  const expired = db
+    .select({ window: windows, habitType: habits.type })
+    .from(windows)
+    .innerJoin(habits, eq(habits.id, windows.habitId))
+    .where(and(eq(windows.status, 'pending'), lt(windows.dueAt, cutoff)))
+    .all();
+
   if (expired.length === 0) return 0;
 
-  db.update(windows).set({ status: 'missed' }).where(isExpired).run();
+  db.transaction((tx) => {
+    for (const row of expired) {
+      // A ceiling inverts the meaning of an unfilled window: reaching the end
+      // of the day under the limit is the success, not the failure. Closing it
+      // as `missed` would have quietly destroyed the streak of every habit
+      // someone is trying to *reduce*.
+      const stayedUnderLimit =
+        row.habitType === 'limit' &&
+        (row.window.expectedValue === null || row.window.filledValue <= row.window.expectedValue);
+
+      tx.update(windows)
+        .set(
+          stayedUnderLimit
+            ? { status: 'satisfied', satisfiedAt: row.window.dueAt }
+            : { status: 'missed' },
+        )
+        .where(eq(windows.id, row.window.id))
+        .run();
+    }
+  });
+
   return expired.length;
 }
 
