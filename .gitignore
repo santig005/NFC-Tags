@@ -1,0 +1,33 @@
+# Local-only context, notes and anything personal. Never committed.
+_private/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Personal profiles (only the example is tracked)
+profiles/*.json
+!profiles/example.json
+
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+dist/
+build/
+*.tsbuildinfo
+
+# Test & coverage
+coverage/
+.vitest/
+
+# Tooling caches
+.turbo/
+.cache/
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+*.swp
