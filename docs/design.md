@@ -1,0 +1,505 @@
+# System design
+
+**Date:** 2026-07-28
+**Status:** agreed proposal, implementation in progress
+**Background:** [research.md](./research.md)
+
+---
+
+## 0. Principles
+
+1. **Android-first, iOS-ready.** Development and testing happen on Android, but no domain or API decision assumes it. Platform-specific code lives only in `apps/mobile` and behind an ingest adapter.
+2. **The tag is dumb.** It carries an opaque identifier and nothing else — no secrets, no configuration, not even the habit name. All meaning lives server-side, so a sticker can be reassigned from one habit to another without rewriting the chip.
+3. **Nothing personal in the code.** Tags, schedules and goals are runtime data. The repository can be public from the first commit.
+4. **The server owns state; the device owns timely delivery.** The backend computes "you are one serving behind"; the device guarantees the reminder fires even without connectivity.
+5. **A tap is never lost.** All ingest is idempotent and queueable. No network means store locally and retry.
+6. **NFC is one input, not the only input.** Manual entry, notification actions and widgets are first-class, because the tag is not always within reach.
+7. **Silence is a feature.** A reminder system that becomes noise gets uninstalled. Rate limits and auto-muting are designed in, not patched on.
+
+---
+
+## 1. Domain model
+
+### 1.1 Entities
+
+```
+User ──< Device
+  │
+  ├──< Habit ──< Window ──< Event
+  │                ▲          │
+  └──< Tag ────────┴──────────┘
+        └──< TagBinding (tag × user → habit)
+```
+
+### 1.2 `User`
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | uuid | |
+| `timezone` | IANA string | **Critical.** All window math happens in the user's local time, never UTC. |
+| `day_start` | time | When the day "begins" for streak purposes. Default `04:00`, so staying up past midnight does not break yesterday's streak. |
+| `quiet_hours` | `{from, to}` | No notifications in this range unless `force: true` |
+| `created_at` | timestamptz | |
+
+### 1.3 `Device`
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | uuid | |
+| `user_id` | uuid | |
+| `platform` | `android \| ios \| web` | |
+| `push_token` | string? | Expo push token (wraps FCM and APNs) |
+| `label` | string | |
+| `last_seen_at` | timestamptz | |
+
+Exists for two reasons: push targeting, and resolving **shared tags** — the same physical sticker routing to a different account depending on which phone tapped it, the same way Home Assistant uses `device_id`.
+
+### 1.4 `Habit`
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | uuid | |
+| `user_id` | uuid | |
+| `key` | slug | `hydration`, `wind-down`. Stable and usable from automations |
+| `name`, `icon`, `color` | | presentation |
+| `type` | enum | see 1.5 |
+| `unit` | string? | `ml`, `dose`, `times`, `null` |
+| `target_value` | number? | daily goal |
+| `step_value` | number? | how much one tap contributes |
+| `schedule` | jsonb | see 1.6 |
+| `reminders` | jsonb | see §3 |
+| `dedupe_seconds` | int | default `60`. Anti double-tap window — **applies to `nfc` events only** (see §4.2) |
+| `backfill_hours` | int | default `36`. How far back a manual entry may revive a missed window |
+| `days_of_week` | int[] | `[1..7]`, defaults to all |
+| `active` | bool | |
+| `archived_at` | timestamptz? | Never hard-deleted — it would break history |
+
+### 1.5 Habit types
+
+| `type` | Semantics | Example |
+|---|---|---|
+| `count` | Accumulates toward a daily goal, spread across windows | Hydration: 2500 ml in 500 ml steps |
+| `deadline` | A single event that must happen before a time | Wind-down routine before 21:30 |
+| `fixed_times` | One or more events at specific times | Medication at 08:00 and 20:00 |
+| `limit` | Counts toward a **ceiling**; warns on approach, not on absence | Caffeine, max 2 |
+| `periodic` | Every N days, no fixed time | Change bedsheets weekly |
+
+All five share `Event` and `Window`. Only the window generator and the success condition differ, which keeps the core small.
+
+### 1.6 `schedule` (jsonb, discriminated by `type`)
+
+```jsonc
+// count
+{ "kind": "distributed", "start": "07:00", "end": "20:00", "carry_over": true }
+
+// deadline
+{ "kind": "deadline", "opens_at": "20:00", "due_at": "21:30" }
+
+// fixed_times
+{ "kind": "fixed_times", "times": ["08:00", "20:00"], "grace_minutes": 60 }
+
+// limit
+{ "kind": "limit", "max_value": 2, "window": "day" }
+
+// periodic
+{ "kind": "periodic", "every_days": 7, "preferred_time": "10:00" }
+```
+
+`start` also accepts the symbolic value `"wake"`, resolved against `user.day_start` or the first event of the day. This lets windows shift on late mornings instead of being born already expired.
+
+### 1.7 `Window` — the central piece
+
+A window is *one concrete opportunity to comply*. Windows are **materialised** by a daily job that runs at each user's `day_start` in their timezone.
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | uuid | |
+| `user_id`, `habit_id` | uuid | |
+| `local_date` | date | The user's local date; all "today" queries go through this |
+| `index` | int | 0..n-1 within the day |
+| `opens_at`, `due_at` | timestamptz | Resolved absolute instants |
+| `expected_value` | number? | |
+| `filled_value` | number | Accumulated from events |
+| `status` | `pending \| satisfied \| missed \| skipped` | |
+| `satisfied_at` | timestamptz? | |
+| `reminders_sent` | int | Feeds the anti-noise limits |
+
+**Why materialise rather than compute on the fly:** the scheduler needs a cheap query (`status='pending' AND due_at < now()`); it gives an auditable history of what was missed even if the goal changes later; and it allows per-window actions (`skip`, `snooze`, backfill).
+
+### 1.8 `Event`
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | uuid | |
+| `user_id`, `habit_id` | uuid | |
+| `window_id` | uuid? | Assigned by the engine; null when no window applies (bonus) |
+| `tag_id`, `device_id` | string? | Traceability and debugging |
+| `value` | number | Defaults to `habit.step_value` |
+| `occurred_at` | timestamptz | **Client** time — supports offline taps replayed days later and manual backfill |
+| `received_at` | timestamptz | Server time |
+| `source` | `nfc \| widget \| manual \| notification \| shortcut \| api` | |
+| `client_event_id` | string | **Idempotency key**, generated client-side |
+| `status` | `applied \| duplicate \| rejected` | |
+
+### 1.9 `Tag` and `TagBinding`
+
+```
+Tag:         id (opaque nanoid, ~12 chars) | label | physical_notes | created_at
+TagBinding:  tag_id | user_id | habit_id | value_override? | active
+```
+
+Splitting them enables three usage modes from one sticker:
+
+- **Personal:** one binding. Tap → logs to my account.
+- **Shared:** several bindings with different `user_id`. One sticker in a shared space logs to whoever tapped it, resolved via `device_id → user_id`.
+- **Reassignable:** change the binding's `habit_id` and the physical sticker now means something else. No rewrite.
+
+A tap from a `tag_id` with no binding for that user returns `unbound`, and the app opens an "assign this tag to a habit" screen. That is the onboarding flow.
+
+---
+
+## 2. Window engine (`packages/core`)
+
+Pure functions. No I/O, no `Date.now()` — `now` is always a parameter, which makes the engine testable without mocks and immune to flaky time-dependent tests.
+
+### 2.1 Generation — `count / distributed`
+
+For `target 2500`, `step 500`, `07:00 → 20:00`:
+
+```
+n     = ceil(2500 / 500) = 5 windows
+span  = 13 h → 2.6 h per window
+window i:  opens_at = start + i·(span/n)
+           due_at   = start + (i+1)·(span/n)
+```
+
+| # | Opens | Due |
+|---|---|---|
+| 0 | 07:00 | 09:36 |
+| 1 | 09:36 | 12:12 |
+| 2 | 12:12 | 14:48 |
+| 3 | 14:48 | 17:24 |
+| 4 | 17:24 | 20:00 |
+
+### 2.2 Applying an event — with cascade
+
+This rule is what stops the system from nagging unfairly:
+
+1. Find the earliest `pending` window for the habit on `local_date`.
+2. Add `value` to `filled_value`.
+3. If `filled_value >= expected_value` → `satisfied`, and **the surplus cascades into the next pending window**.
+4. If no pending windows remain, the event is recorded as `bonus` — it counts toward the daily total and breaks nothing.
+
+Effect: logging two servings back to back at 08:00 satisfies windows 0 and 1, and **no reminder fires at 12:12**. Without the cascade, getting ahead would be counted as falling behind — exactly the failure mode that makes people abandon these tools.
+
+### 2.3 Derived state — `behind_by`
+
+```
+behind_by = Σ (expected_value - filled_value)  over windows where due_at < now and status != satisfied
+```
+
+This produces the contextual message — *"One serving behind. 1.5 L left, 4 h to go."* — which is the reason this project exists.
+
+### 2.4 End of day
+
+A job at `day_start` marks every `pending` window whose `due_at` has passed as `missed`, then recomputes streaks. A day counts as complete when `filled_total >= target_value` (for `count`) or when all windows are `satisfied`/`skipped` (for the rest).
+
+`skipped` windows **do not break a streak**. They are the escape hatch for "does not apply today" (travel, illness), and without that escape hatch people quit at the first broken streak.
+
+---
+
+## 3. Reminder engine
+
+### 3.1 Per-habit configuration
+
+```jsonc
+{
+  "offsets_minutes": [-15, 20],    // relative to due_at: one before, one after
+  "max_per_window": 2,
+  "max_per_day": 6,
+  "respect_quiet_hours": true,
+  "escalate": true,
+  "auto_mute_after_ignored": 3      // 3 ignored in a row → drop to 1 per window
+}
+```
+
+### 3.2 Delivery — two channels
+
+| Channel | Role | Rationale |
+|---|---|---|
+| **Server push** (Expo Push → FCM/APNs) | Primary | OEM battery killers destroy local schedulers regardless of whitelisting, and only the server knows `behind_by`. |
+| **Local notification** (exact `AlarmManager` on Android, `expo-notifications` on iOS) | Backup + instant cancellation | Works with no network, and a tap cancels it in the same millisecond with no round-trip. |
+
+Coordination: the backend sends push with a per-window `collapse_key`; the client cancels its local notification on receipt and vice versa. If both arrive, the collapse key removes the duplicate.
+
+**On iOS** the app must reschedule on every launch because of the hard **64 pending local notifications** limit. Android has no such cap but has the reliability problem instead — hence push being primary on both.
+
+### 3.3 Actionable notifications
+
+A reminder is useless if acting on it takes five taps. Every reminder ships with **action buttons that log without opening the app**:
+
+```jsonc
+// push payload
+{
+  "title": "Hydration",
+  "body": "One serving behind — 1.5 L left, 4 h to go",
+  "data": {
+    "habit_key": "hydration",
+    "window_id": "uuid",
+    "suggested_value": 500,
+    "unit": "ml",
+    "deep_link": "nfctags://log?habit=hydration&window=uuid&value=500"
+  },
+  "categoryId": "HABIT_REMINDER",
+  "collapseKey": "window:uuid"
+}
+```
+
+| Action | Behaviour |
+|---|---|
+| **Log 500 ml** | Android: `PendingIntent` → `BroadcastReceiver` → enqueue event locally → dismiss notification → sync via `WorkManager`. **The app never opens.** iOS: `UNNotificationAction` handled in the background. |
+| **Snooze** | Reschedules this window's reminder by a configurable interval |
+| **Skip** | Marks the window `skipped` — does not break the streak |
+| **Tapping the body** | Opens the deep link → log sheet, prefilled with the habit and suggested amount |
+
+The payload carries everything needed to act, so the buttons work with no connectivity: the entry is queued locally and reconciled later via `client_event_id`.
+
+### 3.4 Anti-noise
+
+`auto_mute_after_ignored` is the safeguard missing from documented DIY attempts (the author of a well-known NFC water tracker **removed reminders entirely** because they became counterproductive). If three consecutive reminders for a habit produce no event within 30 minutes, the habit drops to a single reminder per window and is flagged in-app: *"Is this schedule still right?"*
+
+---
+
+## 4. Input methods
+
+NFC is the fastest path, not the only one. All of these produce the same `Event` and pass through the same engine; they differ only in `source`.
+
+| Method | Where | Notes |
+|---|---|---|
+| **NFC tap** | Tag within reach | The zero-friction path |
+| **Notification action** | Anywhere | Logs without opening the app (§3.3) |
+| **Today screen** | In app | Per habit: `+1 step` button, a stepper for a custom amount, and a time picker for backfill |
+| **Home screen widget** | Anywhere | Same one-tap logging when no tag is nearby |
+| **Catch-up entry** | In app | "I did 3 while I was out" — one event with `value = 3 × step`; the cascade rule (§2.2) distributes it across windows automatically |
+| **Shortcuts / automation** | iOS | `POST /v1/events` with `habit_key` |
+
+### 4.1 Backfill rules
+
+Manual entry is not just "log now" — it must handle *"this actually happened at 3pm."*
+
+1. `occurred_at` in the past → assign to the window where `opens_at <= occurred_at < due_at`. If it precedes the first window or follows the last, snap to the nearest one.
+2. If that window is `missed`, it may transition **`missed → satisfied`** as long as `occurred_at` is within `habit.backfill_hours` (default 36 h).
+3. Streaks are recomputed for every affected `local_date`.
+4. `occurred_at` in the future is rejected, with a few minutes of tolerance for clock skew.
+
+### 4.2 Deduplication applies to taps, not to intent
+
+`dedupe_seconds` exists to absorb NFC bounce and uncertain re-taps. It must **not** apply to `manual`, `widget` or `notification` events: deliberately logging two servings in a row is legitimate and the system must not silently swallow the second one.
+
+Idempotency via `client_event_id` still applies to *every* source — that protects against network retries and double-pressed buttons, which is a different problem from NFC bounce.
+
+---
+
+## 5. API contracts
+
+Base `/v1`. JSON. Auth: `Authorization: Bearer <device_token>`.
+
+### 5.1 `POST /v1/events` — the critical endpoint
+
+```jsonc
+// request
+{
+  "client_event_id": "01J8X...",     // client-generated UUID — idempotency key
+  "tag_id": "k3n9fj2mq7x1",          // or "habit_key": "hydration"
+  "device_id": "uuid",
+  "value": 500,                       // optional → habit.step_value
+  "source": "nfc",
+  "occurred_at": "2026-07-28T14:03:11-05:00"
+}
+```
+
+```jsonc
+// 200 — shaped to be displayed as-is in a toast, or read back by a shortcut
+{
+  "status": "applied",               // applied | duplicate | unbound | rejected
+  "habit": { "key": "hydration", "name": "Hydration", "icon": "💧" },
+  "progress": {
+    "done": 1500, "target": 2500, "unit": "ml",
+    "behind_by": 0,
+    "next_due_at": "2026-07-28T17:24:00-05:00"
+  },
+  "message": "1.5 L of 2.5 L · on track 👌",
+  "streak_days": 6
+}
+```
+
+`message` is the **server's** responsibility, not the client's. That way an iOS shortcut can display it with no logic of its own, and every future client benefits.
+
+### 5.2 Remaining endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/v1/today` | Dashboard: habits with progress, current and next window |
+| `GET` | `/v1/habits` · `POST` · `PATCH /:id` · `DELETE /:id` | CRUD |
+| `GET` | `/v1/tags` · `POST /v1/tags` | `POST` mints an opaque `tag_id` ready to write |
+| `POST` | `/v1/tags/:id/bind` | Bind tag → habit for the current user |
+| `POST` | `/v1/devices` | Register push token |
+| `POST` | `/v1/windows/:id/skip` | "Not today" — does not break the streak |
+| `POST` | `/v1/windows/:id/snooze` | Reschedule this window's reminder |
+| `GET` | `/v1/stats?habit=&from=&to=` | Heatmap, trends |
+| `POST` | `/v1/events/batch` | Offline queue drain |
+| `GET` | `/t/:tag_id` | **Web landing** (outside `/v1`). See §6.3 |
+
+### 5.3 Authentication
+
+- **App:** long-lived device token issued at registration, revocable per device.
+- **Automations (iOS Shortcuts):** long-lived token scoped to `events:write`, stored in the shortcut's header. **Never on the tag.** A cloned sticker yields a `tag_id` that is useless without a token.
+- **Web landing:** session cookie. With no session it shows "whose tag is this?" rather than logging blindly.
+
+---
+
+## 6. Platform ingest
+
+### 6.1 Android — the instant tap (phase 2)
+
+**Written to the tag:** a single NDEF URI record → `https://<host>/t/<tag_id>`.
+
+```xml
+<activity android:name=".TapActivity"
+          android:launchMode="singleTask"
+          android:theme="@style/Theme.Translucent.NoTitleBar"
+          android:excludeFromRecents="true">
+  <intent-filter>
+    <action android:name="android.nfc.action.NDEF_DISCOVERED"/>
+    <category android:name="android.intent.category.DEFAULT"/>
+    <data android:scheme="https" android:host="<host>" android:pathPrefix="/t/"/>
+  </intent-filter>
+</activity>
+```
+
+`NDEF_DISCOVERED` outranks the browser in Android's tag dispatch, and since only this app declares that host and path, the OS launches it directly **with no chooser**. The activity draws nothing: it reads the `tag_id`, writes the event to a local queue (Room), shows a toast with `message`, cancels the pending local notification for that window, and calls `finish()`. Sync runs through `WorkManager`.
+
+*Optional:* adding an **AAR** (Android Application Record) as a second NDEF record guarantees the app opens and sends users to the Play Store when it is not installed — at the cost of the web fallback. 504 bytes fits both records comfortably; decide after testing.
+
+### 6.2 iOS — no tag rewriting (phase 3)
+
+**The tags do not change.** Shortcuts matches automations on the chip's **UID** and ignores NDEF content entirely, so stickers written for Android work as-is.
+
+- **Logging:** NFC personal automation → `Get Contents of URL` (`POST /v1/events` with `habit_key` and token) → "Run Immediately". No confirmation, and **no app install required** just to log.
+- **iOS app:** adds the dashboard, notifications, offline queue and tag writing. It also exposes **App Intents**, so the shortcut can call the app instead of the URL and inherit the offline queue — the weakness of the pure-HTTP path.
+- **Onboarding cost:** each tag requires the user to create an automation by hand. Not automatable. Mitigate with step-by-step in-app guidance and a shareable iCloud shortcut template.
+
+### 6.3 Web landing `/t/:tag_id` — the wildcard
+
+One URL serving three purposes:
+
+1. **Phase 1 with no app:** tap the tag → browser popup → tap open → the page logs the event and shows progress. Two taps, but it validates the entire system before a line of Android code exists.
+2. **Fallback:** the URL keeps working when the app is not installed.
+3. **Onboarding:** someone without an account taps a tag and gets an explanation plus sign-up.
+
+---
+
+## 7. Profile schema
+
+`profiles/example.json` is committed; `profiles/<name>.json` is gitignored. It is the declarative seed for an account — the same format serves import/export and lets someone else start from a shared configuration without inheriting anyone's data.
+
+```jsonc
+{
+  "$schema": "../packages/schemas/profile.schema.json",
+  "timezone": "America/New_York",
+  "day_start": "04:00",
+  "quiet_hours": { "from": "22:30", "to": "06:30" },
+  "habits": [
+    {
+      "key": "hydration",
+      "name": "Hydration",
+      "icon": "💧",
+      "type": "count",
+      "unit": "ml",
+      "target_value": 2500,
+      "step_value": 500,
+      "schedule": { "kind": "distributed", "start": "07:00", "end": "20:00", "carry_over": true },
+      "reminders": { "offsets_minutes": [15], "max_per_window": 1, "max_per_day": 4 },
+      "dedupe_seconds": 90
+    },
+    {
+      "key": "wind-down",
+      "name": "Wind-down routine",
+      "icon": "🌙",
+      "type": "deadline",
+      "schedule": { "kind": "deadline", "opens_at": "20:00", "due_at": "21:30" },
+      "reminders": { "offsets_minutes": [-30, 15], "max_per_window": 2, "escalate": true }
+    },
+    {
+      "key": "medication",
+      "name": "Medication",
+      "icon": "💊",
+      "type": "fixed_times",
+      "schedule": { "kind": "fixed_times", "times": ["08:00"], "grace_minutes": 60 },
+      "reminders": { "offsets_minutes": [0, 20, 45], "max_per_window": 3 }
+    }
+  ],
+  "tags": []   // populated when stickers are written; real tag ids are never committed
+}
+```
+
+---
+
+## 8. Repository layout
+
+```
+nfc-tags/
+├─ packages/
+│  ├─ core/            # PUBLIC · pure TypeScript, no I/O, no Date.now()
+│  │   ├─ windows/     #   generation per schedule kind
+│  │   ├─ apply/       #   event application, cascade, dedupe, backfill
+│  │   ├─ streaks/
+│  │   └─ reminders/   #   which reminders are due and which are suppressed
+│  └─ schemas/         # PUBLIC · zod + JSON Schema shared by API and app
+├─ apps/
+│  ├─ api/             # PUBLIC · Hono + Postgres (Drizzle) + scheduler
+│  └─ mobile/          # PUBLIC · Expo dev client
+├─ profiles/
+│  ├─ example.json     # committed
+│  └─ *.json           # gitignored
+├─ docs/
+├─ _private/           # gitignored · local context only
+└─ .env                # gitignored
+```
+
+**Stack:** pnpm workspaces + Turborepo · TypeScript throughout · Hono + Drizzle + Postgres · Expo dev client with `react-native-nfc-manager` (requires native code — **does not run in Expo Go**) and `expo-notifications` · Expo Push Service (one integration wrapping FCM and APNs) · Fly.io or Railway for deploys · `pg-boss` on the same Postgres for scheduling.
+
+`packages/core` imports nothing from `apps/`. That dependency direction is what keeps the domain testable and reusable, and what lets iOS arrive later without touching any logic.
+
+---
+
+## 9. Phases
+
+| Phase | Deliverable | Done when |
+|---|---|---|
+| **1 · Core** | `packages/core` with a tested window engine + `apps/api` + the `/t/:id` landing. Tags written with NFC Tools. | Tapping a sticker and opening the popup records the event with correct progress. No first-party app yet. |
+| **2 · Android** | Expo app: invisible `TapActivity`, offline queue (Room + WorkManager), push and local notifications with action buttons, tag writing, dashboard, manual entry and widget. | **Tapping the phone requires no further interaction**, and the reminder fires only when actually behind. |
+| **3 · iOS** | iOS app with App Intents plus an automation setup guide. Same stickers, no rewriting. | An iPhone logs into the same account without touching the hardware. |
+| **4 · Multi-person** | Accounts, shared bindings, challenges. | Two phones, one sticker, two counters. |
+
+Phase 1 starts with three habits covering three distinct types (`count`, `deadline`, `fixed_times`), exercising the whole engine without inflating scope.
+
+---
+
+## 10. Open decisions
+
+| # | Decision | Recommendation |
+|---|---|---|
+| 1 | Write an AAR alongside the URI record? | Decide after testing dispatch on a real device. Skip it if the web fallback behaves well. |
+| 2 | API host | A short one helps — the URL is visible in the browser popup during phase 1. |
+| 3 | Write to Health Connect / Apple Health? | Yes, phase 2+. Ecosystem integration, not a dependency. Low cost, high value. |
+| 4 | Home screen widget | Phase 2. The backup for when no tag is nearby. |
+
+---
+
+## 11. Explicitly out of scope
+
+- A general-purpose NFC reader/writer (NFC Tools does it better).
+- A PWA as the primary product — iOS Web Push only works when installed to the Home Screen, with no Background Sync.
+- NTAG 424 DNA / anti-cloning. The worst possible attack is someone logging a glass of water.
+- Heavy gamification (XP, badges, levels). TagTrack already competes there; the differentiator is the window engine.
