@@ -83,8 +83,11 @@ Exists for two reasons: push targeting, and resolving **shared tags** — the sa
 | `fixed_times` | One or more events at specific times | Medication at 08:00 and 20:00 |
 | `limit` | Counts toward a **ceiling**; warns on approach, not on absence | Caffeine, max 2 |
 | `periodic` | Every N days, no fixed time | Change bedsheets weekly |
+| `quota` | N times within a period, on no particular days | Gym three times a week |
 
-All five share `Event` and `Window`. Only the window generator and the success condition differ, which keeps the core small.
+All six share `Event` and `Window`. Only the window generator and the success condition differ, which keeps the core small.
+
+`quota` is the one that breaks the day-scoped mould: its window spans the whole period and is filed under the period's first day, so a lookup for "today" still finds this week's window. See §2.4.
 
 ### 1.6 `schedule` (jsonb, discriminated by `type`)
 
@@ -103,6 +106,9 @@ All five share `Event` and `Window`. Only the window generator and the success c
 
 // periodic
 { "kind": "periodic", "every_days": 7, "preferred_time": "10:00" }
+
+// quota
+{ "kind": "quota", "period": "week", "target_count": 3, "preferred_time": "18:00" }
 ```
 
 `start` also accepts the symbolic value `"wake"`, resolved against `user.day_start` or the first event of the day. This lets windows shift on late mornings instead of being born already expired.
@@ -200,7 +206,31 @@ behind_by = Σ (expected_value - filled_value)  over windows where due_at < now 
 
 This produces the contextual message — *"One serving behind. 1.5 L left, 4 h to go."* — which is the reason this project exists.
 
-### 2.4 End of day
+### 2.4 Quota pacing — days left versus sessions left
+
+A `quota` cannot use `behind_by`. Its window is only due at the end of the period, so you would first learn you were behind on Sunday night, when it is too late to act. A linear pace ("you should be at 1.7 sessions by Wednesday") is technically available but reads as nonsense.
+
+The honest signal is **slack**:
+
+```
+sessions_remaining = target_count − done
+days_remaining     = days left in the period, including today
+slack              = days_remaining − sessions_remaining
+```
+
+| Slack | Meaning | Nudge cadence |
+|---|---|---|
+| ≥ 2 | Plenty of room | every 3 days |
+| 1 | One spare day left | every 2 days |
+| 0 | Must go every remaining day | daily, high urgency |
+| < 0 | The period can no longer be reached | **silent** |
+| complete | Target met | silent |
+
+The last two rows matter as much as the first three. Nagging about a target that has become arithmetically impossible is the fastest way to teach someone to ignore notifications; the honest move is to say so once and stop.
+
+Nudges are anchored to a wall-clock `preferred_time` rather than firing whenever the scheduler ticks, so they land when acting on them is realistic.
+
+### 2.5 End of day
 
 A job at `day_start` marks every `pending` window whose `due_at` has passed as `missed`, then recomputes streaks. A day counts as complete when `filled_total >= target_value` (for `count`) or when all windows are `satisfied`/`skipped` (for the rest).
 
