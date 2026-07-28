@@ -1,4 +1,5 @@
 {
+  "$schema": "../packages/schemas/profile.schema.json",
   "timezone": "America/New_York",
   "day_start": "04:00",
   "quiet_hours": { "from": "22:30", "to": "06:30" },
