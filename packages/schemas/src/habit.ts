@@ -1,0 +1,160 @@
+/**
+ * Habit and schedule contracts.
+ *
+ * Beyond shape validation these encode the cross-field rules that would
+ * otherwise surface as silently wrong behaviour: a habit whose type and
+ * schedule disagree, or a divisible goal with nothing to divide by.
+ */
+
+import { z } from 'zod';
+import { localTimeSchema, slugSchema, weekdaySchema } from './common.js';
+
+export const habitTypeSchema = z.enum(['count', 'deadline', 'fixed_times', 'limit', 'periodic']);
+
+export const eventSourceSchema = z.enum([
+  'nfc',
+  'widget',
+  'manual',
+  'notification',
+  'shortcut',
+  'api',
+]);
+
+export const windowStatusSchema = z.enum(['pending', 'satisfied', 'missed', 'skipped']);
+
+export const scheduleSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('distributed'),
+    /** `'wake'` defers the start to the user's actual wake time. */
+    start: z.union([localTimeSchema, z.literal('wake')]),
+    end: localTimeSchema,
+    carry_over: z.boolean().optional(),
+  }),
+  z.object({
+    kind: z.literal('deadline'),
+    opens_at: localTimeSchema,
+    due_at: localTimeSchema,
+  }),
+  z.object({
+    kind: z.literal('fixed_times'),
+    times: z.array(localTimeSchema).min(1).max(12),
+    grace_minutes: z.number().int().positive().max(720).optional(),
+  }),
+  z.object({
+    kind: z.literal('limit'),
+    max_value: z.number().positive(),
+    window: z.literal('day'),
+  }),
+  z.object({
+    kind: z.literal('periodic'),
+    every_days: z.number().int().min(1).max(365),
+    preferred_time: localTimeSchema.optional(),
+  }),
+]);
+
+export const reminderConfigSchema = z.object({
+  /** Minutes relative to `due_at`; negative fires before, positive after. */
+  offsets_minutes: z.array(z.number().int().min(-1440).max(1440)).min(1).max(6),
+  max_per_window: z.number().int().min(0).max(10).optional(),
+  max_per_day: z.number().int().min(0).max(50).optional(),
+  respect_quiet_hours: z.boolean().optional(),
+  escalate: z.boolean().optional(),
+  auto_mute_after_ignored: z.number().int().min(1).max(20).optional(),
+});
+
+/**
+ * Habit type and schedule kind are one-to-one. Keeping both fields makes the
+ * intent readable, and validating the pairing removes a whole class of configs
+ * that parse cleanly but generate the wrong windows.
+ */
+export const SCHEDULE_KIND_BY_HABIT_TYPE = {
+  count: 'distributed',
+  deadline: 'deadline',
+  fixed_times: 'fixed_times',
+  limit: 'limit',
+  periodic: 'periodic',
+} as const satisfies Record<z.infer<typeof habitTypeSchema>, z.infer<typeof scheduleSchema>['kind']>;
+
+export const habitDefinitionSchema = z
+  .object({
+    key: slugSchema,
+    name: z.string().min(1).max(80),
+    icon: z.string().max(8).optional(),
+    color: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/, 'Expected a hex colour such as #4F9DDE')
+      .optional(),
+    type: habitTypeSchema,
+    unit: z.string().max(16).nullish(),
+    target_value: z.number().positive().nullish(),
+    step_value: z.number().positive().nullish(),
+    schedule: scheduleSchema,
+    reminders: reminderConfigSchema.optional(),
+    dedupe_seconds: z.number().int().min(0).max(3600).default(60),
+    backfill_hours: z
+      .number()
+      .int()
+      .min(0)
+      .max(24 * 14)
+      .default(36),
+    days_of_week: z.array(weekdaySchema).min(1).max(7).optional(),
+    active: z.boolean().default(true),
+  })
+  .superRefine((habit, ctx) => {
+    const expectedKind = SCHEDULE_KIND_BY_HABIT_TYPE[habit.type];
+    if (habit.schedule.kind !== expectedKind) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['schedule', 'kind'],
+        message: `A "${habit.type}" habit needs a "${expectedKind}" schedule, got "${habit.schedule.kind}"`,
+      });
+    }
+
+    if (habit.schedule.kind === 'distributed') {
+      if (habit.target_value != null && habit.step_value == null) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['step_value'],
+          message: 'A distributed goal needs a step_value to divide the target by',
+        });
+      }
+      if (habit.step_value != null && habit.target_value == null) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['target_value'],
+          message: 'A step_value is only meaningful alongside a target_value',
+        });
+      }
+      if (habit.schedule.start !== 'wake' && habit.schedule.start === habit.schedule.end) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['schedule', 'end'],
+          message: 'A distributed schedule cannot start and end at the same time',
+        });
+      }
+    }
+
+    if (habit.schedule.kind === 'deadline' && habit.schedule.opens_at === habit.schedule.due_at) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['schedule', 'due_at'],
+        message: 'A deadline cannot be due the moment it opens',
+      });
+    }
+
+    if (habit.schedule.kind === 'fixed_times') {
+      const unique = new Set(habit.schedule.times);
+      if (unique.size !== habit.schedule.times.length) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['schedule', 'times'],
+          message: 'Duplicate times would generate overlapping windows',
+        });
+      }
+    }
+  });
+
+export type Schedule = z.infer<typeof scheduleSchema>;
+export type ReminderConfig = z.infer<typeof reminderConfigSchema>;
+export type HabitDefinition = z.infer<typeof habitDefinitionSchema>;
+export type HabitDefinitionInput = z.input<typeof habitDefinitionSchema>;

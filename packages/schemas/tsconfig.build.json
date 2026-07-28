@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    // Development resolves @nfc-tags/core straight to its sources so typecheck
+    // works without a build. The build must not: pulling those sources into
+    // this program would place emitted files outside rootDir. Here the package
+    // resolves to core's built types instead, which pnpm's topological ordering
+    // guarantees exist by the time this runs.
+    "paths": {}
+  },
+  "include": ["src/**/*"],
+  "exclude": ["src/**/*.test.ts"]
+}
