@@ -1,0 +1,219 @@
+/**
+ * The one use case everything else exists to serve: a tap becomes state.
+ *
+ * The engine decides *what* the tap means; this module only resolves what was
+ * tapped, feeds the engine, and persists the answer atomically.
+ */
+
+import { and, eq, gte, lte } from 'drizzle-orm';
+import {
+  applyEvent,
+  buildProgressMessage,
+  computeProgress,
+  resolveLocalDate,
+} from '@nfc-tags/core';
+import type { EventSource, RecentEvent } from '@nfc-tags/core';
+import type { LogEventRequest, LogEventResponse } from '@nfc-tags/schemas';
+import type { Db } from '../db/client.js';
+import { events, habits, tagBindings, windows } from '../db/schema.js';
+import type { DeviceRow, HabitRow, UserRow } from '../db/schema.js';
+import { toCoreHabit, toCoreWindow, toProgressPayload } from '../domain/mappers.js';
+import { newId } from '../ids.js';
+import { ensureWindows, findWindows } from './windows.js';
+import { computeStreak } from './streak.js';
+
+export interface LogEventContext {
+  db: Db;
+  user: UserRow;
+  device?: DeviceRow | undefined;
+  now: number;
+}
+
+interface ResolvedTarget {
+  habit: HabitRow;
+  tagId?: string | undefined;
+  valueOverride?: number | undefined;
+}
+
+export function logEvent(ctx: LogEventContext, body: LogEventRequest): LogEventResponse {
+  const { db, user, now } = ctx;
+
+  const target = resolveTarget(db, user, body);
+  if (!target) {
+    return body.tag_id
+      ? {
+          status: 'unbound',
+          message: 'This tag is not linked to a habit yet.',
+          reason: 'tag_not_bound',
+        }
+      : { status: 'rejected', message: 'Unknown habit.', reason: 'habit_not_found' };
+  }
+
+  const { habit } = target;
+  const occurredAt = body.occurred_at ? Date.parse(body.occurred_at) : now;
+  const localDate = resolveLocalDate(occurredAt, user.timezone, user.dayStart);
+
+  // Idempotency is checked before anything else so a retry is cheap and can
+  // never partially apply.
+  const alreadySeen = db
+    .select({ id: events.id })
+    .from(events)
+    .where(and(eq(events.userId, user.id), eq(events.clientEventId, body.client_event_id)))
+    .get();
+
+  if (alreadySeen) {
+    return respond(ctx, habit, localDate, 'duplicate', 'idempotent');
+  }
+
+  const windowRows = ensureWindows(db, user, habit, localDate);
+  const coreHabit = toCoreHabit(habit);
+
+  const result = applyEvent({
+    habit: coreHabit,
+    windows: windowRows.map(toCoreWindow),
+    event: {
+      client_event_id: body.client_event_id,
+      source: body.source as EventSource,
+      occurred_at: occurredAt,
+      value: body.value ?? target.valueOverride,
+    },
+    now,
+    recentEvents: findRecentEvents(db, habit, occurredAt),
+  });
+
+  if (result.status === 'rejected') {
+    return respond(ctx, habit, localDate, 'rejected', result.reason);
+  }
+  if (result.status === 'duplicate') {
+    return respond(ctx, habit, localDate, 'duplicate', result.reason);
+  }
+
+  const changed = result.windows.filter((window, position) => {
+    const before = windowRows[position];
+    return (
+      before !== undefined &&
+      (before.filledValue !== window.filled_value || before.status !== window.status)
+    );
+  });
+
+  const totalValue =
+    result.allocations.reduce((sum, allocation) => sum + allocation.value, 0) + result.bonus_value;
+
+  db.transaction((tx) => {
+    tx.insert(events)
+      .values({
+        id: newId(),
+        userId: user.id,
+        habitId: habit.id,
+        windowId: changed[0]?.id ?? null,
+        tagId: target.tagId ?? null,
+        deviceId: ctx.device?.id ?? null,
+        value: totalValue,
+        occurredAt,
+        receivedAt: now,
+        source: body.source as EventSource,
+        clientEventId: body.client_event_id,
+        status: 'applied',
+        allocations: result.allocations,
+      })
+      .run();
+
+    for (const window of changed) {
+      tx.update(windows)
+        .set({
+          filledValue: window.filled_value,
+          status: window.status,
+          satisfiedAt: window.satisfied_at ?? null,
+        })
+        .where(eq(windows.id, window.id))
+        .run();
+    }
+  });
+
+  return respond(ctx, habit, localDate, 'applied', undefined, result.over_limit);
+}
+
+function resolveTarget(db: Db, user: UserRow, body: LogEventRequest): ResolvedTarget | null {
+  if (body.tag_id) {
+    const row = db
+      .select({ binding: tagBindings, habit: habits })
+      .from(tagBindings)
+      .innerJoin(habits, eq(habits.id, tagBindings.habitId))
+      .where(
+        and(
+          eq(tagBindings.tagId, body.tag_id),
+          eq(tagBindings.userId, user.id),
+          eq(tagBindings.active, true),
+        ),
+      )
+      .get();
+
+    if (!row) return null;
+    return {
+      habit: row.habit,
+      tagId: body.tag_id,
+      valueOverride: row.binding.valueOverride ?? undefined,
+    };
+  }
+
+  const habit = db
+    .select()
+    .from(habits)
+    .where(and(eq(habits.userId, user.id), eq(habits.key, body.habit_key ?? '')))
+    .get();
+
+  return habit ? { habit } : null;
+}
+
+/**
+ * Only events close enough in time to be a bounced read of the same tap. The
+ * engine decides whether that matters — deliberate entries are never debounced.
+ */
+function findRecentEvents(db: Db, habit: HabitRow, occurredAt: number): RecentEvent[] {
+  const span = (habit.dedupeSeconds ?? 60) * 1000;
+  if (span <= 0) return [];
+
+  return db
+    .select({
+      client_event_id: events.clientEventId,
+      source: events.source,
+      occurred_at: events.occurredAt,
+    })
+    .from(events)
+    .where(
+      and(
+        eq(events.habitId, habit.id),
+        eq(events.status, 'applied'),
+        gte(events.occurredAt, occurredAt - span),
+        lte(events.occurredAt, occurredAt + span),
+      ),
+    )
+    .all();
+}
+
+function respond(
+  ctx: LogEventContext,
+  habit: HabitRow,
+  localDate: string,
+  status: LogEventResponse['status'],
+  reason?: string,
+  overLimit = false,
+): LogEventResponse {
+  const { db, now } = ctx;
+  const coreWindows = findWindows(db, habit.id, localDate).map(toCoreWindow);
+  const progress = computeProgress({ habit: toCoreHabit(habit), windows: coreWindows, now });
+
+  return {
+    status,
+    habit: {
+      key: habit.key,
+      name: habit.name,
+      ...(habit.icon ? { icon: habit.icon } : {}),
+      ...(habit.color ? { color: habit.color } : {}),
+    },
+    progress: toProgressPayload(progress),
+    message: buildProgressMessage({ progress, overLimit }),
+    streak_days: computeStreak(db, habit, localDate),
+    ...(reason ? { reason } : {}),
+  };
+}

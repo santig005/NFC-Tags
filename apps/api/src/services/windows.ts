@@ -1,0 +1,80 @@
+/**
+ * Window materialisation.
+ *
+ * Windows are created lazily on first touch of a local date rather than by a
+ * nightly job alone. That keeps a brand-new habit usable immediately and makes
+ * the API correct even if the scheduler is down.
+ */
+
+import { and, desc, eq } from 'drizzle-orm';
+import { generateWindows } from '@nfc-tags/core';
+import type { LocalDate } from '@nfc-tags/core';
+import type { Db } from '../db/client.js';
+import { windows } from '../db/schema.js';
+import type { HabitRow, UserRow, WindowRow } from '../db/schema.js';
+import { toCoreHabit } from '../domain/mappers.js';
+import { newId } from '../ids.js';
+
+export function findWindows(db: Db, habitId: string, localDate: LocalDate): WindowRow[] {
+  return db
+    .select()
+    .from(windows)
+    .where(and(eq(windows.habitId, habitId), eq(windows.localDate, localDate)))
+    .orderBy(windows.idx)
+    .all();
+}
+
+/** The anchor a `periodic` schedule counts its interval from. */
+function lastCompletedDate(db: Db, habitId: string): LocalDate | undefined {
+  const row = db
+    .select({ localDate: windows.localDate })
+    .from(windows)
+    .where(and(eq(windows.habitId, habitId), eq(windows.status, 'satisfied')))
+    .orderBy(desc(windows.localDate))
+    .limit(1)
+    .get();
+  return row?.localDate;
+}
+
+export function ensureWindows(
+  db: Db,
+  user: UserRow,
+  habit: HabitRow,
+  localDate: LocalDate,
+): WindowRow[] {
+  const existing = findWindows(db, habit.id, localDate);
+  if (existing.length > 0) return existing;
+
+  const plans = generateWindows({
+    habit: toCoreHabit(habit),
+    localDate,
+    timezone: user.timezone,
+    dayStart: user.dayStart,
+    lastCompletedDate: lastCompletedDate(db, habit.id),
+  });
+
+  // An empty plan is a real answer: the habit does not apply today.
+  if (plans.length === 0) return [];
+
+  const rows = plans.map((plan) => ({
+    id: newId(),
+    userId: user.id,
+    habitId: habit.id,
+    localDate,
+    idx: plan.index,
+    opensAt: plan.opens_at,
+    dueAt: plan.due_at,
+    expectedValue: plan.expected_value,
+    filledValue: 0,
+    status: 'pending' as const,
+    satisfiedAt: null,
+    remindersSent: 0,
+  }));
+
+  // Two simultaneous taps can both reach this point. The unique index on
+  // (habit, date, index) makes the loser a no-op rather than a duplicate day,
+  // so both re-read the same materialised set.
+  db.insert(windows).values(rows).onConflictDoNothing().run();
+
+  return findWindows(db, habit.id, localDate);
+}
