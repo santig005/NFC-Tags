@@ -1,0 +1,38 @@
+{
+  "timezone": "America/New_York",
+  "day_start": "04:00",
+  "quiet_hours": { "from": "22:30", "to": "06:30" },
+  "habits": [
+    {
+      "key": "hydration",
+      "name": "Hydration",
+      "icon": "💧",
+      "type": "count",
+      "unit": "ml",
+      "target_value": 2500,
+      "step_value": 500,
+      "schedule": { "kind": "distributed", "start": "07:00", "end": "20:00", "carry_over": true },
+      "reminders": { "offsets_minutes": [15], "max_per_window": 1, "max_per_day": 4 },
+      "dedupe_seconds": 90
+    },
+    {
+      "key": "wind-down",
+      "name": "Wind-down routine",
+      "icon": "🌙",
+      "type": "deadline",
+      "schedule": { "kind": "deadline", "opens_at": "20:00", "due_at": "21:30" },
+      "reminders": { "offsets_minutes": [-30, 15], "max_per_window": 2, "escalate": true }
+    },
+    {
+      "key": "medication",
+      "name": "Medication",
+      "icon": "💊",
+      "type": "fixed_times",
+      "unit": "dose",
+      "step_value": 1,
+      "schedule": { "kind": "fixed_times", "times": ["08:00"], "grace_minutes": 60 },
+      "reminders": { "offsets_minutes": [0, 20, 45], "max_per_window": 3 }
+    }
+  ],
+  "tags": []
+}
