@@ -1,0 +1,16 @@
+{
+  "name": "nfc-tags",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Tap-driven habit tracking with NFC tags: an adaptive window and reminder engine.",
+  "license": "MIT",
+  "packageManager": "pnpm@11.5.1",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "build": "pnpm -r --if-present build"
+  }
+}
