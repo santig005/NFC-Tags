@@ -4,3 +4,7 @@ export { generateWindows } from './windows/generate.js';
 export type { GenerateWindowsOptions } from './windows/generate.js';
 export { applyEvent } from './apply/applyEvent.js';
 export type { ApplyEventOptions } from './apply/applyEvent.js';
+export { computeProgress } from './progress.js';
+export type { ComputeProgressOptions } from './progress.js';
+export { buildProgressMessage, formatQuantity } from './message.js';
+export type { BuildProgressMessageOptions } from './message.js';
