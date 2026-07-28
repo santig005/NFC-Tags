@@ -13,6 +13,7 @@
 
 import { sqliteTable, text, integer, real, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import type {
+  AchievementCode,
   Allocation,
   EventSource,
   HabitType,
@@ -203,6 +204,39 @@ export const reminders = sqliteTable(
   (table) => [
     index('reminders_habit_sent_idx').on(table.habitId, table.sentAt),
     index('reminders_user_date_idx').on(table.userId, table.localDate),
+  ],
+);
+
+/**
+ * What has already been recognised. The unique index is the whole mechanism:
+ * `scope` decides how often something may recur — empty for once ever, a date
+ * for once a day, a milestone value for once per milestone.
+ */
+export const achievements = sqliteTable(
+  'achievements',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id),
+    habitId: text('habit_id')
+      .notNull()
+      .references(() => habits.id),
+    code: text('code').$type<AchievementCode>().notNull(),
+    scope: text('scope').notNull(),
+    title: text('title').notNull(),
+    detail: text('detail').notNull(),
+    localDate: text('local_date').notNull(),
+    unlockedAt: integer('unlocked_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('achievements_unique_idx').on(
+      table.userId,
+      table.habitId,
+      table.code,
+      table.scope,
+    ),
+    index('achievements_user_date_idx').on(table.userId, table.localDate),
   ],
 );
 

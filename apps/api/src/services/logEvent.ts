@@ -8,7 +8,7 @@
 import { and, eq, gte, isNull, lte } from 'drizzle-orm';
 import { applyEvent, resolveLocalDate } from '@nfc-tags/core';
 import type { EventSource, RecentEvent } from '@nfc-tags/core';
-import type { LogEventRequest, LogEventResponse } from '@nfc-tags/schemas';
+import type { AchievementPayload, LogEventRequest, LogEventResponse } from '@nfc-tags/schemas';
 import type { Db } from '../db/client.js';
 import { events, habits, reminders, tagBindings, windows } from '../db/schema.js';
 import type { DeviceRow, HabitRow, UserRow } from '../db/schema.js';
@@ -16,6 +16,7 @@ import { toCoreHabit, toCoreWindow, toProgressPayload } from '../domain/mappers.
 import { describeHabit } from '../domain/state.js';
 import { newId } from '../ids.js';
 import { ensureWindows } from './windows.js';
+import { unlockAchievements } from './achievements.js';
 
 export interface LogEventContext {
   db: Db;
@@ -40,8 +41,9 @@ export function logEvent(ctx: LogEventContext, body: LogEventRequest): LogEventR
           status: 'unbound',
           message: 'This tag is not linked to a habit yet.',
           reason: 'tag_not_bound',
+          unlocked: [],
         }
-      : { status: 'rejected', message: 'Unknown habit.', reason: 'habit_not_found' };
+      : { status: 'rejected', message: 'Unknown habit.', reason: 'habit_not_found', unlocked: [] };
   }
 
   const { habit } = target;
@@ -132,7 +134,20 @@ export function logEvent(ctx: LogEventContext, body: LogEventRequest): LogEventR
       .run();
   });
 
-  return respond(ctx, habit, localDate, 'applied', undefined, result.over_limit);
+  // Evaluated after the event is durable, so recognition can never be reported
+  // for something that failed to record.
+  const state = describeHabit(db, habit, localDate, now, { overLimit: result.over_limit });
+  const unlocked = unlockAchievements(db, {
+    user,
+    habit,
+    localDate,
+    progress: state.progress,
+    quota: state.quota,
+    occurredAt,
+    now,
+  });
+
+  return respond(ctx, habit, localDate, 'applied', undefined, result.over_limit, unlocked);
 }
 
 function resolveTarget(db: Db, user: UserRow, body: LogEventRequest): ResolvedTarget | null {
@@ -200,11 +215,13 @@ function respond(
   status: LogEventResponse['status'],
   reason?: string,
   overLimit = false,
+  unlocked: AchievementPayload[] = [],
 ): LogEventResponse {
   const state = describeHabit(ctx.db, habit, localDate, ctx.now, { overLimit });
 
   return {
     status,
+    unlocked,
     habit: {
       key: habit.key,
       name: habit.name,

@@ -15,6 +15,13 @@
       "when": 1785242175535,
       "tag": "0001_steep_spyke",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1785263704270,
+      "tag": "0002_rare_epoch",
+      "breakpoints": true
     }
   ]
 }
