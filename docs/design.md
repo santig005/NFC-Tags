@@ -326,6 +326,32 @@ The payload carries everything needed to act, so the buttons work with no connec
 
 `auto_mute_after_ignored` is the safeguard missing from documented DIY attempts (the author of a well-known NFC water tracker **removed reminders entirely** because they became counterproductive). If three consecutive reminders for a habit produce no event within 30 minutes, the habit drops to a single reminder per window and is flagged in-app: *"Is this schedule still right?"*
 
+### 3.5 The weekly summary — the signal reminders cannot carry
+
+Every reminder is about one moment: this window is due, you are a serving behind. None of them can see the failure that actually ends a habit, which is drifting away from it. No single day is bad enough to fire anything, and then it has been three weeks.
+
+So one week is compared against the week before it, per habit. **The comparison is the point.** "5 of 7 days" is a number; "5 of 7 days, down from 7" is a signal, and it is the only one in the system that can say the thing nobody notices in time.
+
+The verdict is one of five: `new`, `improved`, `held`, `slipped`, `dormant`. A rate has to move by more than 10 points to count as a direction rather than noise — one day in seven is 14 points, so a real day of drift registers and a wobble does not.
+
+Attention is **graded rather than boolean**, because flattening it would bury the case that matters:
+
+| Level | When | Why |
+|---|---|---|
+| `urgent` | `dormant` — nothing logged this week, something last week | The habit was abandoned and no other signal exists |
+| `watch` | `slipped`, or a rate under 50% | A real decline, or a habit that is chronically weak — usually a goal set wrong rather than a person failing |
+| `none` | everything else | Silence is a feature here too |
+
+Three rules stop it from crying wolf:
+
+- **A first week is never scolded.** There is nothing to compare against, so a weak start is just a start.
+- **Silence is not the same as failing.** A habit logged every day and never completed reads as zero days kept, exactly like one that was abandoned. Only the second has stopped, and only the second is `dormant` — which is why events are counted separately from windows.
+- **A perfect week is never dormant.** A ceiling habit succeeds by producing no events at all: no coffee logged because none was drunk. Its windows close satisfied, and the rate says so.
+
+A quota is counted in **sessions, not periods**. Its week holds exactly one window, so "0 of 1" would be true and useless where "2 of 3 sessions" is what happened and what can be acted on.
+
+Delivery is deliberately not wired up yet: `notifications/delivery.ts` still logs to a console, and a digest nobody receives is not a signal. `GET /v1/summary` exists now; pushing it lands with real push.
+
 ---
 
 ## 4. Input methods
@@ -405,6 +431,7 @@ Base `/v1`. JSON. Auth: `Authorization: Bearer <device_token>`.
 | `POST` | `/v1/windows/:id/skip` | "Not today" — does not break the streak |
 | `POST` | `/v1/windows/:id/snooze` | Reschedule this window's reminder |
 | `GET` | `/v1/stats?habit=&from=&to=` | Heatmap, trends |
+| `GET` | `/v1/summary?week=` | A week per habit against the week before. See §3.5 |
 | `POST` | `/v1/events/batch` | Offline queue drain |
 | `GET` | `/t/:tag_id` | **Web landing** (outside `/v1`). Renders; never logs. See §6.3 |
 | `POST` | `/t/:tag_id/log` | What the landing page calls. Cookie auth, same response shape as `/v1/events` |

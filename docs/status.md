@@ -1,9 +1,9 @@
 # Project status
 
-**Updated:** 2026-07-28
-**Branch:** `fix/quota-streaks`, cut from `main`. The `feat/core-engine` work is
+**Updated:** 2026-07-29
+**Branch:** `feat/phase-1-landing`, cut from `main`. The `feat/core-engine` work is
 merged and pushed: `main` and `origin/main` are level with it.
-**Tests:** 277 passing — core 146, schemas 38, api 93. `pnpm typecheck` clean.
+**Tests:** 313 passing — core 164, schemas 38, api 111. `pnpm typecheck` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do, and
 [design.md](./design.md) for the domain model and engine. This file is the
@@ -23,6 +23,7 @@ No I/O, no ambient clock, no dependencies. `now` is always a parameter.
 | `windows/generate.ts` | Turns a schedule into the day's or period's windows |
 | `apply/applyEvent.ts` | What a tap means: cascade, partial fills, idempotency, debounce, backfill |
 | `progress.ts` | `behind_by` and daily totals |
+| `summary.ts` | What a week means against the week before it |
 | `quota.ts` | Slack-based pacing for period goals |
 | `reminders.ts` | Whether to interrupt someone right now |
 | `achievements.ts` | What this moment is worth acknowledging |
@@ -45,6 +46,7 @@ at compile time that the schemas and the engine still agree. A generated
 | `GET` | `/v1/habits` | Current configuration |
 | `PATCH` | `/v1/habits/:key` | Edit a goal |
 | `GET` | `/v1/calendar` | Day-by-day history, streaks, completion rate |
+| `GET` | `/v1/summary` | A week per habit against the week before, and what needs attention |
 | `GET` | `/t/:tag_id` | Web landing. Renders a page; **never logs** |
 | `POST` | `/t/:tag_id/log` | What that page calls. Cookie auth |
 | `GET` | `/pair?token=` | Device token → session cookie, once, by hand |
@@ -106,7 +108,7 @@ These are load-bearing. Change them deliberately, not by accident.
 | **Pluralisation** | Messages read "0 dose of 1 dose". Cosmetic, but it appears in notifications. |
 | **SQLite, not Postgres** | Deliberate, to start without infrastructure. All SQL is in the service layer and instants are integers, so the move is a schema swap. |
 | **`.claude/settings.json` untracked** | Contains a machine-specific absolute path. |
-| **Branch unmerged** | `fix/quota-streaks` → `main` when ready. |
+| **Branch unmerged** | `feat/phase-1-landing` → `main` when ready. |
 
 ---
 
@@ -114,18 +116,15 @@ These are load-bearing. Change them deliberately, not by accident.
 
 In the order that maximises what the user can actually feel:
 
-1. **Weekly digest.** A summary per habit at the end of the week. Habits get
-   abandoned without anyone noticing, and no individual notification shows that.
-   This turns data that already exists into the one signal that says whether the
-   system is working. Deliberately sequenced *after* the landing: it aggregates a
-   week of history, and until stickers are in use there is no history to
-   aggregate.
-2. **Android app.** Where the tap becomes truly frictionless. Invisible
+1. **Android app.** Where the tap becomes truly frictionless. Invisible
    activity, Room-backed offline queue with `WorkManager` sync, local
    notifications with action buttons that log from the shade, tag writing, the
    dashboard, manual entry and a home screen widget.
-3. **Real push.** Expo Push over FCM, replacing the console transport.
-4. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
+2. **Real push.** Expo Push over FCM, replacing the console transport. This is
+   also what unblocks *delivering* the weekly summary rather than only serving
+   it — the verdict is built and tested, but a digest nobody receives is not a
+   signal.
+3. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
    ignores NDEF content, so the same stickers work. App Intents plus a setup
    guide, because each tag needs a manually created automation on iPhone.
 
