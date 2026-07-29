@@ -1,9 +1,8 @@
 # Project status
 
 **Updated:** 2026-07-29
-**Branch:** `feat/phase-1-landing`, cut from `main`. The `feat/core-engine` work is
-merged and pushed: `main` and `origin/main` are level with it.
-**Tests:** 380 passing — core 164, schemas 38, client 29, api 149. `pnpm typecheck` clean.
+**Branch:** `main`. Everything below is merged.
+**Tests:** 380 passing — core 164, schemas 38, client 29, api 149. `pnpm typecheck` and `pnpm build` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do, and
 [design.md](./design.md) for the domain model and engine. This file is the
@@ -127,7 +126,6 @@ These are load-bearing. Change them deliberately, not by accident.
 | **Pluralisation** | Messages read "0 dose of 1 dose". Cosmetic, but it appears in notifications. |
 | **SQLite, not Postgres** | Deliberate, to start without infrastructure. All SQL is in the service layer and instants are integers, so the move is a schema swap. |
 | **`.claude/settings.json` untracked** | Contains a machine-specific absolute path. |
-| **Branch unmerged** | `feat/phase-1-landing` → `main` when ready. |
 
 ---
 
