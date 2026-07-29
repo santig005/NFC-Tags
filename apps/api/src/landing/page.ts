@@ -207,9 +207,11 @@ export function renderLanding(state: LandingState): string {
         'Tag not assigned',
         `<div class="icon">🔗</div>
          <h1>Not assigned yet</h1>
-         <p class="muted">This sticker is not linked to any of your habits.</p>
-         <p class="muted">Bind it with <code>POST /v1/tags/${escapeHtml(state.tagId)}/bind</code>,
-         or from the app once it exists.</p>`,
+         <p class="muted">This sticker is not linked to any of your habits, so a
+         tap has nothing to record.</p>
+         <p class="muted">Assign it from the app, or with
+         <code>POST /v1/tags/${escapeHtml(state.tagId)}/bind</code> and a habit
+         key. Tapping it again afterwards will just work.</p>`,
       );
 
     case 'paired':

@@ -3,7 +3,7 @@
 **Updated:** 2026-07-29
 **Branch:** `feat/phase-1-landing`, cut from `main`. The `feat/core-engine` work is
 merged and pushed: `main` and `origin/main` are level with it.
-**Tests:** 313 passing — core 164, schemas 38, api 111. `pnpm typecheck` clean.
+**Tests:** 340 passing — core 164, schemas 38, api 138. `pnpm typecheck` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do, and
 [design.md](./design.md) for the domain model and engine. This file is the
@@ -47,6 +47,11 @@ at compile time that the schemas and the engine still agree. A generated
 | `PATCH` | `/v1/habits/:key` | Edit a goal |
 | `GET` | `/v1/calendar` | Day-by-day history, streaks, completion rate |
 | `GET` | `/v1/summary` | A week per habit against the week before, and what needs attention |
+| `GET` `POST` | `/v1/tags` | List, and mint an id ready to write |
+| `POST` `DELETE` | `/v1/tags/:id/bind` | Assign or retire a sticker. Rebinding reassigns |
+| `GET` `POST` | `/v1/devices` | List, and add a device. Token returned once |
+| `PATCH` | `/v1/devices/me` | Where the push token lands |
+| `POST` | `/v1/windows/:id/skip` | "Not today" — does not break the streak |
 | `GET` | `/t/:tag_id` | Web landing. Renders a page; **never logs** |
 | `POST` | `/t/:tag_id/log` | What that page calls. Cookie auth |
 | `GET` | `/pair?token=` | Device token → session cookie, once, by hand |
@@ -105,6 +110,8 @@ These are load-bearing. Change them deliberately, not by accident.
 | **Landing has one account per browser** | Pairing swaps a device token for a cookie, which is right for phase 1 and one person. Shared tags (§1.9) need a way to pick which account a tap belongs to. |
 | **No mobile app** | Android first: an invisible `TapActivity` on an `NDEF_DISCOVERED` intent filter, offline queue, notification action buttons. |
 | **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Streaks now count periods, so the numbers are right, but a heatmap drawn cell-per-day will still look sparse. Decide the rendering at the client. |
+| **Snooze not built** | `POST /v1/windows/:id/snooze` is designed but needs a `snoozed_until` column and a check in the reminder engine. `skip` covers the escape hatch; snooze is the softer version of it. |
+| **No habit creation over the API** | `PATCH` edits one and the profile seed creates them, but `POST /v1/habits` does not exist yet, so a new habit still means editing a file. |
 | **Pluralisation** | Messages read "0 dose of 1 dose". Cosmetic, but it appears in notifications. |
 | **SQLite, not Postgres** | Deliberate, to start without infrastructure. All SQL is in the service layer and instants are integers, so the move is a schema swap. |
 | **`.claude/settings.json` untracked** | Contains a machine-specific absolute path. |

@@ -135,8 +135,59 @@ export const updateHabitRequestSchema = z
 export const bindTagRequestSchema = z.object({
   habit_key: slugSchema,
   label: z.string().max(80).optional(),
+  /** Lets one sticker mean a 250 ml glass while another means a 500 ml bottle. */
   value_override: z.number().positive().optional(),
 });
+
+export const tagViewSchema = z.object({
+  tag_id: tagIdSchema,
+  habit_key: slugSchema.nullable(),
+  label: z.string().nullable(),
+  value_override: z.number().nullable(),
+  /** A retired binding is kept, so events already logged keep their provenance. */
+  active: z.boolean(),
+});
+
+export const tagListResponseSchema = z.object({ tags: z.array(tagViewSchema) });
+
+export type TagView = z.infer<typeof tagViewSchema>;
+export type TagListResponse = z.infer<typeof tagListResponseSchema>;
+
+/**
+ * Registering another device. The token comes back exactly once — only its hash
+ * is stored — which is the same contract the seed script prints under.
+ */
+export const registerDeviceResponseSchema = z.object({
+  device_id: z.uuid(),
+  platform: z.enum(['android', 'ios', 'web']),
+  label: z.string(),
+  /** Shown once, never retrievable again. */
+  device_token: z.string(),
+});
+
+/** Updating the device already authenticated, which is where a push token lands. */
+export const updateDeviceRequestSchema = z
+  .object({
+    label: z.string().min(1).max(80).optional(),
+    /** `null` clears it — the device is still known, just not pushable. */
+    push_token: z.string().min(1).max(512).nullish(),
+  })
+  .refine((patch) => Object.values(patch).some((value) => value !== undefined), {
+    message: 'Provide at least one field to change',
+  });
+
+export const deviceViewSchema = z.object({
+  device_id: z.uuid(),
+  platform: z.enum(['android', 'ios', 'web']),
+  label: z.string(),
+  /** Whether a push can reach it, without ever echoing the token itself. */
+  pushable: z.boolean(),
+  last_seen_at: isoDateTimeSchema.nullable(),
+});
+
+export type RegisterDeviceResponse = z.infer<typeof registerDeviceResponseSchema>;
+export type UpdateDeviceRequest = z.infer<typeof updateDeviceRequestSchema>;
+export type DeviceView = z.infer<typeof deviceViewSchema>;
 
 export type LogEventRequest = z.infer<typeof logEventRequestSchema>;
 export type LogEventRequestInput = z.input<typeof logEventRequestSchema>;

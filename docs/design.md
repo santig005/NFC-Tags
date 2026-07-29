@@ -426,10 +426,12 @@ Base `/v1`. JSON. Auth: `Authorization: Bearer <device_token>`.
 | `GET` | `/v1/today` | Dashboard: habits with progress, current and next window |
 | `GET` | `/v1/habits` · `POST` · `PATCH /:id` · `DELETE /:id` | CRUD |
 | `GET` | `/v1/tags` · `POST /v1/tags` | `POST` mints an opaque `tag_id` ready to write |
-| `POST` | `/v1/tags/:id/bind` | Bind tag → habit for the current user |
-| `POST` | `/v1/devices` | Register push token |
+| `POST` | `/v1/tags/:id/bind` | Bind tag → habit. **Rebinding reassigns**, which is the point of §1.9 |
+| `DELETE` | `/v1/tags/:id/bind` | Retires the binding; the tag stays named on past events |
+| `POST` | `/v1/devices` | Adds a device, authenticated by one that exists. Token returned once |
+| `PATCH` | `/v1/devices/me` | Where the push token lands — it arrives after permission, and changes on reinstall |
 | `POST` | `/v1/windows/:id/skip` | "Not today" — does not break the streak |
-| `POST` | `/v1/windows/:id/snooze` | Reschedule this window's reminder |
+| `POST` | `/v1/windows/:id/snooze` | Reschedule this window's reminder. **Not built:** needs a `snoozed_until` column and a check in the reminder engine |
 | `GET` | `/v1/stats?habit=&from=&to=` | Heatmap, trends |
 | `GET` | `/v1/summary?week=` | A week per habit against the week before. See §3.5 |
 | `POST` | `/v1/events/batch` | Offline queue drain |
