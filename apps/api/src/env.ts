@@ -17,6 +17,13 @@ const envSchema = z.object({
     .enum(['true', 'false'])
     .default('true')
     .transform((value) => value === 'true'),
+  /**
+   * `console` records what would have been sent, which is the right default for
+   * development and for anyone running this without push credentials.
+   */
+  PUSH_TRANSPORT: z.enum(['console', 'expo']).default('console'),
+  /** Only needed when the Expo project has Enhanced Security enabled. */
+  EXPO_ACCESS_TOKEN: z.string().min(1).optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

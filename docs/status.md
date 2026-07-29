@@ -3,7 +3,7 @@
 **Updated:** 2026-07-29
 **Branch:** `feat/phase-1-landing`, cut from `main`. The `feat/core-engine` work is
 merged and pushed: `main` and `origin/main` are level with it.
-**Tests:** 370 passing — core 164, schemas 38, client 29, api 139. `pnpm typecheck` clean.
+**Tests:** 380 passing — core 164, schemas 38, client 29, api 149. `pnpm typecheck` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do, and
 [design.md](./design.md) for the domain model and engine. This file is the
@@ -67,9 +67,10 @@ faithful.
 | `GET` | `/pair?token=` | Device token → session cookie, once, by hand |
 
 Plus a scheduler tick (`services/scheduler.ts`) that closes expired windows and
-evaluates reminders, and `scripts/seed.ts`, which creates an account from a
-profile file and prints the tag URLs to write, a device token, and the pairing
-link to open on the phone.
+evaluates reminders, delivering them through Expo Push when `PUSH_TRANSPORT=expo`
+and to the console otherwise. And `scripts/seed.ts`, which creates an account
+from a profile file and prints the tag URLs to write, a device token, and the
+pairing link to open on the phone.
 
 ### Habit types
 
@@ -116,7 +117,8 @@ These are load-bearing. Change them deliberately, not by accident.
 
 | Gap | Notes |
 |---|---|
-| **Push delivery is a stub** | `notifications/delivery.ts` logs to console. The decision to interrupt is complete and tested; swapping in Expo Push touches one file. |
+| **Push has nothing to push to yet** | Expo Push is implemented (`PUSH_TRANSPORT=expo`) and tested, but a push token can only come from an installed app. Until the Android app exists, `console` is the only transport with anything to say. |
+| **No push receipts** | Expo reports some delivery failures only via `getReceipts`, ~15 min later. That needs a ticket id stored per reminder and a second job. Without it, tokens revoked in that particular way are never cleared. |
 | **Landing has one account per browser** | Pairing swaps a device token for a cookie, which is right for phase 1 and one person. Shared tags (§1.9) need a way to pick which account a tap belongs to. |
 | **No mobile app** | The transport exists in `packages/client`; what is missing is the platform shell — `TapActivity`, a Room-backed `QueueStorage`, `WorkManager`, notification actions, UI. |
 | **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Streaks now count periods, so the numbers are right, but a heatmap drawn cell-per-day will still look sparse. Decide the rendering at the client. |
@@ -142,10 +144,9 @@ In the order that maximises what the user can actually feel:
    **The emulator has no NFC.** The tag dispatch itself can only be verified on
    a physical phone, which is the argument for keeping the native layer thin:
    read the intent, pull the `tag_id`, hand it to the queue.
-2. **Real push.** Expo Push over FCM, replacing the console transport. This is
-   also what unblocks *delivering* the weekly summary rather than only serving
-   it — the verdict is built and tested, but a digest nobody receives is not a
-   signal.
+2. **Deliver the weekly summary.** The verdict is built, and so is the push
+   transport; what is missing is the job that decides a week has closed and
+   sends it. A digest nobody receives is not a signal.
 3. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
    ignores NDEF content, so the same stickers work. App Intents plus a setup
    guide, because each tag needs a manually created automation on iPhone.

@@ -288,7 +288,15 @@ The unit in progress is also what "your previous best" is measured against: the 
 | **Server push** (Expo Push → FCM/APNs) | Primary | OEM battery killers destroy local schedulers regardless of whitelisting, and only the server knows `behind_by`. |
 | **Local notification** (exact `AlarmManager` on Android, `expo-notifications` on iOS) | Backup + instant cancellation | Works with no network, and a tap cancels it in the same millisecond with no round-trip. |
 
-Coordination: the backend sends push with a per-window `collapse_key`; the client cancels its local notification on receipt and vice versa. If both arrive, the collapse key removes the duplicate.
+Coordination: the backend sends push with a per-window `collapse_key`; the client cancels its local notification on receipt and vice versa. If both arrive, the collapse key removes the duplicate. On the wire that key is Expo's `collapseId`.
+
+**Implemented** in `notifications/expo.ts`, selected by `PUSH_TRANSPORT=expo`. Three parts of it are load-bearing rather than incidental:
+
+- **Dead tokens are cleared.** A ticket answering `DeviceNotRegistered` means the app was uninstalled or the token revoked. Left in place, the row is pushed to forever and every reminder reports itself delivered while nobody receives anything.
+- **Reminders carry a TTL**, one hour by default. A hydration nudge that surfaces three hours late is noise, and noise is what gets this class of app uninstalled. Better that the push service drops it.
+- **Failure never throws into the scheduler.** A tick that raised would abandon every habit evaluated after it.
+
+**Not implemented: push receipts.** Expo only reports some delivery failures asynchronously, via `getReceipts` roughly 15 minutes after sending. Collecting them needs a ticket id stored per reminder and a second scheduled job. Without it, a token revoked in the way that only surfaces in a receipt is never cleaned up. Acceptable at one or two devices; not at scale.
 
 **On iOS** the app must reschedule on every launch because of the hard **64 pending local notifications** limit. Android has no such cap but has the reliability problem instead — hence push being primary on both.
 
