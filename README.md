@@ -11,12 +11,17 @@ That engine is what this project is.
 
 ## Status
 
-The engine, the validation contracts and the API are implemented and tested. You
-can already write tags, tap them and get correct progress back. Reminders and the
-mobile app are next.
+The engine, the validation contracts, the API and the reminder scheduler are
+implemented and tested. You can already write tags, tap them, get correct
+progress back, edit goals and read a day-by-day history. Push delivery is a
+stub, and the landing page and mobile app are next.
+
+**[docs/status.md](docs/status.md) is the shortest path into the work** — what
+exists, which decisions are load-bearing, what is missing, and what comes next.
 
 ## Documentation
 
+- [docs/status.md](docs/status.md) — where the work stands, and what is next
 - [docs/research.md](docs/research.md) — what NFC can and cannot do on iOS and
   Android, what already exists, and the constraints that are not negotiable
 - [docs/design.md](docs/design.md) — domain model, window engine, reminder engine,
@@ -53,7 +58,7 @@ than a rewrite.
 
 ```bash
 pnpm install
-pnpm test        # 116 tests
+pnpm test        # 253 tests
 pnpm typecheck
 pnpm build
 ```
