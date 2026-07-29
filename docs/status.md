@@ -1,8 +1,8 @@
 # Project status
 
-**Updated:** 2026-07-28
-**Branch:** `feat/core-engine` (33 commits ahead of `main`, not yet merged)
-**Tests:** 253 passing — core 141, schemas 38, api 74. `pnpm typecheck` clean.
+**Updated:** 2026-07-29
+**Branch:** `main`. Everything below is merged.
+**Tests:** 380 passing — core 164, schemas 38, client 29, api 149. `pnpm typecheck` and `pnpm build` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do, and
 [design.md](./design.md) for the domain model and engine. This file is the
@@ -22,6 +22,7 @@ No I/O, no ambient clock, no dependencies. `now` is always a parameter.
 | `windows/generate.ts` | Turns a schedule into the day's or period's windows |
 | `apply/applyEvent.ts` | What a tap means: cascade, partial fills, idempotency, debounce, backfill |
 | `progress.ts` | `behind_by` and daily totals |
+| `summary.ts` | What a week means against the week before it |
 | `quota.ts` | Slack-based pacing for period goals |
 | `reminders.ts` | Whether to interrupt someone right now |
 | `achievements.ts` | What this moment is worth acknowledging |
@@ -32,6 +33,16 @@ No I/O, no ambient clock, no dependencies. `now` is always a parameter.
 zod 4. Profile seeds, API request/response shapes, and `compat.ts`, which asserts
 at compile time that the schemas and the engine still agree. A generated
 `profile.schema.json` is committed for editor validation.
+
+### `packages/client` — shared client transport
+
+No platform API, no ambient clock, no global `fetch`. Everything a client needs
+that is not UI: `ApiClient`, `EventQueue` (store-then-send, backoff, batch
+drain) and the `QueueStorage` port that Room will implement on Android.
+
+Verified two ways: unit tests against a fake server, and a scripted run of the
+real queue against a real running API — which is what proves the fake is
+faithful.
 
 ### `apps/api` — Hono + SQLite (Drizzle)
 
@@ -44,10 +55,21 @@ at compile time that the schemas and the engine still agree. A generated
 | `GET` | `/v1/habits` | Current configuration |
 | `PATCH` | `/v1/habits/:key` | Edit a goal |
 | `GET` | `/v1/calendar` | Day-by-day history, streaks, completion rate |
+| `GET` | `/v1/summary` | A week per habit against the week before, and what needs attention |
+| `GET` `POST` | `/v1/tags` | List, and mint an id ready to write |
+| `POST` `DELETE` | `/v1/tags/:id/bind` | Assign or retire a sticker. Rebinding reassigns |
+| `GET` `POST` | `/v1/devices` | List, and add a device. Token returned once |
+| `PATCH` | `/v1/devices/me` | Where the push token lands |
+| `POST` | `/v1/windows/:id/skip` | "Not today" — does not break the streak |
+| `GET` | `/t/:tag_id` | Web landing. Renders a page; **never logs** |
+| `POST` | `/t/:tag_id/log` | What that page calls. Cookie auth |
+| `GET` | `/pair?token=` | Device token → session cookie, once, by hand |
 
 Plus a scheduler tick (`services/scheduler.ts`) that closes expired windows and
-evaluates reminders, and `scripts/seed.ts`, which creates an account from a
-profile file and prints a device token and one tag id per habit.
+evaluates reminders, delivering them through Expo Push when `PUSH_TRANSPORT=expo`
+and to the console otherwise. And `scripts/seed.ts`, which creates an account
+from a profile file and prints the tag URLs to write, a device token, and the
+pairing link to open on the phone.
 
 ### Habit types
 
@@ -81,9 +103,11 @@ These are load-bearing. Change them deliberately, not by accident.
    touch so the API is correct even when the scheduler is down.
 9. **Only the current day or period is rebuilt on an edit.** History is
    immutable; a streak can never be retroactively destroyed or invented.
-10. **Recognition is real, not gamified.** No XP, levels or currency — the user
+10. **A streak is counted in the habit's own unit** — days for everything except
+    `quota`, which counts periods. See design §2.7.
+11. **Recognition is real, not gamified.** No XP, levels or currency — the user
     explicitly rejected those. Streaks, personal bests, goals met, comebacks.
-11. **Timestamps are epoch-millisecond integers** everywhere, which is what the
+12. **Timestamps are epoch-millisecond integers** everywhere, which is what the
     engine speaks and ports to Postgres `bigint` unchanged.
 
 ---
@@ -92,14 +116,16 @@ These are load-bearing. Change them deliberately, not by accident.
 
 | Gap | Notes |
 |---|---|
-| **Push delivery is a stub** | `notifications/delivery.ts` logs to console. The decision to interrupt is complete and tested; swapping in Expo Push touches one file. |
-| **No landing page** | `GET /t/:tag_id` is designed (§6.3) but not built. It is what makes phase 1 usable with real stickers and no app. |
-| **No mobile app** | Android first: an invisible `TapActivity` on an `NDEF_DISCOVERED` intent filter, offline queue, notification action buttons. |
-| **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Correct, but a heatmap will look odd. Decide at the client. |
+| **Push has nothing to push to yet** | Expo Push is implemented (`PUSH_TRANSPORT=expo`) and tested, but a push token can only come from an installed app. Until the Android app exists, `console` is the only transport with anything to say. |
+| **No push receipts** | Expo reports some delivery failures only via `getReceipts`, ~15 min later. That needs a ticket id stored per reminder and a second job. Without it, tokens revoked in that particular way are never cleared. |
+| **Landing has one account per browser** | Pairing swaps a device token for a cookie, which is right for phase 1 and one person. Shared tags (§1.9) need a way to pick which account a tap belongs to. |
+| **No mobile app** | The transport exists in `packages/client`; what is missing is the platform shell — `TapActivity`, a Room-backed `QueueStorage`, `WorkManager`, notification actions, UI. |
+| **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Streaks now count periods, so the numbers are right, but a heatmap drawn cell-per-day will still look sparse. Decide the rendering at the client. |
+| **Snooze not built** | `POST /v1/windows/:id/snooze` is designed but needs a `snoozed_until` column and a check in the reminder engine. `skip` covers the escape hatch; snooze is the softer version of it. |
+| **No habit creation over the API** | `PATCH` edits one and the profile seed creates them, but `POST /v1/habits` does not exist yet, so a new habit still means editing a file. |
 | **Pluralisation** | Messages read "0 dose of 1 dose". Cosmetic, but it appears in notifications. |
 | **SQLite, not Postgres** | Deliberate, to start without infrastructure. All SQL is in the service layer and instants are integers, so the move is a schema swap. |
 | **`.claude/settings.json` untracked** | Contains a machine-specific absolute path. |
-| **Branch unmerged** | `feat/core-engine` → `main` when ready. |
 
 ---
 
@@ -107,20 +133,19 @@ These are load-bearing. Change them deliberately, not by accident.
 
 In the order that maximises what the user can actually feel:
 
-1. **Weekly digest.** A summary per habit at the end of the week. Habits get
-   abandoned without anyone noticing, and no individual notification shows that.
-   This turns data that already exists into the one signal that says whether the
-   system is working.
-2. **`GET /t/:tag_id` landing.** Makes real stickers usable today, with no app:
-   tap → browser prompt → the page logs the event and shows progress. Two taps,
-   but it validates the whole loop. Also the fallback when the app is absent and
-   the onboarding path for someone else's tag.
-3. **Android app.** Where the tap becomes truly frictionless. Invisible
-   activity, Room-backed offline queue with `WorkManager` sync, local
-   notifications with action buttons that log from the shade, tag writing, the
-   dashboard, manual entry and a home screen widget.
-4. **Real push.** Expo Push over FCM, replacing the console transport.
-5. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
+1. **Android app.** Where the tap becomes truly frictionless. The transport is
+   already built and tested in `packages/client`, so what remains is genuinely
+   platform work: an invisible `TapActivity` on an `NDEF_DISCOVERED` filter, a
+   Room-backed `QueueStorage`, `WorkManager` to call `drain()`, notifications
+   with action buttons, tag writing, dashboard, manual entry and a widget.
+
+   **The emulator has no NFC.** The tag dispatch itself can only be verified on
+   a physical phone, which is the argument for keeping the native layer thin:
+   read the intent, pull the `tag_id`, hand it to the queue.
+2. **Deliver the weekly summary.** The verdict is built, and so is the push
+   transport; what is missing is the job that decides a week has closed and
+   sends it. A digest nobody receives is not a signal.
+3. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
    ignores NDEF content, so the same stickers work. App Intents plus a setup
    guide, because each tag needs a manually created automation on iPhone.
 
@@ -135,6 +160,11 @@ In the order that maximises what the user can actually feel:
   the `Co-Authored-By` trailer.
 - **Tests** use a frozen clock and, for the API, an in-memory database driven
   through `createHarness` in `apps/api/test/helpers.ts`.
+- **Run `pnpm build`, not just `pnpm typecheck`.** Development resolves
+  workspace packages straight to their sources through `paths`; the build
+  deliberately empties those and resolves through `node_modules` instead. A
+  package importing something it never declared as a dependency passes
+  typecheck and fails the build.
 - **Drizzle's synchronous API** (`.all()`, `.get()`, `.run()`); all SQL stays in
   the service layer.
 - After changing zod definitions, regenerate the JSON Schema:
@@ -147,7 +177,20 @@ In the order that maximises what the user can actually feel:
 ```bash
 pnpm install
 cp profiles/example.json profiles/mine.json     # edit; gitignored
-cd apps/api && cp .env.example .env
-pnpm seed ../../profiles/mine.json "My phone"   # prints token + tag ids, once
+cd apps/api && cp .env.example .env             # set PUBLIC_URL if not localhost
+pnpm seed ../../profiles/mine.json "My phone"   # prints tag URLs, token, pair link
 pnpm dev
 ```
+
+Then, once, to use real stickers:
+
+1. Write each printed `.../t/<tag id>` URL to a sticker as a single NDEF URI
+   record (NFC Tools does this).
+2. Open the printed `/pair?token=…` link on the phone that will be tapping. It
+   sets the session cookie and redirects.
+3. Tap a sticker. The browser prompt opens the page, the page logs, and the
+   progress it shows is the same sentence every other client will display.
+
+The phone has to reach `PUBLIC_URL`, so a laptop on the same Wi-Fi means its LAN
+address, and anything beyond that means a real host. Note that the cookie only
+gets its `Secure` flag over TLS.

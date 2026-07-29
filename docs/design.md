@@ -255,6 +255,15 @@ A job at `day_start` marks every `pending` window whose `due_at` has passed as `
 
 `skipped` windows **do not break a streak**. They are the escape hatch for "does not apply today" (travel, illness), and without that escape hatch people quit at the first broken streak.
 
+**A streak is counted in the habit's own unit.** For every kind except `quota` that unit is the day. A `quota` files one window per period (§2.4), so counting it in days would find nothing on six days out of seven and cap a weekly gym target at a streak of one no matter how perfect the run — it is counted in periods instead. Three weeks of three sessions is a streak of three.
+
+Two rules follow from that, and both are consequences of §2.5 rather than new policy:
+
+- **`days_of_week` does not exclude periods.** It constrains which days within a period are opportunities. A period is not a weekday, so there is nothing to exclude.
+- **The unit still in progress is never a break.** Two sessions into a three-session week is not yet a failure, exactly as 08:00 with nothing logged is not yet a failure. The streak behind it stands until the period actually closes.
+
+The unit in progress is also what "your previous best" is measured against: the best run is the longest one ending at or before the unit that ended the current run, so a personal best can never be inflated by counting part of the run still going.
+
 ---
 
 ## 3. Reminder engine
@@ -279,7 +288,15 @@ A job at `day_start` marks every `pending` window whose `due_at` has passed as `
 | **Server push** (Expo Push → FCM/APNs) | Primary | OEM battery killers destroy local schedulers regardless of whitelisting, and only the server knows `behind_by`. |
 | **Local notification** (exact `AlarmManager` on Android, `expo-notifications` on iOS) | Backup + instant cancellation | Works with no network, and a tap cancels it in the same millisecond with no round-trip. |
 
-Coordination: the backend sends push with a per-window `collapse_key`; the client cancels its local notification on receipt and vice versa. If both arrive, the collapse key removes the duplicate.
+Coordination: the backend sends push with a per-window `collapse_key`; the client cancels its local notification on receipt and vice versa. If both arrive, the collapse key removes the duplicate. On the wire that key is Expo's `collapseId`.
+
+**Implemented** in `notifications/expo.ts`, selected by `PUSH_TRANSPORT=expo`. Three parts of it are load-bearing rather than incidental:
+
+- **Dead tokens are cleared.** A ticket answering `DeviceNotRegistered` means the app was uninstalled or the token revoked. Left in place, the row is pushed to forever and every reminder reports itself delivered while nobody receives anything.
+- **Reminders carry a TTL**, one hour by default. A hydration nudge that surfaces three hours late is noise, and noise is what gets this class of app uninstalled. Better that the push service drops it.
+- **Failure never throws into the scheduler.** A tick that raised would abandon every habit evaluated after it.
+
+**Not implemented: push receipts.** Expo only reports some delivery failures asynchronously, via `getReceipts` roughly 15 minutes after sending. Collecting them needs a ticket id stored per reminder and a second scheduled job. Without it, a token revoked in the way that only surfaces in a receipt is never cleaned up. Acceptable at one or two devices; not at scale.
 
 **On iOS** the app must reschedule on every launch because of the hard **64 pending local notifications** limit. Android has no such cap but has the reliability problem instead — hence push being primary on both.
 
@@ -316,6 +333,32 @@ The payload carries everything needed to act, so the buttons work with no connec
 ### 3.4 Anti-noise
 
 `auto_mute_after_ignored` is the safeguard missing from documented DIY attempts (the author of a well-known NFC water tracker **removed reminders entirely** because they became counterproductive). If three consecutive reminders for a habit produce no event within 30 minutes, the habit drops to a single reminder per window and is flagged in-app: *"Is this schedule still right?"*
+
+### 3.5 The weekly summary — the signal reminders cannot carry
+
+Every reminder is about one moment: this window is due, you are a serving behind. None of them can see the failure that actually ends a habit, which is drifting away from it. No single day is bad enough to fire anything, and then it has been three weeks.
+
+So one week is compared against the week before it, per habit. **The comparison is the point.** "5 of 7 days" is a number; "5 of 7 days, down from 7" is a signal, and it is the only one in the system that can say the thing nobody notices in time.
+
+The verdict is one of five: `new`, `improved`, `held`, `slipped`, `dormant`. A rate has to move by more than 10 points to count as a direction rather than noise — one day in seven is 14 points, so a real day of drift registers and a wobble does not.
+
+Attention is **graded rather than boolean**, because flattening it would bury the case that matters:
+
+| Level | When | Why |
+|---|---|---|
+| `urgent` | `dormant` — nothing logged this week, something last week | The habit was abandoned and no other signal exists |
+| `watch` | `slipped`, or a rate under 50% | A real decline, or a habit that is chronically weak — usually a goal set wrong rather than a person failing |
+| `none` | everything else | Silence is a feature here too |
+
+Three rules stop it from crying wolf:
+
+- **A first week is never scolded.** There is nothing to compare against, so a weak start is just a start.
+- **Silence is not the same as failing.** A habit logged every day and never completed reads as zero days kept, exactly like one that was abandoned. Only the second has stopped, and only the second is `dormant` — which is why events are counted separately from windows.
+- **A perfect week is never dormant.** A ceiling habit succeeds by producing no events at all: no coffee logged because none was drunk. Its windows close satisfied, and the rate says so.
+
+A quota is counted in **sessions, not periods**. Its week holds exactly one window, so "0 of 1" would be true and useless where "2 of 3 sessions" is what happened and what can be acted on.
+
+Delivery is deliberately not wired up yet: `notifications/delivery.ts` still logs to a console, and a digest nobody receives is not a signal. `GET /v1/summary` exists now; pushing it lands with real push.
 
 ---
 
@@ -391,13 +434,18 @@ Base `/v1`. JSON. Auth: `Authorization: Bearer <device_token>`.
 | `GET` | `/v1/today` | Dashboard: habits with progress, current and next window |
 | `GET` | `/v1/habits` · `POST` · `PATCH /:id` · `DELETE /:id` | CRUD |
 | `GET` | `/v1/tags` · `POST /v1/tags` | `POST` mints an opaque `tag_id` ready to write |
-| `POST` | `/v1/tags/:id/bind` | Bind tag → habit for the current user |
-| `POST` | `/v1/devices` | Register push token |
+| `POST` | `/v1/tags/:id/bind` | Bind tag → habit. **Rebinding reassigns**, which is the point of §1.9 |
+| `DELETE` | `/v1/tags/:id/bind` | Retires the binding; the tag stays named on past events |
+| `POST` | `/v1/devices` | Adds a device, authenticated by one that exists. Token returned once |
+| `PATCH` | `/v1/devices/me` | Where the push token lands — it arrives after permission, and changes on reinstall |
 | `POST` | `/v1/windows/:id/skip` | "Not today" — does not break the streak |
-| `POST` | `/v1/windows/:id/snooze` | Reschedule this window's reminder |
+| `POST` | `/v1/windows/:id/snooze` | Reschedule this window's reminder. **Not built:** needs a `snoozed_until` column and a check in the reminder engine |
 | `GET` | `/v1/stats?habit=&from=&to=` | Heatmap, trends |
+| `GET` | `/v1/summary?week=` | A week per habit against the week before. See §3.5 |
 | `POST` | `/v1/events/batch` | Offline queue drain |
-| `GET` | `/t/:tag_id` | **Web landing** (outside `/v1`). See §6.3 |
+| `GET` | `/t/:tag_id` | **Web landing** (outside `/v1`). Renders; never logs. See §6.3 |
+| `POST` | `/t/:tag_id/log` | What the landing page calls. Cookie auth, same response shape as `/v1/events` |
+| `GET` | `/pair?token=` | Exchanges a device token for a session cookie, once, by hand |
 
 ### 5.3 Authentication
 
@@ -405,9 +453,51 @@ Base `/v1`. JSON. Auth: `Authorization: Bearer <device_token>`.
 - **Automations (iOS Shortcuts):** long-lived token scoped to `events:write`, stored in the shortcut's header. **Never on the tag.** A cloned sticker yields a `tag_id` that is useless without a token.
 - **Web landing:** session cookie. With no session it shows "whose tag is this?" rather than logging blindly.
 
+  The cookie is `HttpOnly` (no script can read it), `SameSite=Lax` and `Secure` over TLS. `Lax` is exactly the right setting here and not a compromise: the cookie rides a top-level navigation from the tag, which is how the page loads at all, but a browser will not attach it to a cross-site `POST` — which is what makes the logging endpoint safe to accept. An `Origin` check backs it up for one header comparison.
+
+  Pairing is the whole of onboarding in phase 1: `GET /pair?token=<device_token>`, opened by hand once on the phone that will be tapping. It redirects immediately so the token stops being the current URL the moment it is spent. The token is still the device token — same authority, same revocation — held by the browser instead of sent by an app.
+
 ---
 
 ## 6. Platform ingest
+
+### 6.0 What is shared across platforms (`packages/client`)
+
+Every client has the same three problems — talk to the API, survive having no
+network, and never log the same tap twice — and none of them are platform
+problems. They live in `packages/client`, which imports no platform API, reads
+no ambient clock and reaches for no global `fetch`. That is what lets them be
+tested exhaustively on a laptop, leaving each platform with only the part that
+genuinely differs.
+
+| Piece | Responsibility |
+|---|---|
+| `ApiClient` | Typed calls. `fetch` injected, so Node, browser and React Native all work |
+| `EventQueue` | Store the tap, then send it. Backoff, retries, batch drain |
+| `QueueStorage` | The port Room implements on Android; an in-memory one drives the tests |
+
+Three rules the queue is built on, each earned from a specific failure:
+
+1. **Store before send.** An Android `TapActivity` records and calls `finish()`,
+   and may be killed microseconds later; anything held only in memory dies with
+   it. This is also the difference from a Shortcuts automation, which fires an
+   HTTP request with no connectivity and loses the entry silently forever
+   (research §6.2).
+2. **The idempotency key is generated once, at the tap.** Never regenerated on
+   retry. This is what makes the ambiguous case safe — request arrived, server
+   recorded it, reply lost on the way back — because retrying then yields
+   `duplicate` rather than a second serving.
+3. **Retry the transport, never the rejection.** A request the server answered
+   with a 4xx will be just as wrong in an hour, so it stops and is kept for
+   diagnosis. Anything unanswered — offline, timeout, 5xx — is the path being
+   temporarily unavailable and is retried. `408` and `429` are the two 4xx codes
+   that are about *now* rather than the request, so they retry too.
+
+**`occurred_at` must come from the device's real wall clock.** The server
+rejects future timestamps with a few minutes of tolerance for skew, so a phone
+whose clock runs fast will have taps refused. The queue preserves the instant of
+the tap rather than the instant of the send, which is what stops a day of
+offline entries from all landing at the moment the phone reconnects.
 
 ### 6.1 Android — the instant tap (phase 2)
 
@@ -442,9 +532,15 @@ Base `/v1`. JSON. Auth: `Authorization: Bearer <device_token>`.
 
 One URL serving three purposes:
 
-1. **Phase 1 with no app:** tap the tag → browser popup → tap open → the page logs the event and shows progress. Two taps, but it validates the entire system before a line of Android code exists.
+1. **Phase 1 with no app:** tap the tag → browser popup → tap open → the page records the tap and shows progress. Two taps, but it validates the entire system before a line of Android code exists.
 2. **Fallback:** the URL keeps working when the app is not installed.
-3. **Onboarding:** someone without an account taps a tag and gets an explanation plus sign-up.
+3. **Onboarding:** someone without an account taps a tag and gets an explanation rather than a silent failure.
+
+**The `GET` never logs.** This is the rule the whole page is built around. A `GET` that mutates would be triggered by things that are not a person tapping a sticker: Chrome prerenders from the address bar, chat apps fetch any URL pasted into them to build a preview, and a refresh or a back button re-issues it. Any one of those would record a glass of water nobody drank. So the `GET` renders, and the page issues `POST /t/:tag_id/log` on load. The user still sees one screen and does nothing extra.
+
+The `POST` carries a `client_event_id` generated in the browser, and its `source` is `nfc` — which is the truth, and also what arms the debounce: a reload inside the habit's `dedupe_seconds` is a bounced read of the same tap and collapses to `duplicate` (§4.2). A retry of a *failed* request reuses its key, so a reply lost on the way back cannot become a second serving.
+
+The page is a single self-contained file: no framework, no build step, no external request. It loads over whatever connection a phone has in a bedroom, and a page that needs a CDN to confirm a glass of water is a page that fails at night. Nothing the engine returns is interpolated into the markup — the script renders it through `textContent`, so a habit named `<script>` is text.
 
 ---
 
@@ -504,7 +600,8 @@ nfc-tags/
 │  │   ├─ apply/       #   event application, cascade, dedupe, backfill
 │  │   ├─ streaks/
 │  │   └─ reminders/   #   which reminders are due and which are suppressed
-│  └─ schemas/         # PUBLIC · zod + JSON Schema shared by API and app
+│  ├─ schemas/         # PUBLIC · zod + JSON Schema shared by API and app
+│  └─ client/          # PUBLIC · offline queue + typed API wrapper. No platform APIs
 ├─ apps/
 │  ├─ api/             # PUBLIC · Hono + Postgres (Drizzle) + scheduler
 │  └─ mobile/          # PUBLIC · Expo dev client

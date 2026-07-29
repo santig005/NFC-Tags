@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { toInstant } from '@nfc-tags/core';
+import { addDays, toInstant } from '@nfc-tags/core';
 import type { WindowStatus } from '@nfc-tags/core';
 import type { CalendarDay, CalendarHabit, CalendarResponse } from '@nfc-tags/schemas';
 import { habits, windows } from '../src/db/schema.js';
-import { DATE, TZ, at, createHarness } from './helpers.js';
+import { DATE, TZ, at, createHarness, gymProfile } from './helpers.js';
 
 type Harness = ReturnType<typeof createHarness>;
 
@@ -46,6 +46,41 @@ function seedDay(harness: Harness, key: string, localDate: string, specs: Window
         remindersSent: 0,
       })),
     )
+    .run();
+}
+
+/**
+ * The quota equivalent of `seedDay`. One window spans the whole period and is
+ * filed under its first day, which is what makes a quota's history look nothing
+ * like a daily habit's.
+ */
+function seedPeriod(
+  harness: Harness,
+  key: string,
+  periodStart: string,
+  spec: WindowSpec & { filled?: number },
+): void {
+  const habit = harness.db.select().from(habits).where(eq(habits.key, key)).get();
+  if (!habit) throw new Error(`No habit seeded for "${key}"`);
+
+  const opensAt = toInstant(periodStart, '00:00', TZ);
+
+  harness.db
+    .insert(windows)
+    .values({
+      id: `period-${(seq += 1)}`,
+      userId: habit.userId,
+      habitId: habit.id,
+      localDate: periodStart,
+      idx: 0,
+      opensAt,
+      dueAt: toInstant(addDays(periodStart, 7), '00:00', TZ),
+      expectedValue: 3,
+      filledValue: spec.filled ?? (spec.status === 'satisfied' ? 3 : 0),
+      status: spec.status,
+      satisfiedAt: null,
+      remindersSent: 0,
+    })
     .run();
 }
 
@@ -207,6 +242,103 @@ describe('completion rate and streaks', () => {
 
     expect(entry.current_streak).toBe(3);
     expect(entry.best_streak).toBe(2);
+  });
+
+  it('keeps the running streak out of the best one when days are excluded', async () => {
+    const harness = calendarHarness();
+    harness.db.update(habits).set({ daysOfWeek: [6, 7] }).where(eq(habits.key, 'hydration')).run();
+
+    // Two consecutive weekends, then nothing before them. The run spans 12 days
+    // of calendar but only 4 days the habit runs on, so anchoring "before the
+    // current run" on today minus four would land inside the run itself and
+    // report part of it back as a previous best.
+    for (const date of ['2026-07-18', '2026-07-19', '2026-07-25', '2026-07-26']) {
+      seedDay(harness, 'hydration', date, [{ status: 'satisfied' }]);
+    }
+    for (const date of ['2026-07-11', '2026-07-12']) {
+      seedDay(harness, 'hydration', date, [{ status: 'missed' }]);
+    }
+
+    const entry = forHabit(await calendar(harness), 'hydration');
+
+    expect(entry.current_streak).toBe(4);
+    expect(entry.best_streak).toBe(0);
+  });
+});
+
+describe('quota streaks', () => {
+  const gymHarness = (now: number = at('08:00')): Harness =>
+    createHarness({ now, profile: gymProfile });
+
+  // DATE is a Tuesday, so the current week is filed under Monday 2026-07-27.
+  const THIS_WEEK = '2026-07-27';
+  const LAST_WEEK = '2026-07-20';
+  const TWO_WEEKS_AGO = '2026-07-13';
+
+  it('counts a weekly quota in periods, not in days', async () => {
+    const harness = gymHarness();
+    for (const week of [THIS_WEEK, LAST_WEEK, TWO_WEEKS_AGO]) {
+      seedPeriod(harness, 'gym', week, { status: 'satisfied' });
+    }
+
+    const entry = forHabit(await calendar(harness, '?habit=gym'), 'gym');
+
+    // A quota files one window per week. Walking back a day at a time finds
+    // nothing on six days out of seven, which would cap this at 1 however
+    // perfect the run.
+    expect(entry.current_streak).toBe(3);
+  });
+
+  it('does not break the streak on a period still in progress', async () => {
+    const harness = gymHarness();
+    seedPeriod(harness, 'gym', THIS_WEEK, { status: 'pending', filled: 1 });
+    for (const week of [LAST_WEEK, TWO_WEEKS_AGO]) {
+      seedPeriod(harness, 'gym', week, { status: 'satisfied' });
+    }
+
+    const entry = forHabit(await calendar(harness, '?habit=gym'), 'gym');
+
+    // One session into the week is not a failure yet, and the two finished
+    // weeks behind it still count.
+    expect(entry.current_streak).toBe(2);
+  });
+
+  it('reports a missed period as the break, and what came before as the best', async () => {
+    const harness = gymHarness();
+    seedPeriod(harness, 'gym', THIS_WEEK, { status: 'satisfied' });
+    seedPeriod(harness, 'gym', LAST_WEEK, { status: 'missed', filled: 1 });
+    for (const week of ['2026-07-13', '2026-07-06', '2026-06-29']) {
+      seedPeriod(harness, 'gym', week, { status: 'satisfied' });
+    }
+
+    const entry = forHabit(await calendar(harness, '?habit=gym'), 'gym');
+
+    expect(entry.current_streak).toBe(1);
+    expect(entry.best_streak).toBe(3);
+  });
+
+  it('counts a period the user chose to skip as kept', async () => {
+    const harness = gymHarness();
+    seedPeriod(harness, 'gym', THIS_WEEK, { status: 'satisfied' });
+    // The escape hatch for a week away must not paint the run red.
+    seedPeriod(harness, 'gym', LAST_WEEK, { status: 'skipped' });
+    seedPeriod(harness, 'gym', TWO_WEEKS_AGO, { status: 'satisfied' });
+
+    const entry = forHabit(await calendar(harness, '?habit=gym'), 'gym');
+    expect(entry.current_streak).toBe(3);
+  });
+
+  it('ignores restricted weekdays, which constrain days and not periods', async () => {
+    const harness = gymHarness();
+    // A weekend-only quota still owes one window per week. Excluding periods by
+    // weekday would be meaningless, since a period is not a weekday.
+    harness.db.update(habits).set({ daysOfWeek: [6, 7] }).where(eq(habits.key, 'gym')).run();
+    for (const week of [THIS_WEEK, LAST_WEEK, TWO_WEEKS_AGO]) {
+      seedPeriod(harness, 'gym', week, { status: 'satisfied' });
+    }
+
+    const entry = forHabit(await calendar(harness, '?habit=gym'), 'gym');
+    expect(entry.current_streak).toBe(3);
   });
 });
 

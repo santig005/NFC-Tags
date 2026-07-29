@@ -135,8 +135,59 @@ export const updateHabitRequestSchema = z
 export const bindTagRequestSchema = z.object({
   habit_key: slugSchema,
   label: z.string().max(80).optional(),
+  /** Lets one sticker mean a 250 ml glass while another means a 500 ml bottle. */
   value_override: z.number().positive().optional(),
 });
+
+export const tagViewSchema = z.object({
+  tag_id: tagIdSchema,
+  habit_key: slugSchema.nullable(),
+  label: z.string().nullable(),
+  value_override: z.number().nullable(),
+  /** A retired binding is kept, so events already logged keep their provenance. */
+  active: z.boolean(),
+});
+
+export const tagListResponseSchema = z.object({ tags: z.array(tagViewSchema) });
+
+export type TagView = z.infer<typeof tagViewSchema>;
+export type TagListResponse = z.infer<typeof tagListResponseSchema>;
+
+/**
+ * Registering another device. The token comes back exactly once — only its hash
+ * is stored — which is the same contract the seed script prints under.
+ */
+export const registerDeviceResponseSchema = z.object({
+  device_id: z.uuid(),
+  platform: z.enum(['android', 'ios', 'web']),
+  label: z.string(),
+  /** Shown once, never retrievable again. */
+  device_token: z.string(),
+});
+
+/** Updating the device already authenticated, which is where a push token lands. */
+export const updateDeviceRequestSchema = z
+  .object({
+    label: z.string().min(1).max(80).optional(),
+    /** `null` clears it — the device is still known, just not pushable. */
+    push_token: z.string().min(1).max(512).nullish(),
+  })
+  .refine((patch) => Object.values(patch).some((value) => value !== undefined), {
+    message: 'Provide at least one field to change',
+  });
+
+export const deviceViewSchema = z.object({
+  device_id: z.uuid(),
+  platform: z.enum(['android', 'ios', 'web']),
+  label: z.string(),
+  /** Whether a push can reach it, without ever echoing the token itself. */
+  pushable: z.boolean(),
+  last_seen_at: isoDateTimeSchema.nullable(),
+});
+
+export type RegisterDeviceResponse = z.infer<typeof registerDeviceResponseSchema>;
+export type UpdateDeviceRequest = z.infer<typeof updateDeviceRequestSchema>;
+export type DeviceView = z.infer<typeof deviceViewSchema>;
 
 export type LogEventRequest = z.infer<typeof logEventRequestSchema>;
 export type LogEventRequestInput = z.input<typeof logEventRequestSchema>;
@@ -194,6 +245,58 @@ export const calendarResponseSchema = z.object({
   timezone: z.string(),
   habits: z.array(calendarHabitSchema),
 });
+
+/**
+ * `GET /v1/summary` — one week per habit, against the week before it.
+ *
+ * The comparison is the payload's reason for existing. A bare "5 of 7 days" is
+ * a number; "5 of 7 days, down from 7" is the only signal in the system that
+ * can see a habit being quietly abandoned.
+ */
+export const summaryQuerySchema = z.object({
+  /** Any date inside the week wanted. Defaults to the current week. */
+  week: localDateSchema.optional(),
+});
+
+export const weeklyTrendSchema = z.enum(['new', 'improved', 'held', 'slipped', 'dormant']);
+
+/** Graded, so total silence outranks a wobble instead of sharing one flag. */
+export const attentionLevelSchema = z.enum(['none', 'watch', 'urgent']);
+
+export const summaryHabitSchema = z.object({
+  habit: habitSummarySchema,
+  trend: weeklyTrendSchema,
+  attention: attentionLevelSchema,
+  /** 0..1, comparable across habits and across weeks. */
+  rate: z.number().min(0).max(1),
+  previous_rate: z.number().min(0).max(1).nullable(),
+  delta: z.number().min(-1).max(1).nullable(),
+  /** Days the habit applied on, or sessions owed for a quota. */
+  opportunities: z.number().int().min(0),
+  achieved: z.number().int().min(0),
+  events: z.number().int().min(0),
+  /** Raw amount in the habit's own unit, for a client that wants litres. */
+  done: z.number(),
+  current_streak: z.number().int().min(0),
+  message: z.string(),
+});
+
+export const weeklySummaryResponseSchema = z.object({
+  from: localDateSchema,
+  to: localDateSchema,
+  previous_from: localDateSchema,
+  previous_to: localDateSchema,
+  timezone: z.string(),
+  /** Habit keys worth looking at, most urgent first. Empty is the good case. */
+  needs_attention: z.array(slugSchema),
+  habits: z.array(summaryHabitSchema),
+});
+
+export type SummaryQuery = z.infer<typeof summaryQuerySchema>;
+export type WeeklyTrendPayload = z.infer<typeof weeklyTrendSchema>;
+export type AttentionLevelPayload = z.infer<typeof attentionLevelSchema>;
+export type SummaryHabit = z.infer<typeof summaryHabitSchema>;
+export type WeeklySummaryResponse = z.infer<typeof weeklySummaryResponseSchema>;
 
 export type CalendarQuery = z.infer<typeof calendarQuerySchema>;
 export type DayStatus = z.infer<typeof dayStatusSchema>;

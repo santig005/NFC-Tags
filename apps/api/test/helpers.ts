@@ -73,7 +73,9 @@ export function createHarness(
   runMigrations(db);
 
   const profile = profileSchema.parse(options.profile ?? baseProfile);
-  const seed = seedProfile(db, profile);
+  // Seeded on the same frozen clock as everything else, so `created_at`
+  // ordering is deterministic rather than depending on the real time of day.
+  const seed = seedProfile(db, profile, { now });
   const app = createApp(db, { clock: fixedClock(now) });
 
   const authHeaders = { authorization: `Bearer ${seed.deviceToken}` };

@@ -10,13 +10,16 @@
  */
 
 import type {
+  AttentionLevel as CoreAttentionLevel,
   EventSource as CoreEventSource,
   Habit as CoreHabit,
   HabitType as CoreHabitType,
   Schedule as CoreSchedule,
+  WeeklyTrend as CoreWeeklyTrend,
   WindowStatus as CoreWindowStatus,
 } from '@nfc-tags/core';
 import type { z } from 'zod';
+import type { attentionLevelSchema, weeklyTrendSchema } from './api.js';
 import type { eventSourceSchema, habitTypeSchema, windowStatusSchema } from './habit.js';
 import type { HabitDefinition, Schedule } from './habit.js';
 
@@ -31,6 +34,15 @@ export type _HabitTypesMatch = Assert<Exactly<z.infer<typeof habitTypeSchema>, C
 export type _EventSourcesMatch = Assert<Exactly<z.infer<typeof eventSourceSchema>, CoreEventSource>>;
 export type _WindowStatusesMatch = Assert<
   Exactly<z.infer<typeof windowStatusSchema>, CoreWindowStatus>
+>;
+
+/**
+ * The weekly verdict is decided by the engine, so the wire cannot drift into
+ * offering a trend or an urgency the engine never produces.
+ */
+export type _WeeklyTrendsMatch = Assert<Exactly<z.infer<typeof weeklyTrendSchema>, CoreWeeklyTrend>>;
+export type _AttentionLevelsMatch = Assert<
+  Exactly<z.infer<typeof attentionLevelSchema>, CoreAttentionLevel>
 >;
 
 /** Every validated schedule must be one the engine knows how to generate. */

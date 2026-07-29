@@ -16,6 +16,13 @@ export interface SeedOptions {
   platform?: 'android' | 'ios' | 'web';
   /** Mint a tag for every habit that has none. A profile without tags is inert. */
   mintMissingTags?: boolean;
+  /**
+   * When the account came into existence. Defaults to the system clock, which
+   * is right for the seed script and wrong for a test: without this, seeded
+   * rows are stamped with the real time while everything else runs on a frozen
+   * one, and anything ordered by `created_at` interleaves unpredictably.
+   */
+  now?: number;
 }
 
 export interface SeedResult {
@@ -31,9 +38,9 @@ export function seedProfile(db: Db, profile: Profile, options: SeedOptions = {})
     deviceLabel = 'Seeded device',
     platform = 'android',
     mintMissingTags = true,
+    now = Date.now(),
   } = options;
 
-  const now = Date.now();
   const userId = newId();
   const deviceId = newId();
   const deviceToken = newDeviceToken();
