@@ -3,7 +3,7 @@
 **Updated:** 2026-07-29
 **Branch:** `feat/phase-1-landing`, cut from `main`. The `feat/core-engine` work is
 merged and pushed: `main` and `origin/main` are level with it.
-**Tests:** 340 passing — core 164, schemas 38, api 138. `pnpm typecheck` clean.
+**Tests:** 341 passing — core 164, schemas 38, api 139. `pnpm typecheck` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do, and
 [design.md](./design.md) for the domain model and engine. This file is the

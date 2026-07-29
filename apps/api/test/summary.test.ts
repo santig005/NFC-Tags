@@ -239,7 +239,12 @@ describe('what needs attention', () => {
 });
 
 describe('quota habits', () => {
-  function seedGymWeek(harness: Harness, periodStart: string, done: number): void {
+  function seedGymWeek(
+    harness: Harness,
+    periodStart: string,
+    done: number,
+    status?: WindowStatus,
+  ): void {
     const habit = harness.db.select().from(habits).where(eq(habits.key, 'gym')).get();
     if (!habit) throw new Error('no gym habit');
 
@@ -255,7 +260,7 @@ describe('quota habits', () => {
         dueAt: toInstant(addDays(periodStart, 7), '00:00', TZ),
         expectedValue: 3,
         filledValue: done,
-        status: done >= 3 ? 'satisfied' : 'missed',
+        status: status ?? (done >= 3 ? 'satisfied' : 'missed'),
         satisfiedAt: null,
         remindersSent: 0,
       })
@@ -294,6 +299,23 @@ describe('quota habits', () => {
     expect(entry.opportunities).toBe(3);
     expect(entry.achieved).toBe(2);
     expect(entry.message).toBe('2 of 3 sessions, down from 3.');
+  });
+
+  it('counts a period deliberately taken off as kept', async () => {
+    // `skipped` is the escape hatch, and the streak rules already honour it.
+    // Counting sessions alone would report a week off as zero of three — and a
+    // habit whose escape hatch gets it reported as abandoned is one nobody will
+    // dare use the escape hatch on.
+    const harness = createHarness({ now: at('08:00'), profile: gymProfile });
+    seedGymWeek(harness, PREVIOUS, 3);
+    seedGymWeek(harness, WEEK, 0, 'skipped');
+
+    const entry = forHabit(await summary(harness, `?week=${WEEK}`), 'gym');
+
+    expect(entry.achieved).toBe(3);
+    expect(entry.rate).toBe(1);
+    expect(entry.attention).toBe('none');
+    expect(entry.trend).not.toBe('dormant');
   });
 
   it('reports a quota week that was never touched', async () => {

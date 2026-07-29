@@ -122,7 +122,11 @@ function totalsFor(habit: HabitRow, days: CalendarDay[], eventCount: number): Pe
 
     return {
       opportunities: target,
-      achieved: Math.min(period?.done ?? 0, target),
+      // A skipped period counts as kept, matching the streak rule. Counting
+      // sessions alone would report a week deliberately taken off as zero, and
+      // a habit whose escape hatch gets it reported as abandoned is a habit
+      // nobody will dare use the escape hatch on.
+      achieved: period?.status === 'complete' ? target : Math.min(period?.done ?? 0, target),
       events: eventCount,
     };
   }
