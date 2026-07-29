@@ -125,7 +125,6 @@ These are load-bearing. Change them deliberately, not by accident.
 | **No habit creation over the API** | `PATCH` edits one and the profile seed creates them, but `POST /v1/habits` does not exist yet, so a new habit still means editing a file. |
 | **Pluralisation** | Messages read "0 dose of 1 dose". Cosmetic, but it appears in notifications. |
 | **SQLite, not Postgres** | Deliberate, to start without infrastructure. All SQL is in the service layer and instants are integers, so the move is a schema swap. |
-| **`.claude/settings.json` untracked** | Contains a machine-specific absolute path. |
 
 ---
 
