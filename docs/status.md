@@ -3,7 +3,7 @@
 **Updated:** 2026-07-29
 **Branch:** `feat/phase-1-landing`, cut from `main`. The `feat/core-engine` work is
 merged and pushed: `main` and `origin/main` are level with it.
-**Tests:** 341 passing — core 164, schemas 38, api 139. `pnpm typecheck` clean.
+**Tests:** 370 passing — core 164, schemas 38, client 29, api 139. `pnpm typecheck` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do, and
 [design.md](./design.md) for the domain model and engine. This file is the
@@ -34,6 +34,16 @@ No I/O, no ambient clock, no dependencies. `now` is always a parameter.
 zod 4. Profile seeds, API request/response shapes, and `compat.ts`, which asserts
 at compile time that the schemas and the engine still agree. A generated
 `profile.schema.json` is committed for editor validation.
+
+### `packages/client` — shared client transport
+
+No platform API, no ambient clock, no global `fetch`. Everything a client needs
+that is not UI: `ApiClient`, `EventQueue` (store-then-send, backoff, batch
+drain) and the `QueueStorage` port that Room will implement on Android.
+
+Verified two ways: unit tests against a fake server, and a scripted run of the
+real queue against a real running API — which is what proves the fake is
+faithful.
 
 ### `apps/api` — Hono + SQLite (Drizzle)
 
@@ -108,7 +118,7 @@ These are load-bearing. Change them deliberately, not by accident.
 |---|---|
 | **Push delivery is a stub** | `notifications/delivery.ts` logs to console. The decision to interrupt is complete and tested; swapping in Expo Push touches one file. |
 | **Landing has one account per browser** | Pairing swaps a device token for a cookie, which is right for phase 1 and one person. Shared tags (§1.9) need a way to pick which account a tap belongs to. |
-| **No mobile app** | Android first: an invisible `TapActivity` on an `NDEF_DISCOVERED` intent filter, offline queue, notification action buttons. |
+| **No mobile app** | The transport exists in `packages/client`; what is missing is the platform shell — `TapActivity`, a Room-backed `QueueStorage`, `WorkManager`, notification actions, UI. |
 | **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Streaks now count periods, so the numbers are right, but a heatmap drawn cell-per-day will still look sparse. Decide the rendering at the client. |
 | **Snooze not built** | `POST /v1/windows/:id/snooze` is designed but needs a `snoozed_until` column and a check in the reminder engine. `skip` covers the escape hatch; snooze is the softer version of it. |
 | **No habit creation over the API** | `PATCH` edits one and the profile seed creates them, but `POST /v1/habits` does not exist yet, so a new habit still means editing a file. |
@@ -123,10 +133,15 @@ These are load-bearing. Change them deliberately, not by accident.
 
 In the order that maximises what the user can actually feel:
 
-1. **Android app.** Where the tap becomes truly frictionless. Invisible
-   activity, Room-backed offline queue with `WorkManager` sync, local
-   notifications with action buttons that log from the shade, tag writing, the
-   dashboard, manual entry and a home screen widget.
+1. **Android app.** Where the tap becomes truly frictionless. The transport is
+   already built and tested in `packages/client`, so what remains is genuinely
+   platform work: an invisible `TapActivity` on an `NDEF_DISCOVERED` filter, a
+   Room-backed `QueueStorage`, `WorkManager` to call `drain()`, notifications
+   with action buttons, tag writing, dashboard, manual entry and a widget.
+
+   **The emulator has no NFC.** The tag dispatch itself can only be verified on
+   a physical phone, which is the argument for keeping the native layer thin:
+   read the intent, pull the `tag_id`, hand it to the queue.
 2. **Real push.** Expo Push over FCM, replacing the console transport. This is
    also what unblocks *delivering* the weekly summary rather than only serving
    it — the verdict is built and tested, but a digest nobody receives is not a

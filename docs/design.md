@@ -453,6 +453,44 @@ Base `/v1`. JSON. Auth: `Authorization: Bearer <device_token>`.
 
 ## 6. Platform ingest
 
+### 6.0 What is shared across platforms (`packages/client`)
+
+Every client has the same three problems — talk to the API, survive having no
+network, and never log the same tap twice — and none of them are platform
+problems. They live in `packages/client`, which imports no platform API, reads
+no ambient clock and reaches for no global `fetch`. That is what lets them be
+tested exhaustively on a laptop, leaving each platform with only the part that
+genuinely differs.
+
+| Piece | Responsibility |
+|---|---|
+| `ApiClient` | Typed calls. `fetch` injected, so Node, browser and React Native all work |
+| `EventQueue` | Store the tap, then send it. Backoff, retries, batch drain |
+| `QueueStorage` | The port Room implements on Android; an in-memory one drives the tests |
+
+Three rules the queue is built on, each earned from a specific failure:
+
+1. **Store before send.** An Android `TapActivity` records and calls `finish()`,
+   and may be killed microseconds later; anything held only in memory dies with
+   it. This is also the difference from a Shortcuts automation, which fires an
+   HTTP request with no connectivity and loses the entry silently forever
+   (research §6.2).
+2. **The idempotency key is generated once, at the tap.** Never regenerated on
+   retry. This is what makes the ambiguous case safe — request arrived, server
+   recorded it, reply lost on the way back — because retrying then yields
+   `duplicate` rather than a second serving.
+3. **Retry the transport, never the rejection.** A request the server answered
+   with a 4xx will be just as wrong in an hour, so it stops and is kept for
+   diagnosis. Anything unanswered — offline, timeout, 5xx — is the path being
+   temporarily unavailable and is retried. `408` and `429` are the two 4xx codes
+   that are about *now* rather than the request, so they retry too.
+
+**`occurred_at` must come from the device's real wall clock.** The server
+rejects future timestamps with a few minutes of tolerance for skew, so a phone
+whose clock runs fast will have taps refused. The queue preserves the instant of
+the tap rather than the instant of the send, which is what stops a day of
+offline entries from all landing at the moment the phone reconnects.
+
 ### 6.1 Android — the instant tap (phase 2)
 
 **Written to the tag:** a single NDEF URI record → `https://<host>/t/<tag_id>`.
@@ -554,7 +592,8 @@ nfc-tags/
 │  │   ├─ apply/       #   event application, cascade, dedupe, backfill
 │  │   ├─ streaks/
 │  │   └─ reminders/   #   which reminders are due and which are suppressed
-│  └─ schemas/         # PUBLIC · zod + JSON Schema shared by API and app
+│  ├─ schemas/         # PUBLIC · zod + JSON Schema shared by API and app
+│  └─ client/          # PUBLIC · offline queue + typed API wrapper. No platform APIs
 ├─ apps/
 │  ├─ api/             # PUBLIC · Hono + Postgres (Drizzle) + scheduler
 │  └─ mobile/          # PUBLIC · Expo dev client
