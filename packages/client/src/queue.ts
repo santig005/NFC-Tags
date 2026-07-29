@@ -21,7 +21,7 @@
 import type { EventSource } from '@nfc-tags/core';
 import type { LogEventRequestInput, LogEventResponse } from '@nfc-tags/schemas';
 import type { ApiClient } from './api.js';
-import { TransportError, dispositionOfStatus } from './outcome.js';
+import { TransportError } from './outcome.js';
 import type { QueueStorage, QueuedEvent } from './storage.js';
 import { backoffDelay } from './backoff.js';
 import type { BackoffOptions } from './backoff.js';
@@ -283,5 +283,3 @@ function asTransportError(cause: unknown): TransportError {
   const message = cause instanceof Error ? cause.message : String(cause);
   return new TransportError('offline', message);
 }
-
-export { dispositionOfStatus };

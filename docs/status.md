@@ -162,6 +162,11 @@ In the order that maximises what the user can actually feel:
   the `Co-Authored-By` trailer.
 - **Tests** use a frozen clock and, for the API, an in-memory database driven
   through `createHarness` in `apps/api/test/helpers.ts`.
+- **Run `pnpm build`, not just `pnpm typecheck`.** Development resolves
+  workspace packages straight to their sources through `paths`; the build
+  deliberately empties those and resolves through `node_modules` instead. A
+  package importing something it never declared as a dependency passes
+  typecheck and fails the build.
 - **Drizzle's synchronous API** (`.all()`, `.get()`, `.run()`); all SQL stays in
   the service layer.
 - After changing zod definitions, regenerate the JSON Schema:

@@ -1,8 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
+import { profileSchema } from '@nfc-tags/schemas';
 import type { CalendarResponse } from '@nfc-tags/schemas';
 import { windows } from '../src/db/schema.js';
-import { DATE, at, createHarness, nextClientEventId } from './helpers.js';
+import { seedProfile } from '../src/services/seedProfile.js';
+import { DATE, at, baseProfile, createHarness, nextClientEventId } from './helpers.js';
 
 type Harness = ReturnType<typeof createHarness>;
 
@@ -81,15 +83,27 @@ describe('POST /v1/windows/:id/skip', () => {
     expect((await harness().post('/v1/windows/no-such-window/skip', {})).status).toBe(404);
   });
 
-  it('refuses to skip somebody else\'s window', async () => {
+  it("refuses to skip somebody else's window", async () => {
+    // A second account in the *same* database, which is the only arrangement
+    // that actually exercises the user filter: a separate harness would be a
+    // separate database, where the id would be missing regardless.
     const h = harness();
     await materialise(h);
     const id = firstWindowId(h);
 
-    // A second account, with its own token, must not reach this window.
-    const other = harness();
-    const response = await other.post(`/v1/windows/${id}/skip`, {});
+    const intruder = seedProfile(h.db, profileSchema.parse(baseProfile), { now: at('08:00') });
+
+    const response = await h.app.request(`/v1/windows/${id}/skip`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${intruder.deviceToken}`,
+        'content-type': 'application/json',
+      },
+      body: '{}',
+    });
 
     expect(response.status).toBe(404);
+    // And the window is untouched.
+    expect(h.db.select().from(windows).where(eq(windows.id, id)).get()?.status).toBe('pending');
   });
 });

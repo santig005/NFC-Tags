@@ -22,6 +22,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@nfc-tags/core": "workspace:*",
     "@nfc-tags/schemas": "workspace:*"
   },
   "devDependencies": {
