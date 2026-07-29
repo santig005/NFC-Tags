@@ -43,6 +43,21 @@ export function periodEndDate(habit: Habit, localDate: LocalDate): LocalDate {
   return habit.schedule.period === 'week' ? addDays(start, 7) : startOfNextMonth(start);
 }
 
+/**
+ * The window date one step before the one `localDate` falls in.
+ *
+ * This is the step a streak walks backwards on, and it is why the unit matters:
+ * a weekly quota files one window per week, so stepping back a day at a time
+ * would find nothing on six days out of seven and cut a run that never broke.
+ */
+export function previousWindowDate(habit: Habit, localDate: LocalDate): LocalDate {
+  const start = windowDateFor(habit, localDate);
+  if (habit.schedule.kind !== 'quota') return addDays(start, -1);
+  return habit.schedule.period === 'week'
+    ? addDays(start, -7)
+    : startOfMonth(addDays(start, -1));
+}
+
 /** Upper bound on windows per habit per day — a guard against absurd configs. */
 const MAX_WINDOWS_PER_DAY = 48;
 

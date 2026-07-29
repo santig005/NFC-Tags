@@ -1,11 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { generateWindows } from './generate.js';
+import { generateWindows, previousWindowDate } from './generate.js';
 import { toInstant, MINUTE_MS } from '../time.js';
 import {
   TZ_NO_DST,
   TZ_WITH_DST,
   bedsheets,
   caffeine,
+  gym,
   hydration,
   medication,
   windDown,
@@ -187,5 +188,43 @@ describe('applicability', () => {
   it('produces nothing for an inactive habit', () => {
     const habit: Habit = { ...hydration, active: false };
     expect(generateWindows({ habit, localDate: DATE, timezone: TZ_NO_DST })).toEqual([]);
+  });
+});
+
+describe('previousWindowDate', () => {
+  it('steps back one day for a day-scoped habit', () => {
+    expect(previousWindowDate(hydration, DATE)).toBe('2026-07-27');
+  });
+
+  it('steps back a whole week for a weekly quota', () => {
+    // DATE is a Tuesday, so this week's window is filed under Monday the 27th.
+    expect(previousWindowDate(gym, DATE)).toBe('2026-07-20');
+  });
+
+  it('lands on the same period from any day within it', () => {
+    const week = ['2026-07-27', '2026-07-30', '2026-08-02'].map((date) =>
+      previousWindowDate(gym, date),
+    );
+    expect(new Set(week)).toEqual(new Set(['2026-07-20']));
+  });
+
+  it('honours a week that does not start on Monday', () => {
+    const habit: Habit = {
+      ...gym,
+      schedule: { kind: 'quota', period: 'week', target_count: 3, week_starts_on: 7 },
+    };
+    // With weeks starting on Sunday, DATE belongs to the week of the 26th.
+    expect(previousWindowDate(habit, DATE)).toBe('2026-07-19');
+  });
+
+  it('steps back one calendar month for a monthly quota', () => {
+    const habit: Habit = {
+      ...gym,
+      schedule: { kind: 'quota', period: 'month', target_count: 8 },
+    };
+    expect(previousWindowDate(habit, DATE)).toBe('2026-06-01');
+    // Across a year boundary, and from a month shorter than the one before it.
+    expect(previousWindowDate(habit, '2026-01-15')).toBe('2025-12-01');
+    expect(previousWindowDate(habit, '2026-03-31')).toBe('2026-02-01');
   });
 });

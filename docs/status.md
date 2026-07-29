@@ -1,8 +1,9 @@
 # Project status
 
 **Updated:** 2026-07-28
-**Branch:** `feat/core-engine` (33 commits ahead of `main`, not yet merged)
-**Tests:** 253 passing — core 141, schemas 38, api 74. `pnpm typecheck` clean.
+**Branch:** `fix/quota-streaks`, cut from `main`. The `feat/core-engine` work is
+merged and pushed: `main` and `origin/main` are level with it.
+**Tests:** 264 passing — core 146, schemas 38, api 80. `pnpm typecheck` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do, and
 [design.md](./design.md) for the domain model and engine. This file is the
@@ -81,9 +82,11 @@ These are load-bearing. Change them deliberately, not by accident.
    touch so the API is correct even when the scheduler is down.
 9. **Only the current day or period is rebuilt on an edit.** History is
    immutable; a streak can never be retroactively destroyed or invented.
-10. **Recognition is real, not gamified.** No XP, levels or currency — the user
+10. **A streak is counted in the habit's own unit** — days for everything except
+    `quota`, which counts periods. See design §2.7.
+11. **Recognition is real, not gamified.** No XP, levels or currency — the user
     explicitly rejected those. Streaks, personal bests, goals met, comebacks.
-11. **Timestamps are epoch-millisecond integers** everywhere, which is what the
+12. **Timestamps are epoch-millisecond integers** everywhere, which is what the
     engine speaks and ports to Postgres `bigint` unchanged.
 
 ---
@@ -95,7 +98,7 @@ These are load-bearing. Change them deliberately, not by accident.
 | **Push delivery is a stub** | `notifications/delivery.ts` logs to console. The decision to interrupt is complete and tested; swapping in Expo Push touches one file. |
 | **No landing page** | `GET /t/:tag_id` is designed (§6.3) but not built. It is what makes phase 1 usable with real stickers and no app. |
 | **No mobile app** | Android first: an invisible `TapActivity` on an `NDEF_DISCOVERED` intent filter, offline queue, notification action buttons. |
-| **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Correct, but a heatmap will look odd. Decide at the client. |
+| **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Streaks now count periods, so the numbers are right, but a heatmap drawn cell-per-day will still look sparse. Decide the rendering at the client. |
 | **Pluralisation** | Messages read "0 dose of 1 dose". Cosmetic, but it appears in notifications. |
 | **SQLite, not Postgres** | Deliberate, to start without infrastructure. All SQL is in the service layer and instants are integers, so the move is a schema swap. |
 | **`.claude/settings.json` untracked** | Contains a machine-specific absolute path. |

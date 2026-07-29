@@ -255,6 +255,15 @@ A job at `day_start` marks every `pending` window whose `due_at` has passed as `
 
 `skipped` windows **do not break a streak**. They are the escape hatch for "does not apply today" (travel, illness), and without that escape hatch people quit at the first broken streak.
 
+**A streak is counted in the habit's own unit.** For every kind except `quota` that unit is the day. A `quota` files one window per period (§2.4), so counting it in days would find nothing on six days out of seven and cap a weekly gym target at a streak of one no matter how perfect the run — it is counted in periods instead. Three weeks of three sessions is a streak of three.
+
+Two rules follow from that, and both are consequences of §2.5 rather than new policy:
+
+- **`days_of_week` does not exclude periods.** It constrains which days within a period are opportunities. A period is not a weekday, so there is nothing to exclude.
+- **The unit still in progress is never a break.** Two sessions into a three-session week is not yet a failure, exactly as 08:00 with nothing logged is not yet a failure. The streak behind it stands until the period actually closes.
+
+The unit in progress is also what "your previous best" is measured against: the best run is the longest one ending at or before the unit that ended the current run, so a personal best can never be inflated by counting part of the run still going.
+
 ---
 
 ## 3. Reminder engine
