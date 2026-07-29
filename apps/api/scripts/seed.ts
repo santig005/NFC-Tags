@@ -45,10 +45,15 @@ console.log(`  user:     ${result.userId}`);
 console.log(`  timezone: ${parsed.data.timezone}`);
 console.log(`  habits:   ${parsed.data.habits.map((habit) => habit.key).join(', ')}`);
 
-console.log('\nTags to write (as https://<host>/t/<tag id>):');
+console.log('\nWrite one of these to each sticker, as a single NDEF URI record:');
 for (const tag of result.tags) {
-  console.log(`  ${tag.habitKey.padEnd(16)} ${tag.tagId}`);
+  console.log(`  ${tag.habitKey.padEnd(16)} ${env.PUBLIC_URL}/t/${tag.tagId}`);
 }
 
 console.log('\nDevice token — shown once, store it now:');
-console.log(`  ${result.deviceToken}\n`);
+console.log(`  ${result.deviceToken}`);
+
+// Pairing is the whole of onboarding in phase 1: the browser needs a session
+// before a tap can mean anything, and this is the only time the token is known.
+console.log('\nOpen this once on the phone that will be tapping, then tap a sticker:');
+console.log(`  ${env.PUBLIC_URL}/pair?token=${result.deviceToken}\n`);

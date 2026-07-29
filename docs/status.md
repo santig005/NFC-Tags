@@ -3,7 +3,7 @@
 **Updated:** 2026-07-28
 **Branch:** `fix/quota-streaks`, cut from `main`. The `feat/core-engine` work is
 merged and pushed: `main` and `origin/main` are level with it.
-**Tests:** 264 passing — core 146, schemas 38, api 80. `pnpm typecheck` clean.
+**Tests:** 277 passing — core 146, schemas 38, api 93. `pnpm typecheck` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do, and
 [design.md](./design.md) for the domain model and engine. This file is the
@@ -45,10 +45,14 @@ at compile time that the schemas and the engine still agree. A generated
 | `GET` | `/v1/habits` | Current configuration |
 | `PATCH` | `/v1/habits/:key` | Edit a goal |
 | `GET` | `/v1/calendar` | Day-by-day history, streaks, completion rate |
+| `GET` | `/t/:tag_id` | Web landing. Renders a page; **never logs** |
+| `POST` | `/t/:tag_id/log` | What that page calls. Cookie auth |
+| `GET` | `/pair?token=` | Device token → session cookie, once, by hand |
 
 Plus a scheduler tick (`services/scheduler.ts`) that closes expired windows and
 evaluates reminders, and `scripts/seed.ts`, which creates an account from a
-profile file and prints a device token and one tag id per habit.
+profile file and prints the tag URLs to write, a device token, and the pairing
+link to open on the phone.
 
 ### Habit types
 
@@ -96,13 +100,13 @@ These are load-bearing. Change them deliberately, not by accident.
 | Gap | Notes |
 |---|---|
 | **Push delivery is a stub** | `notifications/delivery.ts` logs to console. The decision to interrupt is complete and tested; swapping in Expo Push touches one file. |
-| **No landing page** | `GET /t/:tag_id` is designed (§6.3) but not built. It is what makes phase 1 usable with real stickers and no app. |
+| **Landing has one account per browser** | Pairing swaps a device token for a cookie, which is right for phase 1 and one person. Shared tags (§1.9) need a way to pick which account a tap belongs to. |
 | **No mobile app** | Android first: an invisible `TapActivity` on an `NDEF_DISCOVERED` intent filter, offline queue, notification action buttons. |
 | **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Streaks now count periods, so the numbers are right, but a heatmap drawn cell-per-day will still look sparse. Decide the rendering at the client. |
 | **Pluralisation** | Messages read "0 dose of 1 dose". Cosmetic, but it appears in notifications. |
 | **SQLite, not Postgres** | Deliberate, to start without infrastructure. All SQL is in the service layer and instants are integers, so the move is a schema swap. |
 | **`.claude/settings.json` untracked** | Contains a machine-specific absolute path. |
-| **Branch unmerged** | `feat/core-engine` → `main` when ready. |
+| **Branch unmerged** | `fix/quota-streaks` → `main` when ready. |
 
 ---
 
@@ -113,17 +117,15 @@ In the order that maximises what the user can actually feel:
 1. **Weekly digest.** A summary per habit at the end of the week. Habits get
    abandoned without anyone noticing, and no individual notification shows that.
    This turns data that already exists into the one signal that says whether the
-   system is working.
-2. **`GET /t/:tag_id` landing.** Makes real stickers usable today, with no app:
-   tap → browser prompt → the page logs the event and shows progress. Two taps,
-   but it validates the whole loop. Also the fallback when the app is absent and
-   the onboarding path for someone else's tag.
-3. **Android app.** Where the tap becomes truly frictionless. Invisible
+   system is working. Deliberately sequenced *after* the landing: it aggregates a
+   week of history, and until stickers are in use there is no history to
+   aggregate.
+2. **Android app.** Where the tap becomes truly frictionless. Invisible
    activity, Room-backed offline queue with `WorkManager` sync, local
    notifications with action buttons that log from the shade, tag writing, the
    dashboard, manual entry and a home screen widget.
-4. **Real push.** Expo Push over FCM, replacing the console transport.
-5. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
+3. **Real push.** Expo Push over FCM, replacing the console transport.
+4. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
    ignores NDEF content, so the same stickers work. App Intents plus a setup
    guide, because each tag needs a manually created automation on iPhone.
 
@@ -150,7 +152,20 @@ In the order that maximises what the user can actually feel:
 ```bash
 pnpm install
 cp profiles/example.json profiles/mine.json     # edit; gitignored
-cd apps/api && cp .env.example .env
-pnpm seed ../../profiles/mine.json "My phone"   # prints token + tag ids, once
+cd apps/api && cp .env.example .env             # set PUBLIC_URL if not localhost
+pnpm seed ../../profiles/mine.json "My phone"   # prints tag URLs, token, pair link
 pnpm dev
 ```
+
+Then, once, to use real stickers:
+
+1. Write each printed `.../t/<tag id>` URL to a sticker as a single NDEF URI
+   record (NFC Tools does this).
+2. Open the printed `/pair?token=…` link on the phone that will be tapping. It
+   sets the session cookie and redirects.
+3. Tap a sticker. The browser prompt opens the page, the page logs, and the
+   progress it shows is the same sentence every other client will display.
+
+The phone has to reach `PUBLIC_URL`, so a laptop on the same Wi-Fi means its LAN
+address, and anything beyond that means a real host. Note that the cookie only
+gets its `Secure` flag over TLS.

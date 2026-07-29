@@ -6,6 +6,7 @@ import type { Clock } from './clock.js';
 import { calendarRoute } from './routes/calendar.js';
 import { eventsRoute } from './routes/events.js';
 import { habitsRoute } from './routes/habits.js';
+import { landingRoute } from './routes/landing.js';
 import { todayRoute } from './routes/today.js';
 
 export interface AppOptions {
@@ -27,6 +28,11 @@ export function createApp(db: Db, options: AppOptions = {}) {
   app.route('/v1/events', eventsRoute(db, clock));
   app.route('/v1/habits', habitsRoute(db, clock));
   app.route('/v1/today', todayRoute(db, clock));
+
+  // Outside `/v1`: these are pages for a browser, authenticated by cookie
+  // rather than by bearer token, and their URLs are what gets written to a
+  // sticker — so they stay short and unversioned.
+  app.route('/', landingRoute(db, clock));
 
   return app;
 }

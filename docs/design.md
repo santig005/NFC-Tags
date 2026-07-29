@@ -406,13 +406,19 @@ Base `/v1`. JSON. Auth: `Authorization: Bearer <device_token>`.
 | `POST` | `/v1/windows/:id/snooze` | Reschedule this window's reminder |
 | `GET` | `/v1/stats?habit=&from=&to=` | Heatmap, trends |
 | `POST` | `/v1/events/batch` | Offline queue drain |
-| `GET` | `/t/:tag_id` | **Web landing** (outside `/v1`). See §6.3 |
+| `GET` | `/t/:tag_id` | **Web landing** (outside `/v1`). Renders; never logs. See §6.3 |
+| `POST` | `/t/:tag_id/log` | What the landing page calls. Cookie auth, same response shape as `/v1/events` |
+| `GET` | `/pair?token=` | Exchanges a device token for a session cookie, once, by hand |
 
 ### 5.3 Authentication
 
 - **App:** long-lived device token issued at registration, revocable per device.
 - **Automations (iOS Shortcuts):** long-lived token scoped to `events:write`, stored in the shortcut's header. **Never on the tag.** A cloned sticker yields a `tag_id` that is useless without a token.
 - **Web landing:** session cookie. With no session it shows "whose tag is this?" rather than logging blindly.
+
+  The cookie is `HttpOnly` (no script can read it), `SameSite=Lax` and `Secure` over TLS. `Lax` is exactly the right setting here and not a compromise: the cookie rides a top-level navigation from the tag, which is how the page loads at all, but a browser will not attach it to a cross-site `POST` — which is what makes the logging endpoint safe to accept. An `Origin` check backs it up for one header comparison.
+
+  Pairing is the whole of onboarding in phase 1: `GET /pair?token=<device_token>`, opened by hand once on the phone that will be tapping. It redirects immediately so the token stops being the current URL the moment it is spent. The token is still the device token — same authority, same revocation — held by the browser instead of sent by an app.
 
 ---
 
@@ -451,9 +457,15 @@ Base `/v1`. JSON. Auth: `Authorization: Bearer <device_token>`.
 
 One URL serving three purposes:
 
-1. **Phase 1 with no app:** tap the tag → browser popup → tap open → the page logs the event and shows progress. Two taps, but it validates the entire system before a line of Android code exists.
+1. **Phase 1 with no app:** tap the tag → browser popup → tap open → the page records the tap and shows progress. Two taps, but it validates the entire system before a line of Android code exists.
 2. **Fallback:** the URL keeps working when the app is not installed.
-3. **Onboarding:** someone without an account taps a tag and gets an explanation plus sign-up.
+3. **Onboarding:** someone without an account taps a tag and gets an explanation rather than a silent failure.
+
+**The `GET` never logs.** This is the rule the whole page is built around. A `GET` that mutates would be triggered by things that are not a person tapping a sticker: Chrome prerenders from the address bar, chat apps fetch any URL pasted into them to build a preview, and a refresh or a back button re-issues it. Any one of those would record a glass of water nobody drank. So the `GET` renders, and the page issues `POST /t/:tag_id/log` on load. The user still sees one screen and does nothing extra.
+
+The `POST` carries a `client_event_id` generated in the browser, and its `source` is `nfc` — which is the truth, and also what arms the debounce: a reload inside the habit's `dedupe_seconds` is a bounced read of the same tap and collapses to `duplicate` (§4.2). A retry of a *failed* request reuses its key, so a reply lost on the way back cannot become a second serving.
+
+The page is a single self-contained file: no framework, no build step, no external request. It loads over whatever connection a phone has in a bedroom, and a page that needs a CDN to confirm a glass of water is a page that fails at night. Nothing the engine returns is interpolated into the markup — the script renders it through `textContent`, so a habit named `<script>` is text.
 
 ---
 
