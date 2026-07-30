@@ -7,3 +7,22 @@ packages:
 allowBuilds:
   esbuild: true
   better-sqlite3: true
+
+# Written by pnpm when the Expo SDK was installed: these releases are newer than
+# the configured minimum age, and an SDK is only coherent at the versions that
+# shipped together — pinning half of it to older releases is not safer, it is
+# untested.
+minimumReleaseAgeExclude:
+  - '@expo/cli@57.0.11'
+  - '@expo/inline-modules@0.1.4'
+  - '@expo/local-build-cache-provider@57.0.5'
+  - '@expo/log-box@57.0.2'
+  - '@expo/prebuild-config@57.0.10'
+  - babel-preset-expo@57.0.5
+  - expo-asset@57.0.8
+  - expo-constants@57.0.8
+  - expo-dev-client@57.0.10
+  - expo-dev-launcher@57.0.10
+  - expo-dev-menu@57.0.10
+  - expo-modules-core@57.0.8
+  - expo@57.0.9
