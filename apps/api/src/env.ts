@@ -1,4 +1,31 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+
+/**
+ * Resolved against this module rather than the working directory, so it is found
+ * whether the entry point is `src/` under tsx or `dist/` under node, and whether
+ * the command was run from the package or through a filter from the root.
+ */
+const ENV_FILE = fileURLToPath(new URL('../.env', import.meta.url));
+
+/**
+ * Loads `.env` into the process environment.
+ *
+ * Without this the file is decorative: nothing else reads it, so every value
+ * falls back to the defaults below. That failure is quiet and expensive — a seed
+ * run with the default `PUBLIC_URL` writes `localhost` into a sticker, and a
+ * phone tapping it resolves `localhost` to itself. The stickers have to be
+ * rewritten to fix it, because the host is part of what is stored on the chip.
+ *
+ * A real environment variable always wins, matching how `node --env-file`
+ * behaves: a file on disk must never override what the shell or the host
+ * explicitly set.
+ */
+function loadEnvFile(): void {
+  // Absent is normal: production sets real environment variables instead.
+  if (existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
+}
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -28,8 +55,13 @@ const envSchema = z.object({
 
 export type Env = z.infer<typeof envSchema>;
 
-export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const parsed = envSchema.safeParse(source);
+export function loadEnv(source?: NodeJS.ProcessEnv): Env {
+  // Only when reading the real environment: a caller passing an explicit source
+  // — a test — is describing the whole world it wants, and a file on disk
+  // leaking into that would make the test depend on the machine.
+  if (source === undefined) loadEnvFile();
+
+  const parsed = envSchema.safeParse(source ?? process.env);
   if (!parsed.success) {
     const detail = parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`);
     throw new Error(`Invalid environment:\n  ${detail.join('\n  ')}`);
