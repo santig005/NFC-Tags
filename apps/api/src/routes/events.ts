@@ -1,9 +1,14 @@
 import { Hono } from 'hono';
-import { logEventBatchRequestSchema, logEventRequestSchema } from '@nfc-tags/schemas';
+import {
+  eventListQuerySchema,
+  logEventBatchRequestSchema,
+  logEventRequestSchema,
+} from '@nfc-tags/schemas';
 import type { LogEventResponse } from '@nfc-tags/schemas';
 import type { Db } from '../db/client.js';
 import type { AuthEnv } from '../auth.js';
 import type { Clock } from '../clock.js';
+import { listEvents } from '../services/listEvents.js';
 import { logEvent } from '../services/logEvent.js';
 import { voidEvent } from '../services/voidEvent.js';
 
@@ -54,6 +59,33 @@ export function eventsRoute(db: Db, clock: Clock) {
     const results = parsed.data.events.map((event) => logEvent({ db, user, device, now }, event));
 
     return c.json({ results }, 200);
+  });
+
+  /**
+   * The day's entries, so one of them can be picked out and undone.
+   *
+   * Registered before the parameterised routes below because `/` is exact and
+   * they are not.
+   */
+  route.get('/', (c) => {
+    const parsed = eventListQuerySchema.safeParse({
+      date: c.req.query('date'),
+      habit: c.req.query('habit'),
+    });
+    if (!parsed.success) {
+      return c.json({ error: 'invalid_request', issues: parsed.error.issues }, 400);
+    }
+
+    const { user } = c.get('auth');
+    return c.json(
+      listEvents(
+        db,
+        user,
+        { date: parsed.data.date, habitKey: parsed.data.habit },
+        clock(),
+      ),
+      200,
+    );
   });
 
   /**

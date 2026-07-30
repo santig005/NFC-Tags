@@ -103,6 +103,43 @@ export const voidEventResponseSchema = z.object({
   streak_days: z.number().int().min(0),
 });
 
+/**
+ * One recorded entry, as a list the user can act on.
+ *
+ * `/v1/today` answers "how am I doing", which is a different question from "what
+ * did I log": progress is an aggregate, and you cannot undo an aggregate. This is
+ * the shape a screen needs to show the day's taps and let one of them be removed.
+ *
+ * Voided entries are included and flagged rather than hidden. The server has no
+ * business deciding that an undone entry is not worth seeing, and a client that
+ * wants a clean list can filter one boolean.
+ */
+export const eventEntrySchema = z.object({
+  /** The key an undo is addressed by. */
+  client_event_id: z.string(),
+  habit_key: slugSchema,
+  habit_name: z.string(),
+  value: z.number(),
+  unit: z.string().nullable(),
+  occurred_at: isoDateTimeSchema,
+  source: eventSourceSchema,
+  tag_id: z.string().nullable(),
+  voided: z.boolean(),
+});
+
+export const eventListQuerySchema = z.object({
+  /** Defaults to today in the user's timezone. */
+  date: localDateSchema.optional(),
+  habit: slugSchema.optional(),
+});
+
+export const eventListResponseSchema = z.object({
+  local_date: localDateSchema,
+  timezone: z.string(),
+  /** Most recent first: the entry most likely to be a mistake is the last one. */
+  entries: z.array(eventEntrySchema),
+});
+
 export const todayHabitSchema = z.object({
   habit: habitSummarySchema,
   progress: progressSchema,
@@ -228,6 +265,9 @@ export type LogEventResponse = z.infer<typeof logEventResponseSchema>;
 export type AchievementPayload = z.infer<typeof achievementSchema>;
 export type LogEventBatchRequest = z.infer<typeof logEventBatchRequestSchema>;
 export type VoidEventResponse = z.infer<typeof voidEventResponseSchema>;
+export type EventEntry = z.infer<typeof eventEntrySchema>;
+export type EventListQuery = z.infer<typeof eventListQuerySchema>;
+export type EventListResponse = z.infer<typeof eventListResponseSchema>;
 export type ProgressPayload = z.infer<typeof progressSchema>;
 export type TodayResponse = z.infer<typeof todayResponseSchema>;
 export type RegisterDeviceRequest = z.infer<typeof registerDeviceRequestSchema>;

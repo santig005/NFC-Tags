@@ -14,14 +14,36 @@
 
 import type { EventSource } from '@nfc-tags/core';
 
-export type QueuedStatus = 'pending' | 'sent' | 'rejected';
+/**
+ * `cancelled` is a tap taken back before it ever left the device. It is not a
+ * failure and never becomes one: nothing is sent, so the server never learns
+ * about an entry that the user decided did not happen.
+ */
+export type QueuedStatus = 'pending' | 'sent' | 'rejected' | 'cancelled';
+
+/**
+ * What a queue entry asks the server to do.
+ *
+ * A `void` is queued rather than sent directly for the same reason a tap is: an
+ * undo issued with no connectivity has to survive until there is some. It is only
+ * ever queued for an entry already accepted by the server, which is what removes
+ * the ordering hazard — a reversal can never overtake the thing it reverses.
+ */
+export type QueuedKind = 'log' | 'void';
 
 export interface QueuedEvent {
   /**
    * The idempotency key, generated when the tap happened and never regenerated.
    * This is what makes a retry safe after a reply was lost on the way back.
+   *
+   * For a `void` this is derived from its target, so undoing twice collapses to
+   * one entry instead of sending the same reversal again.
    */
   client_event_id: string;
+  /** Absent means `log`, so entries written before voids existed still read. */
+  kind?: QueuedKind | undefined;
+  /** Which entry a `void` reverses. */
+  target_client_event_id?: string | undefined;
   tag_id?: string | undefined;
   habit_key?: string | undefined;
   value?: number | undefined;
@@ -36,11 +58,18 @@ export interface QueuedEvent {
   last_error?: string | undefined;
 }
 
+/** The id a queued reversal of `clientEventId` is filed under. */
+export function voidEntryId(clientEventId: string): string {
+  return `void:${clientEventId}`;
+}
+
 export interface QueueStorage {
   /** Must be durable before it resolves. */
   append(event: QueuedEvent): Promise<void>;
   /** Pending entries due at or before `now`, oldest tap first. */
   due(now: number, limit: number): Promise<QueuedEvent[]>;
+  /** One entry by its key, so an undo can find what it is undoing. */
+  find(clientEventId: string): Promise<QueuedEvent | undefined>;
   update(clientEventId: string, patch: Partial<QueuedEvent>): Promise<void>;
   /** Everything still waiting, for a "3 taps not yet synced" indicator. */
   pendingCount(): Promise<number>;
@@ -69,6 +98,11 @@ export class InMemoryQueueStorage implements QueueStorage {
       .map((entry) => ({ ...entry }));
   }
 
+  async find(clientEventId: string): Promise<QueuedEvent | undefined> {
+    const entry = this.entries.get(clientEventId);
+    return entry ? { ...entry } : undefined;
+  }
+
   async update(clientEventId: string, patch: Partial<QueuedEvent>): Promise<void> {
     const existing = this.entries.get(clientEventId);
     if (existing) this.entries.set(clientEventId, { ...existing, ...patch });
@@ -81,7 +115,10 @@ export class InMemoryQueueStorage implements QueueStorage {
   async prune(before: number): Promise<number> {
     let removed = 0;
     for (const [key, entry] of this.entries) {
-      if (entry.status === 'sent' && entry.occurred_at < before) {
+      // `cancelled` is settled the same way `sent` is — the user took it back and
+      // nothing was ever sent, so there is nothing to diagnose later.
+      const settled = entry.status === 'sent' || entry.status === 'cancelled';
+      if (settled && entry.occurred_at < before) {
         this.entries.delete(key);
         removed += 1;
       }

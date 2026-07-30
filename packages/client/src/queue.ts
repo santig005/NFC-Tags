@@ -19,9 +19,10 @@
  */
 
 import type { EventSource } from '@nfc-tags/core';
-import type { LogEventRequestInput, LogEventResponse } from '@nfc-tags/schemas';
+import type { LogEventRequestInput, LogEventResponse, VoidEventResponse } from '@nfc-tags/schemas';
 import type { ApiClient } from './api.js';
 import { TransportError } from './outcome.js';
+import { voidEntryId } from './storage.js';
 import type { QueueStorage, QueuedEvent } from './storage.js';
 import { backoffDelay } from './backoff.js';
 import type { BackoffOptions } from './backoff.js';
@@ -51,6 +52,22 @@ export type TapResult =
    * be a lie that never resolves.
    */
   | { status: 'rejected'; client_event_id: string; reason: string; http_status?: number };
+
+export type UndoResult =
+  /** Reversed on the server. `response` carries the corrected progress. */
+  | { status: 'undone'; client_event_id: string; response: VoidEventResponse }
+  /**
+   * Dropped before it was ever sent. Distinct from `undone` because nothing
+   * reached the server and nothing needs to: there is no reversal to sync, and
+   * telling the user something is pending would be a lie.
+   */
+  | { status: 'cancelled'; client_event_id: string }
+  /** The reversal is stored and will be sent. The undo is not lost. */
+  | { status: 'queued'; client_event_id: string; reason: string }
+  /** The server refused the reversal, and will refuse it again. */
+  | { status: 'rejected'; client_event_id: string; reason: string; http_status?: number }
+  /** No such entry on this device — already pruned, or never here. */
+  | { status: 'not_found'; client_event_id: string };
 
 export interface DrainResult {
   sent: number;
@@ -105,6 +122,7 @@ export class EventQueue {
 
     const entry: QueuedEvent = {
       client_event_id: clientEventId,
+      kind: 'log',
       tag_id: input.tag_id,
       habit_key: input.habit_key,
       value: input.value,
@@ -143,6 +161,73 @@ export class EventQueue {
   }
 
   /**
+   * Takes an entry back.
+   *
+   * Two genuinely different situations, and conflating them would break one of
+   * them. An entry still waiting in the queue has never been seen by the server,
+   * so the honest undo is to drop it: sending it and then reversing it would
+   * record something that did not happen and then unrecord it, over a connection
+   * that may not exist for either half. An entry already accepted needs a
+   * reversal, and that reversal has to survive being offline exactly as the tap
+   * did — so it is queued, not fired and forgotten.
+   *
+   * Because a reversal is only ever queued for an entry the server already has,
+   * it can never overtake what it reverses.
+   */
+  async undo(clientEventId: string): Promise<UndoResult> {
+    const entry = await this.storage.find(clientEventId);
+    if (!entry) return { status: 'not_found', client_event_id: clientEventId };
+
+    // Never reached the server — or was refused by it, which leaves nothing
+    // applied to reverse. Either way this is a local matter.
+    if (entry.status !== 'sent') {
+      await this.storage.update(clientEventId, { status: 'cancelled' });
+      return { status: 'cancelled', client_event_id: clientEventId };
+    }
+
+    const at = this.now();
+    const undoId = voidEntryId(clientEventId);
+
+    // The id is derived from the target, so a double-pressed undo button appends
+    // once: `append` keeps the first write.
+    await this.storage.append({
+      client_event_id: undoId,
+      kind: 'void',
+      target_client_event_id: clientEventId,
+      source: entry.source,
+      occurred_at: at,
+      status: 'pending',
+      attempts: 0,
+      next_attempt_at: at,
+    });
+
+    try {
+      const response = await this.api.voidEvent(clientEventId);
+      await this.storage.update(undoId, { status: 'sent', attempts: 1 });
+      return { status: 'undone', client_event_id: clientEventId, response };
+    } catch (cause) {
+      const error = asTransportError(cause);
+      const stored = (await this.storage.find(undoId)) ?? {
+        ...entry,
+        client_event_id: undoId,
+        attempts: 0,
+      };
+      await this.recordFailure(stored, error, at);
+
+      if (error.disposition === 'rejected') {
+        return {
+          status: 'rejected',
+          client_event_id: clientEventId,
+          reason: error.message,
+          ...(error.status === undefined ? {} : { http_status: error.status }),
+        };
+      }
+
+      return { status: 'queued', client_event_id: clientEventId, reason: error.message };
+    }
+  }
+
+  /**
    * Sends everything due. Safe to call on any signal — connectivity regained, a
    * `WorkManager` job, app foregrounded — because it is idempotent and
    * self-limiting.
@@ -158,9 +243,24 @@ export class EventQueue {
 
     try {
       const at = this.now();
-      const due = await this.storage.due(at, MAX_BATCH);
-      if (due.length === 0) {
+      const queued = await this.storage.due(at, MAX_BATCH);
+      if (queued.length === 0) {
         return { sent: 0, rejected: 0, remaining: await this.storage.pendingCount(), responses: [] };
+      }
+
+      // Reversals go one at a time: there is no batch endpoint for them, and
+      // there does not need to be — undoing is rare by nature.
+      const reversals = queued.filter((entry) => entry.kind === 'void');
+      const due = queued.filter((entry) => entry.kind !== 'void');
+      const reversed = await this.drainReversals(reversals, at);
+
+      if (due.length === 0) {
+        return {
+          sent: reversed.sent,
+          rejected: reversed.rejected,
+          remaining: await this.storage.pendingCount(),
+          responses: [],
+        };
       }
 
       let responses: LogEventResponse[];
@@ -173,15 +273,15 @@ export class EventQueue {
         for (const entry of due) await this.recordFailure(entry, error, at);
 
         return {
-          sent: 0,
-          rejected: error.disposition === 'rejected' ? due.length : 0,
+          sent: reversed.sent,
+          rejected: reversed.rejected + (error.disposition === 'rejected' ? due.length : 0),
           remaining: await this.storage.pendingCount(),
           responses: [],
         };
       }
 
-      let sent = 0;
-      let rejected = 0;
+      let sent = reversed.sent;
+      let rejected = reversed.rejected;
 
       for (const [index, entry] of due.entries()) {
         const response = responses[index];
@@ -221,6 +321,51 @@ export class EventQueue {
     } finally {
       this.draining = false;
     }
+  }
+
+  /**
+   * Sends queued reversals.
+   *
+   * `already_voided` counts as success for the same reason `duplicate` does on a
+   * tap: the server is in the state the caller wanted, which is all the queue was
+   * ever trying to achieve.
+   */
+  private async drainReversals(
+    reversals: QueuedEvent[],
+    at: number,
+  ): Promise<{ sent: number; rejected: number }> {
+    let sent = 0;
+    let rejected = 0;
+
+    for (const entry of reversals) {
+      const target = entry.target_client_event_id;
+
+      // A reversal with nothing to reverse cannot become valid later.
+      if (!target) {
+        await this.storage.update(entry.client_event_id, {
+          status: 'rejected',
+          attempts: entry.attempts + 1,
+          last_error: 'void entry has no target',
+        });
+        rejected += 1;
+        continue;
+      }
+
+      try {
+        await this.api.voidEvent(target);
+        await this.storage.update(entry.client_event_id, {
+          status: 'sent',
+          attempts: entry.attempts + 1,
+        });
+        sent += 1;
+      } catch (cause) {
+        const error = asTransportError(cause);
+        await this.recordFailure(entry, error, at);
+        if (error.disposition === 'rejected') rejected += 1;
+      }
+    }
+
+    return { sent, rejected };
   }
 
   pendingCount(): Promise<number> {

@@ -28,6 +28,8 @@ export class FakeServer {
   readonly requests: RecordedRequest[] = [];
   /** Every `client_event_id` the server has accepted, in order. */
   readonly applied: string[] = [];
+  /** Every one it has since been told to reverse. */
+  readonly voided: string[] = [];
 
   constructor(options: FakeServerOptions = {}) {
     this.offline = options.offline ?? false;
@@ -60,6 +62,9 @@ export class FakeServer {
         return reply(200, { results: entries.map((entry) => this.log(entry)) });
       }
 
+      const undo = /^\/v1\/events\/(.+)\/void$/.exec(path);
+      if (undo) return this.void(decodeURIComponent(undo[1] ?? ''));
+
       return reply(200, {});
     };
   }
@@ -67,6 +72,41 @@ export class FakeServer {
   /** How many distinct taps the server believes happened. */
   get appliedCount(): number {
     return this.applied.length;
+  }
+
+  /** Taps the server still counts: applied, minus reversed. */
+  get standingCount(): number {
+    return this.applied.filter((id) => !this.voided.includes(id)).length;
+  }
+
+  private void(target: string) {
+    // Nothing to reverse is a 404, and permanently so: the same request cannot
+    // start succeeding later, which is what makes it safe to stop retrying.
+    if (!this.applied.includes(target)) {
+      return reply(404, { error: 'not_found' });
+    }
+
+    // Reversing twice is success, not an error — the state is already the one the
+    // caller asked for. The client counts it exactly like `duplicate` on a tap.
+    const already = this.voided.includes(target);
+    if (!already) this.voided.push(target);
+
+    return reply(200, {
+      status: already ? 'already_voided' : 'voided',
+      habit: { key: 'hydration', name: 'Hydration' },
+      progress: {
+        done: 0,
+        target: 2500,
+        unit: 'ml',
+        behind_by: 0,
+        remaining: 2500,
+        next_due_at: null,
+        windows_satisfied: 0,
+        windows_total: 5,
+      },
+      message: 'reversed',
+      streak_days: 0,
+    });
   }
 
   private log(entry: Record<string, unknown>): Record<string, unknown> {

@@ -9,6 +9,7 @@
 import type {
   CalendarResponse,
   DeviceView,
+  EventListResponse,
   LogEventRequestInput,
   LogEventResponse,
   TagListResponse,
@@ -71,6 +72,19 @@ export class ApiClient {
    */
   logEventBatch(events: LogEventRequestInput[]): Promise<BatchResult> {
     return this.request<BatchResult>('POST', '/v1/events/batch', { events });
+  }
+
+  /**
+   * A day's entries. What `today()` cannot answer: progress is an aggregate, and
+   * an aggregate has no individual tap in it to remove.
+   */
+  events(query: { date?: string; habit?: string } = {}): Promise<EventListResponse> {
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined) search.set(key, value);
+    }
+    const suffix = search.size > 0 ? `?${search.toString()}` : '';
+    return this.request<EventListResponse>('GET', `/v1/events${suffix}`);
   }
 
   /**
