@@ -14,7 +14,12 @@ import {
   tagIdSchema,
   weekdaySchema,
 } from './common.js';
-import { eventSourceSchema, reminderConfigSchema, scheduleSchema } from './habit.js';
+import {
+  eventSourceSchema,
+  habitDefinitionSchema,
+  reminderConfigSchema,
+  scheduleSchema,
+} from './habit.js';
 
 export const logEventRequestSchema = z
   .object({
@@ -119,6 +124,16 @@ export const registerDeviceRequestSchema = z.object({
 });
 
 /**
+ * Creating a habit on an account that already exists.
+ *
+ * Deliberately the same definition the profile seed uses, so the cross-field
+ * rules are enforced once rather than drifting between the two ways in. The seed
+ * always mints a new user, which makes it useless for adding a habit to a live
+ * account: everything already recorded would stay behind under the old id.
+ */
+export const createHabitRequestSchema = habitDefinitionSchema;
+
+/**
  * Editing a habit. Every field is optional, but the habit's `type` is absent on
  * purpose: changing "hydration, five times a day" into "gym, three times a
  * week" is not an edit, it is a different habit with a different history.
@@ -218,6 +233,8 @@ export type TodayResponse = z.infer<typeof todayResponseSchema>;
 export type RegisterDeviceRequest = z.infer<typeof registerDeviceRequestSchema>;
 export type BindTagRequest = z.infer<typeof bindTagRequestSchema>;
 export type UpdateHabitRequest = z.infer<typeof updateHabitRequestSchema>;
+export type CreateHabitRequest = z.infer<typeof createHabitRequestSchema>;
+export type CreateHabitRequestInput = z.input<typeof createHabitRequestSchema>;
 
 /**
  * `GET /v1/calendar` — per-day history for a heatmap.

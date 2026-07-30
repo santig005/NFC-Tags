@@ -15,7 +15,7 @@
 import { and, eq } from 'drizzle-orm';
 import { applyEvent, generateWindows, resolveLocalDate } from '@nfc-tags/core';
 import type { LocalDate } from '@nfc-tags/core';
-import type { UpdateHabitRequest } from '@nfc-tags/schemas';
+import type { HabitDefinition, UpdateHabitRequest } from '@nfc-tags/schemas';
 import type { Db } from '../db/client.js';
 import { habits, windows } from '../db/schema.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
@@ -27,6 +27,136 @@ export type UpdateHabitOutcome =
   | { status: 'updated'; habit: HabitRow }
   | { status: 'not_found' }
   | { status: 'rejected'; reason: string };
+
+export type CreateHabitOutcome =
+  | { status: 'created'; habit: HabitRow }
+  | { status: 'conflict'; reason: string };
+
+export type ArchiveHabitOutcome =
+  | { status: 'archived' | 'restored'; habit: HabitRow }
+  | { status: 'not_found' };
+
+/**
+ * Adds a habit to an account that already exists.
+ *
+ * Without this the only way to gain a habit is the profile seed, and the seed
+ * always mints a *new* user — so adding one to a live account would orphan every
+ * event already recorded under the old id. That makes this less of a convenience
+ * than a repair: goals are meant to grow, and the seed cannot grow them.
+ *
+ * The definition is the same `habitDefinitionSchema` the profile uses, so the
+ * cross-field rules — a type and schedule that disagree, a divisible goal with
+ * nothing to divide by — are enforced once and identically in both paths.
+ */
+export function createHabit(
+  db: Db,
+  user: UserRow,
+  definition: HabitDefinition,
+  now: number,
+): CreateHabitOutcome {
+  // The unique index covers archived rows too, so a clash has two very different
+  // causes and only one of them is a mistake.
+  const clash = db
+    .select()
+    .from(habits)
+    .where(and(eq(habits.userId, user.id), eq(habits.key, definition.key)))
+    .get();
+
+  if (clash) {
+    return clash.archivedAt === null
+      ? { status: 'conflict', reason: `A habit with the key "${definition.key}" already exists` }
+      : {
+          status: 'conflict',
+          reason: `"${definition.key}" belongs to an archived habit — restore it instead of recreating it, so its history is not split in two`,
+        };
+  }
+
+  const id = newId();
+
+  db.insert(habits)
+    .values({
+      id,
+      userId: user.id,
+      key: definition.key,
+      name: definition.name,
+      icon: definition.icon ?? null,
+      color: definition.color ?? null,
+      type: definition.type,
+      unit: definition.unit ?? null,
+      targetValue: definition.target_value ?? null,
+      stepValue: definition.step_value ?? null,
+      schedule: definition.schedule,
+      reminders: definition.reminders ?? null,
+      dedupeSeconds: definition.dedupe_seconds,
+      backfillHours: definition.backfill_hours,
+      daysOfWeek: definition.days_of_week ?? null,
+      active: definition.active,
+      archivedAt: null,
+      createdAt: now,
+    })
+    .run();
+
+  const created = db.select().from(habits).where(eq(habits.id, id)).get();
+  if (!created) return { status: 'conflict', reason: 'insert did not persist' };
+
+  // Windows are materialised on first touch, so nothing needs generating here:
+  // the habit is usable the moment the day is next read.
+  return { status: 'created', habit: created };
+}
+
+/**
+ * Retires a habit without destroying what it recorded.
+ *
+ * Never a hard delete. Its events and windows are the history of days genuinely
+ * lived, and a foreign key would either block the delete or cascade it into
+ * erasing a streak somebody earned.
+ *
+ * Distinct from `active: false`, which is a pause — still configured, still
+ * listed, simply generating nothing today. Archiving removes it from the account
+ * altogether.
+ */
+export function archiveHabit(
+  db: Db,
+  user: UserRow,
+  key: string,
+  now: number,
+): ArchiveHabitOutcome {
+  const habit = db
+    .select()
+    .from(habits)
+    .where(and(eq(habits.userId, user.id), eq(habits.key, key)))
+    .get();
+
+  if (!habit) return { status: 'not_found' };
+
+  // Idempotent: archiving an archived habit is the state the caller asked for.
+  if (habit.archivedAt !== null) return { status: 'archived', habit };
+
+  db.update(habits).set({ archivedAt: now, active: false }).where(eq(habits.id, habit.id)).run();
+
+  const updated = db.select().from(habits).where(eq(habits.id, habit.id)).get();
+  return updated ? { status: 'archived', habit: updated } : { status: 'not_found' };
+}
+
+/**
+ * Brings an archived habit back, which is what stops archiving being a one-way
+ * door — and what makes refusing to recreate a taken key a reasonable answer
+ * rather than a dead end.
+ */
+export function restoreHabit(db: Db, user: UserRow, key: string): ArchiveHabitOutcome {
+  const habit = db
+    .select()
+    .from(habits)
+    .where(and(eq(habits.userId, user.id), eq(habits.key, key)))
+    .get();
+
+  if (!habit) return { status: 'not_found' };
+
+  db.update(habits).set({ archivedAt: null, active: true }).where(eq(habits.id, habit.id)).run();
+
+  const updated = db.select().from(habits).where(eq(habits.id, habit.id)).get();
+  return updated ? { status: 'restored', habit: updated } : { status: 'not_found' };
+}
 
 export function updateHabit(
   db: Db,
