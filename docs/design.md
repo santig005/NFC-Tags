@@ -390,6 +390,40 @@ Manual entry is not just "log now" — it must handle *"this actually happened a
 
 Idempotency via `client_event_id` still applies to *every* source — that protects against network retries and double-pressed buttons, which is a different problem from NFC bounce.
 
+### 4.3 Undo — the escape hatch the instant tap requires
+
+Deduplication cannot help with the case that actually happens: a phone brushing a
+sticker in a pocket. That is one event, indistinguishable from a deliberate one,
+and `skip` marks a window rather than removing a value. So a phantom serving both
+inflates the total and — through the cascade of §2.2 — can satisfy windows and
+suppress the reminders that were the entire point.
+
+Three rules:
+
+1. **It is a reversal, not a deletion.** The row survives and gains `voided_at`.
+   Deleting it would make this the only operation in the system that destroys
+   evidence: habits are archived, windows are skipped, history is immutable.
+2. **The day is recomputed, not decremented.** Subtracting from the window a
+   value landed in drifts — the cascade may have split one event across several
+   windows, a later event may have filled the remainder, and a goal edit may have
+   regenerated the set since. So the window set is reset and what survives is
+   re-spread through the same cascade a real tap uses, exactly as §2.6 does for a
+   goal edit. `skipped` windows are left alone: refilling one would resurrect a
+   window that was deliberately retired.
+3. **It is addressed by `client_event_id`, not by the server's row id.** An entry
+   recorded with no connectivity has nothing else, so undoing it must not require
+   first learning what the server called it — and that is also what allows an
+   undo to be queued behind the entry it undoes.
+
+Reaching it has to be as cheap as making the mistake: an action on the
+confirmation itself, and the day's entries listed somewhere they can be removed
+from. An undo available only in the three seconds a toast is on screen is half an
+escape hatch.
+
+**Sequencing note.** This belongs to phase 2 rather than after it. What currently
+stands between an accident and a record is the browser's confirmation prompt, and
+that prompt is precisely what the instant tap removes.
+
 ---
 
 ## 5. API contracts
@@ -443,6 +477,7 @@ Base `/v1`. JSON. Auth: `Authorization: Bearer <device_token>`.
 | `GET` | `/v1/stats?habit=&from=&to=` | Heatmap, trends |
 | `GET` | `/v1/summary?week=` | A week per habit against the week before. See §3.5 |
 | `POST` | `/v1/events/batch` | Offline queue drain |
+| `POST` | `/v1/events/:client_event_id/void` | Undo. Reverses the entry's effect on the day and keeps the row. See §4.3 |
 | `GET` | `/t/:tag_id` | **Web landing** (outside `/v1`). Renders; never logs. See §6.3 |
 | `POST` | `/t/:tag_id/log` | What the landing page calls. Cookie auth, same response shape as `/v1/events` |
 | `GET` | `/pair?token=` | Exchanges a device token for a session cookie, once, by hand |

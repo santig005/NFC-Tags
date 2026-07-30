@@ -2,7 +2,7 @@
 
 **Updated:** 2026-07-29
 **Branch:** `main`. Everything below is merged.
-**Tests:** 380 passing — core 164, schemas 38, client 29, api 149. `pnpm typecheck` and `pnpm build` clean.
+**Tests:** 388 passing — core 164, schemas 38, client 29, api 157. `pnpm typecheck` and `pnpm build` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do,
 [design.md](./design.md) for the domain model and engine, and
@@ -52,6 +52,7 @@ faithful.
 | `GET` | `/health` | Liveness |
 | `POST` | `/v1/events` | The critical endpoint: a tap becomes state |
 | `POST` | `/v1/events/batch` | Offline queue drain, entries independent |
+| `POST` | `/v1/events/:client_event_id/void` | Undo. Reverses the entry's effect and keeps the row. Keyed on the client's own id, so an entry logged offline can be undone without a server id |
 | `GET` | `/v1/today` | Dashboard |
 | `GET` | `/v1/habits` | Current configuration |
 | `PATCH` | `/v1/habits/:key` | Edit a goal |
@@ -121,7 +122,8 @@ These are load-bearing. Change them deliberately, not by accident.
 | **No push receipts** | Expo reports some delivery failures only via `getReceipts`, ~15 min later. That needs a ticket id stored per reminder and a second job. Without it, tokens revoked in that particular way are never cleared. |
 | **Landing has one account per browser** | Pairing swaps a device token for a cookie, which is right for phase 1 and one person. Shared tags (§1.9) need a way to pick which account a tap belongs to. |
 | **No mobile app** | The transport exists in `packages/client`; what is missing is the platform shell — `TapActivity`, a spool-backed handoff into a SQLite `QueueStorage`, `WorkManager`, notification actions, UI. See [architecture.md](./architecture.md) §8. |
-| **No way to undo a record** | An accidental tap is a single, perfectly legitimate event: `dedupe_seconds` only absorbs an immediate re-tap, and `skip` marks a window rather than removing a value. Nothing in the API deletes or reverses an event. The audit trail for it was deliberately stored — `events.allocations` exists "for debugging and undo" — but the endpoint was never written. Needs a `voided_at` column, a reversal of the allocations and a recompute of the affected `local_date`. **Phase 2 is what makes this urgent:** today the browser's confirmation prompt makes an accidental log nearly impossible, and the instant tap removes that prompt. |
+| **Undo has no client half yet** | The endpoint exists and is verified, and `ApiClient.voidEvent` calls it. What is missing is on the device: an entry still sitting unsent in the queue should be dropped locally rather than sent and then voided, an undo issued offline needs to queue *behind* the entry it undoes, and nothing yet lists the day's entries for the user to pick one — an undo reachable only within seconds of the toast is half an escape hatch. |
+| **No list of a day's entries** | `/v1/today` returns progress per habit, not the individual events behind it. A "swipe to remove" screen needs the entries themselves, with their `client_event_id`. |
 | **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Streaks now count periods, so the numbers are right, but a heatmap drawn cell-per-day will still look sparse. Decide the rendering at the client. |
 | **Snooze not built** | `POST /v1/windows/:id/snooze` is designed but needs a `snoozed_until` column and a check in the reminder engine. `skip` covers the escape hatch; snooze is the softer version of it. |
 | **No habit creation or archiving over the API** | `PATCH` edits one and the profile seed creates them, but `POST /v1/habits` does not exist, so a new habit still means editing a file and reseeding. Archiving is not exposed either: the `archived_at` column is there and is the right model — a habit is never hard-deleted, because that would break its history — but `PATCH` only toggles `active`. |
@@ -134,10 +136,7 @@ These are load-bearing. Change them deliberately, not by accident.
 
 In the order that maximises what the user can actually feel:
 
-1. **Undo a record.** Small, and a prerequisite rather than a follow-up: the
-   instant tap is what makes an accidental log easy, so the escape hatch has to
-   exist before the thing that needs it ships. See §3.
-2. **Android app.** Where the tap becomes truly frictionless. The transport is
+1. **Android app.** Where the tap becomes truly frictionless. The transport is
    already built and tested in `packages/client`, so what remains is genuinely
    platform work: an invisible `TapActivity` on an `NDEF_DISCOVERED` filter, the
    spool handoff and a SQLite `QueueStorage`, `WorkManager` to call `drain()`,
@@ -152,10 +151,10 @@ In the order that maximises what the user can actually feel:
    It also means the first thing to build is a stopwatch, not a feature. The
    whole phase rests on an unverified premise — that a plain Kotlin activity runs
    without booting the JS runtime — and only a physical device can settle it.
-3. **Deliver the weekly summary.** The verdict is built, and so is the push
+2. **Deliver the weekly summary.** The verdict is built, and so is the push
    transport; what is missing is the job that decides a week has closed and
    sends it. A digest nobody receives is not a signal.
-4. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
+3. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
    ignores NDEF content, so the same stickers work. App Intents plus a setup
    guide, because each tag needs a manually created automation on iPhone.
 
