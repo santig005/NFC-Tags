@@ -418,7 +418,24 @@ Three rules:
 Reaching it has to be as cheap as making the mistake: an action on the
 confirmation itself, and the day's entries listed somewhere they can be removed
 from. An undo available only in the three seconds a toast is on screen is half an
-escape hatch.
+escape hatch — which is why `GET /v1/events` exists alongside it. `/v1/today`
+returns an aggregate, and there is no individual tap inside an aggregate to take
+back.
+
+**On the device**, an undo splits into two cases that look alike and are not:
+
+- **The entry is still in the queue.** The server has never seen it, so it is
+  *dropped*. Sending it and then reversing it would record something that did not
+  happen and then unrecord it, over a connection that may not exist for either
+  half — and would leave a phantom serving on the server for as long as the second
+  half stayed queued.
+- **The server already accepted it.** The reversal is queued, exactly as the tap
+  was, so an undo issued with no connectivity is not lost.
+
+That split is also what removes the ordering hazard instead of managing it: a
+reversal is only ever queued for an entry the server already holds, so it can
+never overtake what it reverses. Its queue id is derived from its target, so
+undoing twice collapses to one reversal rather than sending the same one again.
 
 **Sequencing note.** This belongs to phase 2 rather than after it. What currently
 stands between an accident and a record is the browser's confirmation prompt, and
@@ -466,7 +483,7 @@ Base `/v1`. JSON. Auth: `Authorization: Bearer <device_token>`.
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/v1/today` | Dashboard: habits with progress, current and next window |
-| `GET` | `/v1/habits` · `POST` · `PATCH /:id` · `DELETE /:id` | CRUD |
+| `GET` | `/v1/habits` · `POST` · `PATCH /:key` · `DELETE /:key` · `POST /:key/restore` | `POST` takes the same definition the profile seed uses, so the cross-field rules are enforced once. `DELETE` **archives**: the habit's events are days that happened, and restore is what keeps that from being a one-way door |
 | `GET` | `/v1/tags` · `POST /v1/tags` | `POST` mints an opaque `tag_id` ready to write |
 | `POST` | `/v1/tags/:id/bind` | Bind tag → habit. **Rebinding reassigns**, which is the point of §1.9 |
 | `DELETE` | `/v1/tags/:id/bind` | Retires the binding; the tag stays named on past events |
@@ -478,6 +495,7 @@ Base `/v1`. JSON. Auth: `Authorization: Bearer <device_token>`.
 | `GET` | `/v1/summary?week=` | A week per habit against the week before. See §3.5 |
 | `POST` | `/v1/events/batch` | Offline queue drain |
 | `POST` | `/v1/events/:client_event_id/void` | Undo. Reverses the entry's effect on the day and keeps the row. See §4.3 |
+| `GET` | `/v1/events?date=&habit=` | A day's entries, most recent first, each carrying the key an undo is addressed by. Voided ones are flagged, not hidden |
 | `GET` | `/t/:tag_id` | **Web landing** (outside `/v1`). Renders; never logs. See §6.3 |
 | `POST` | `/t/:tag_id/log` | What the landing page calls. Cookie auth, same response shape as `/v1/events` |
 | `GET` | `/pair?token=` | Exchanges a device token for a session cookie, once, by hand |

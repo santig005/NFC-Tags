@@ -2,7 +2,7 @@
 
 **Updated:** 2026-07-29
 **Branch:** `main`. Everything below is merged.
-**Tests:** 388 passing — core 164, schemas 38, client 29, api 157. `pnpm typecheck` and `pnpm build` clean.
+**Tests:** 435 passing — core 181, schemas 38, client 40, api 176. `pnpm typecheck` and `pnpm build` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do,
 [design.md](./design.md) for the domain model and engine, and
@@ -53,9 +53,13 @@ faithful.
 | `POST` | `/v1/events` | The critical endpoint: a tap becomes state |
 | `POST` | `/v1/events/batch` | Offline queue drain, entries independent |
 | `POST` | `/v1/events/:client_event_id/void` | Undo. Reverses the entry's effect and keeps the row. Keyed on the client's own id, so an entry logged offline can be undone without a server id |
+| `GET` | `/v1/events` | A day's entries, most recent first. `?date=` `?habit=`. What `today` cannot answer: an aggregate has no tap in it to remove |
 | `GET` | `/v1/today` | Dashboard |
 | `GET` | `/v1/habits` | Current configuration |
+| `POST` | `/v1/habits` | Create one. Same definition the profile seed uses |
 | `PATCH` | `/v1/habits/:key` | Edit a goal |
+| `DELETE` | `/v1/habits/:key` | Archive. Never a hard delete — its history is days that happened |
+| `POST` | `/v1/habits/:key/restore` | Un-archive, so archiving is not a one-way door |
 | `GET` | `/v1/calendar` | Day-by-day history, streaks, completion rate |
 | `GET` | `/v1/summary` | A week per habit against the week before, and what needs attention |
 | `GET` `POST` | `/v1/tags` | List, and mint an id ready to write |
@@ -69,8 +73,11 @@ faithful.
 
 Plus a scheduler tick (`services/scheduler.ts`) that closes expired windows and
 evaluates reminders, delivering them through Expo Push when `PUSH_TRANSPORT=expo`
-and to the console otherwise. And `scripts/seed.ts`, which creates an account
-from a profile file and prints the tag URLs to write, a device token, and the
+and to the console otherwise. Plus `scripts/pair.ts`, which issues a device token
+for an account that already exists — the way back in when the only token was lost,
+since tokens are stored hashed and printed once. And `scripts/seed.ts`, which
+creates an account from a profile file and prints the tag URLs to write, a device
+token, and the
 pairing link to open on the phone.
 
 ### Habit types
@@ -122,12 +129,11 @@ These are load-bearing. Change them deliberately, not by accident.
 | **No push receipts** | Expo reports some delivery failures only via `getReceipts`, ~15 min later. That needs a ticket id stored per reminder and a second job. Without it, tokens revoked in that particular way are never cleared. |
 | **Landing has one account per browser** | Pairing swaps a device token for a cookie, which is right for phase 1 and one person. Shared tags (§1.9) need a way to pick which account a tap belongs to. |
 | **No mobile app** | The transport exists in `packages/client`; what is missing is the platform shell — `TapActivity`, a spool-backed handoff into a SQLite `QueueStorage`, `WorkManager`, notification actions, UI. See [architecture.md](./architecture.md) §8. |
-| **Undo has no client half yet** | The endpoint exists and is verified, and `ApiClient.voidEvent` calls it. What is missing is on the device: an entry still sitting unsent in the queue should be dropped locally rather than sent and then voided, an undo issued offline needs to queue *behind* the entry it undoes, and nothing yet lists the day's entries for the user to pick one — an undo reachable only within seconds of the toast is half an escape hatch. |
-| **No list of a day's entries** | `/v1/today` returns progress per habit, not the individual events behind it. A "swipe to remove" screen needs the entries themselves, with their `client_event_id`. |
+| **Undo has no UI** | Both halves work — `GET /v1/events` lists the day and `EventQueue.undo` handles the offline cases — but nothing renders it. That is app work, waiting on phase 2. |
 | **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Streaks now count periods, so the numbers are right, but a heatmap drawn cell-per-day will still look sparse. Decide the rendering at the client. |
 | **Snooze not built** | `POST /v1/windows/:id/snooze` is designed but needs a `snoozed_until` column and a check in the reminder engine. `skip` covers the escape hatch; snooze is the softer version of it. |
-| **No habit creation or archiving over the API** | `PATCH` edits one and the profile seed creates them, but `POST /v1/habits` does not exist, so a new habit still means editing a file and reseeding. Archiving is not exposed either: the `archived_at` column is there and is the right model — a habit is never hard-deleted, because that would break its history — but `PATCH` only toggles `active`. |
-| **Pluralisation** | Messages read "0 dose of 1 dose". Cosmetic, but it appears in notifications. |
+| **The seed still only creates accounts** | `seedProfile` always mints a new user, so it cannot add to an existing one. That no longer matters for habits, which `POST /v1/habits` covers, but importing a whole profile into a live account is still not a thing. |
+| **Backfill does not honour `occurred_at`** | `design.md` §4.1 says a past entry is assigned to the window where `opens_at <= occurred_at < due_at`. It is not implemented: `allocate` fills windows in index order and reads `occurred_at` only to stamp `satisfied_at`. Indistinguishable for a normal tap, and wrong for "I did this at 3pm". Fixing it changes cascade semantics, so it needs a decision rather than a patch. |
 | **SQLite, not Postgres** | Deliberate, to start without infrastructure. All SQL is in the service layer and instants are integers, so the move is a schema swap. |
 
 ---
@@ -200,6 +206,13 @@ Then, once, to use real stickers:
 3. Tap a sticker. The browser prompt opens the page, the page logs, and the
    progress it shows is the same sentence every other client will display.
 
+**Store that pairing link somewhere durable.** The token behind it is stored only
+as a hash and printed once. If it is lost, `pnpm pair "Some label"` issues another
+for the same account without revoking the old ones — but only on the machine
+holding the database.
+
 The phone has to reach `PUBLIC_URL`, so a laptop on the same Wi-Fi means its LAN
-address, and anything beyond that means a real host. Note that the cookie only
+address, and anything beyond that means a real host. A DHCP address is worth
+pinning with a router reservation first: the host is written into the tag, so if it
+changes every sticker has to be rewritten. Note that the cookie only
 gets its `Secure` flag over TLS.
