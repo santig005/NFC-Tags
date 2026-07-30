@@ -18,7 +18,7 @@ const reading: Habit = {
   id: 'habit-reading',
   key: 'reading',
   type: 'deadline',
-  unit: 'minutes',
+  unit: 'minute',
   schedule: { kind: 'deadline', opens_at: '06:00', due_at: '23:59' },
   reminders: { at: ['20:00'], offsets_minutes: [], max_per_window: 1 },
 };

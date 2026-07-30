@@ -118,7 +118,7 @@ describe('quota', () => {
     const result = evaluateAchievements({
       habit: gym,
       localDate: '2026-07-31',
-      progress: progress({ target: 3, done: 3, unit: 'sessions', remaining: 0 }),
+      progress: progress({ target: 3, done: 3, unit: 'session', remaining: 0 }),
       streakDays: 1,
       bestStreakDays: 5,
       totalEvents: 12,
@@ -144,7 +144,7 @@ describe('quota', () => {
     const result = evaluateAchievements({
       habit: gym,
       localDate: '2026-07-31',
-      progress: progress({ target: 3, done: 1, unit: 'sessions', remaining: 2 }),
+      progress: progress({ target: 3, done: 1, unit: 'session', remaining: 2 }),
       streakDays: 1,
       bestStreakDays: 5,
       totalEvents: 12,

@@ -17,7 +17,7 @@ const weekendCall: Habit = {
   id: 'habit-family',
   key: 'family-call',
   type: 'quota',
-  unit: 'calls',
+  unit: 'call',
   step_value: 1,
   days_of_week: [6, 7],
   schedule: { kind: 'quota', period: 'week', target_count: 1, preferred_time: '11:00' },

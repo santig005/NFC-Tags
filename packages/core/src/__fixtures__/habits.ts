@@ -34,7 +34,7 @@ export const caffeine: Habit = {
   id: 'habit-caffeine',
   key: 'caffeine',
   type: 'limit',
-  unit: 'cups',
+  unit: 'cup',
   step_value: 1,
   schedule: { kind: 'limit', max_value: 2, window: 'day' },
 };
@@ -51,7 +51,7 @@ export const gym: Habit = {
   id: 'habit-gym',
   key: 'gym',
   type: 'quota',
-  unit: 'sessions',
+  unit: 'session',
   step_value: 1,
   schedule: { kind: 'quota', period: 'week', target_count: 3, preferred_time: '18:00' },
   reminders: { offsets_minutes: [0], max_per_day: 1 },

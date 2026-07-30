@@ -115,6 +115,12 @@ export const habitDefinitionSchema = z
       .regex(/^#[0-9a-fA-F]{6}$/, 'Expected a hex colour such as #4F9DDE')
       .optional(),
     type: habitTypeSchema,
+    /**
+     * Written in the **singular** — `dose`, `session`, `page`. Every message is
+     * built from this, and the engine pluralises it against the actual count, so
+     * a plural here produces "1 sessions". Symbols of measurement (`ml`, `kg`)
+     * are left alone, since they are abbreviations rather than nouns.
+     */
     unit: z.string().max(16).nullish(),
     target_value: z.number().positive().nullish(),
     step_value: z.number().positive().nullish(),
