@@ -1,0 +1,1 @@
+ALTER TABLE `events` ADD `voided_at` integer;

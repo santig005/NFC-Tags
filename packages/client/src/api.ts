@@ -14,6 +14,7 @@ import type {
   TagListResponse,
   TagView,
   TodayResponse,
+  VoidEventResponse,
   WeeklySummaryResponse,
 } from '@nfc-tags/schemas';
 import { TransportError } from './outcome.js';
@@ -70,6 +71,21 @@ export class ApiClient {
    */
   logEventBatch(events: LogEventRequestInput[]): Promise<BatchResult> {
     return this.request<BatchResult>('POST', '/v1/events/batch', { events });
+  }
+
+  /**
+   * Undoes an entry — an accidental tap, a sticker brushed in a pocket.
+   *
+   * Keyed on the `client_event_id` this client generated rather than on a
+   * server-assigned id, so an entry logged with no connectivity can be undone
+   * without first learning what the server called it.
+   */
+  voidEvent(clientEventId: string): Promise<VoidEventResponse> {
+    return this.request<VoidEventResponse>(
+      'POST',
+      `/v1/events/${encodeURIComponent(clientEventId)}/void`,
+      {},
+    );
   }
 
   today(): Promise<TodayResponse> {

@@ -5,6 +5,7 @@ import type { Db } from '../db/client.js';
 import type { AuthEnv } from '../auth.js';
 import type { Clock } from '../clock.js';
 import { logEvent } from '../services/logEvent.js';
+import { voidEvent } from '../services/voidEvent.js';
 
 /**
  * Status codes are chosen so an offline queue can decide retry policy from the
@@ -53,6 +54,24 @@ export function eventsRoute(db: Db, clock: Clock) {
     const results = parsed.data.events.map((event) => logEvent({ db, user, device, now }, event));
 
     return c.json({ results }, 200);
+  });
+
+  /**
+   * Undo. A `POST` rather than a `DELETE` because the row survives: this
+   * reverses an entry's effect on the day, it does not remove it from history.
+   *
+   * Addressed by `client_event_id` — the key the client generated at the tap —
+   * so undoing never depends on having received a reply to the entry itself.
+   */
+  route.post('/:client_event_id/void', (c) => {
+    const { user } = c.get('auth');
+    const outcome = voidEvent({ db, user, now: clock() }, c.req.param('client_event_id'));
+
+    if (outcome.status === 'not_found') {
+      return c.json({ error: 'not_found' }, 404);
+    }
+
+    return c.json(outcome.response, 200);
   });
 
   return route;

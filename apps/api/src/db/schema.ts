@@ -164,6 +164,13 @@ export const events = sqliteTable(
     source: text('source').$type<EventSource>().notNull(),
     clientEventId: text('client_event_id').notNull(),
     status: text('status').$type<'applied' | 'duplicate' | 'rejected'>().notNull(),
+    /**
+     * Undone rather than deleted. An accidental tap has to be removable, but
+     * destroying the row would make this the only operation in the system that
+     * erases evidence — habits are archived, windows are skipped, and history is
+     * immutable everywhere else.
+     */
+    voidedAt: integer('voided_at'),
     /** Audit trail of how the value was split, for debugging and undo. */
     allocations: text('allocations', { mode: 'json' }).$type<Allocation[]>(),
   },

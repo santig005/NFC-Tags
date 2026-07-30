@@ -80,6 +80,24 @@ export const logEventResponseSchema = z.object({
   reason: z.string().optional(),
 });
 
+/**
+ * Undoing a record.
+ *
+ * `already_voided` is a success rather than an error: a second undo of the same
+ * entry — a double-pressed button, a retried request — must not read as a
+ * failure when the desired state is already the actual one.
+ */
+export const voidOutcomeSchema = z.enum(['voided', 'already_voided']);
+
+export const voidEventResponseSchema = z.object({
+  status: voidOutcomeSchema,
+  habit: habitSummarySchema,
+  /** Recomputed, so the caller can correct what it is showing without a reload. */
+  progress: progressSchema,
+  message: z.string(),
+  streak_days: z.number().int().min(0),
+});
+
 export const todayHabitSchema = z.object({
   habit: habitSummarySchema,
   progress: progressSchema,
@@ -194,6 +212,7 @@ export type LogEventRequestInput = z.input<typeof logEventRequestSchema>;
 export type LogEventResponse = z.infer<typeof logEventResponseSchema>;
 export type AchievementPayload = z.infer<typeof achievementSchema>;
 export type LogEventBatchRequest = z.infer<typeof logEventBatchRequestSchema>;
+export type VoidEventResponse = z.infer<typeof voidEventResponseSchema>;
 export type ProgressPayload = z.infer<typeof progressSchema>;
 export type TodayResponse = z.infer<typeof todayResponseSchema>;
 export type RegisterDeviceRequest = z.infer<typeof registerDeviceRequestSchema>;
