@@ -36,7 +36,7 @@ keeps returning to.
 
 | Tenant | Language | Lifetime | Contains |
 |---|---|---|---|
-| Native layer | Kotlin | milliseconds | `TapActivity`, the notification-action `BroadcastReceiver`, the `Worker` |
+| Native layer | Kotlin | milliseconds | `TapActivity`, the notification-action `BroadcastReceiver`, the `Worker`. Possibly its own process — §8.2 |
 | JS runtime | TypeScript | seconds to minutes | The UI, and **`packages/client`** |
 
 They share a phone and a directory on disk. They share no memory, they do not
@@ -336,3 +336,49 @@ primary channel (design §3.2) and its reminder offsets are on the order of tens
 of minutes after `due_at`. A drain deferred by fifteen minutes can land inside
 that window, and being nagged for something already done is the exact failure
 this project exists to prevent.
+
+### 8.2 Where the tap process starts, and what decides it
+
+The seam above assumes the capture is cheap. That assumption rests on something
+no amount of reading settles: a plain Kotlin activity does not start the
+JavaScript runtime, but Expo's `Application` still runs on a cold start, and only
+a phone can say what that costs. `apps/mobile` therefore exists as an instrument
+before it exists as an app — see
+[apps/mobile/README.md](../apps/mobile/README.md) for the protocol.
+
+Two branches, one flag (`NFC_TAGS_TAP_PROCESS`) rather than two codebases:
+
+| | Branch 1 — shared process | Branch 2 — `android:process=":tap"` |
+|---|---|---|
+| Where the tap runs | The app's default process | Its own, bare |
+| Pays for Expo and React Native init | Yes | No: `onCreate` returns before it |
+| Pays for the startup `ContentProvider`s | **Yes, irreducibly** | No |
+| Cost | None. It is the plan of record | A manifest attribute and a process check |
+
+**The `ContentProvider` line is the one that can move the decision.** Android
+instantiates them between `attachBaseContext` and `Application.onCreate`, so a
+guard inside `onCreate` runs too late to avoid them — and `expo-notifications`
+and `WorkManager` both bring one. But providers declared without
+`android:process` are only instantiated in the default process, so a second
+process skips them entirely. If that gap measures large, branch 2 stops being a
+contingency and becomes the plan.
+
+**A third outcome has to be named before measuring**, or it will be misread as
+Expo's fault: the system floor eating the budget on its own. Reading the chip and
+dispatching the intent belongs to Android. If that alone exhausts the budget, the
+honest conclusion is that an instant tap is not reachable on that phone, and what
+gets revisited is the promise rather than the stack.
+
+**Branch 2 makes the spool a cross-process channel**, which it already is by
+construction. That is the decision in §8 ageing well rather than a new argument:
+`rename()` stays atomic across processes, a directory in the app sandbox needs no
+IPC, and the SQLite alternatives that were rejected for having lock contention on
+the critical path would have had it for real rather than in theory.
+
+It also puts one behaviour at risk that is worth checking on the same pass. A
+text toast is drawn by a window the app's own process owns — the system queues
+the request and calls back into the process to show it. A bare process that
+finishes immediately and holds no component is the ideal candidate to be reaped
+before that callback lands. It normally survives as a cached process, but if the
+toast does not appear, the fallbacks are a notification (drawn by the system, so
+it survives process death) or holding `finish()` back by a few milliseconds.

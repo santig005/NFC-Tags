@@ -2,7 +2,8 @@
 
 **Updated:** 2026-07-29
 **Branch:** `main`. Everything below is merged.
-**Tests:** 435 passing — core 181, schemas 38, client 40, api 176. `pnpm typecheck` and `pnpm build` clean.
+**Tests:** 446 passing — core 181, schemas 38, client 40, api 176, mobile 11.
+`pnpm typecheck` and `pnpm build` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do,
 [design.md](./design.md) for the domain model and engine, and
@@ -80,6 +81,26 @@ creates an account from a profile file and prints the tag URLs to write, a devic
 token, and the
 pairing link to open on the phone.
 
+### `apps/mobile` — Expo dev client, currently a stopwatch
+
+Scaffolded, and deliberately nothing more. Phase 2 rests on a premise no code can
+settle — that a plain Kotlin activity serves a tap without Expo's startup cost
+making it slow — so what exists is the instrument that answers it on hardware:
+`TapActivity` writing one spool file, `InstrumentedApplication` marking the
+startup stages, and a screen that reads the samples back. See
+[apps/mobile/README.md](../apps/mobile/README.md) for the protocol and
+[architecture.md](./architecture.md) §8.2 for the two branches it decides between.
+
+Two things it already settled, both of which were open questions:
+
+- **Metro resolves `packages/client` unchanged.** Pure ESM, consumed from
+  `dist`, through a pnpm symlink, with no resolver configuration beyond
+  `watchFolders` and `nodeModulesPaths`. It turns out to be a smaller question
+  than it looked: the package imports `core` and `schemas` for *types only*, so
+  the bundler never has to resolve them at all.
+- **The build has to run before the bundler**, since Metro reads `dist`. Wired
+  into the app's own scripts rather than left to memory.
+
 ### Habit types
 
 `count` (hydration), `deadline` (wind-down, reading, tidying, journalling),
@@ -128,7 +149,8 @@ These are load-bearing. Change them deliberately, not by accident.
 | **Push has nothing to push to yet** | Expo Push is implemented (`PUSH_TRANSPORT=expo`) and tested, but a push token can only come from an installed app. Until the Android app exists, `console` is the only transport with anything to say. |
 | **No push receipts** | Expo reports some delivery failures only via `getReceipts`, ~15 min later. That needs a ticket id stored per reminder and a second job. Without it, tokens revoked in that particular way are never cleared. |
 | **Landing has one account per browser** | Pairing swaps a device token for a cookie, which is right for phase 1 and one person. Shared tags (§1.9) need a way to pick which account a tap belongs to. |
-| **No mobile app** | The transport exists in `packages/client`; what is missing is the platform shell — `TapActivity`, a spool-backed handoff into a SQLite `QueueStorage`, `WorkManager`, notification actions, UI. See [architecture.md](./architecture.md) §8. |
+| **No mobile app yet, only its stopwatch** | `apps/mobile` captures a tap into the spool and times its own startup. Nothing sends: the SQLite `QueueStorage`, the spool ingestion, `WorkManager`, notification actions and every screen are still to build. See [architecture.md](./architecture.md) §8. |
+| **The tap latency is unmeasured** | The instrument is built and both artifacts compile; the numbers need a physical phone, because the emulator has no NFC. Until then, which startup branch phase 2 uses (§8.2) is undecided — and note that the measurement currently *under*-reports the shared-process branch, since `expo-notifications` and `WorkManager` are not installed and both add startup `ContentProvider`s. |
 | **Undo has no UI** | Both halves work — `GET /v1/events` lists the day and `EventQueue.undo` handles the offline cases — but nothing renders it. That is app work, waiting on phase 2. |
 | **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Streaks now count periods, so the numbers are right, but a heatmap drawn cell-per-day will still look sparse. Decide the rendering at the client. |
 | **Snooze not built** | `POST /v1/windows/:id/snooze` is designed but needs a `snoozed_until` column and a check in the reminder engine. `skip` covers the escape hatch; snooze is the softer version of it. |
@@ -142,25 +164,21 @@ These are load-bearing. Change them deliberately, not by accident.
 
 In the order that maximises what the user can actually feel:
 
-1. **Android app.** Where the tap becomes truly frictionless. The transport is
-   already built and tested in `packages/client`, so what remains is genuinely
-   platform work: an invisible `TapActivity` on an `NDEF_DISCOVERED` filter, the
-   spool handoff and a SQLite `QueueStorage`, `WorkManager` to call `drain()`,
-   notifications with action buttons, tag writing, dashboard, manual entry and a
-   widget. [architecture.md](./architecture.md) §8 fixes the seam and §8.1 the
-   drain triggers.
+1. **Measure the tap on hardware.** The instrument exists; the reading does not,
+   and it cannot be taken anywhere else — the emulator has no NFC. It decides
+   which startup branch the rest of the phase is built on
+   ([architecture.md](./architecture.md) §8.2), so everything below it waits.
+   Protocol in [apps/mobile/README.md](../apps/mobile/README.md).
 
-   **The emulator has no NFC.** The tag dispatch itself can only be verified on
-   a physical phone, which is the argument for keeping the native layer thin:
-   read the intent, pull the `tag_id`, hand it to the queue.
-
-   It also means the first thing to build is a stopwatch, not a feature. The
-   whole phase rests on an unverified premise — that a plain Kotlin activity runs
-   without booting the JS runtime — and only a physical device can settle it.
-2. **Deliver the weekly summary.** The verdict is built, and so is the push
+2. **Then the rest of the Android app.** The transport is already built and
+   tested in `packages/client`, so what remains is platform work: the spool
+   ingestion and a SQLite `QueueStorage`, `WorkManager` to call `drain()`,
+   notifications with action buttons, tag writing, dashboard, manual entry, the
+   undo interface and a widget. §8 fixes the seam and §8.1 the drain triggers.
+3. **Deliver the weekly summary.** The verdict is built, and so is the push
    transport; what is missing is the job that decides a week has closed and
    sends it. A digest nobody receives is not a signal.
-3. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
+4. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
    ignores NDEF content, so the same stickers work. App Intents plus a setup
    guide, because each tag needs a manually created automation on iPhone.
 
@@ -182,6 +200,21 @@ In the order that maximises what the user can actually feel:
   typecheck and fails the build.
 - **Drizzle's synchronous API** (`.all()`, `.get()`, `.run()`); all SQL stays in
   the service layer.
+- **In `apps/mobile`, relative imports carry no extension** — the one place the
+  repo departs from its own `./thing.js` convention. Metro does not substitute
+  `.js` for `.ts`, so a specifier that satisfies `tsc` would fail to bundle.
+- **`apps/mobile/android` is output.** The native sources live in `android-src/`
+  and the manifest edits in `plugins/withTapHarness.js`, so `expo prebuild` can
+  regenerate the project without losing the tap path. Re-run it after changing
+  the tag host or the process branch.
+- **`pnpm --filter @nfc-tags/mobile bundle:check` is the app's version of the
+  build check**, and it is deliberately not part of `pnpm build`: it costs a full
+  Metro bundle. Run it when touching the Metro config, a package's `exports`, or
+  a dependency — that is the class of breakage `tsc` cannot see. It is not the
+  whole check either: a release APK bundles from Gradle's working directory
+  rather than from the app's, and pnpm makes anything resolved by name from a
+  config file (a Babel preset, for one) sensitive to which directory that is.
+  Declare those as direct dependencies even when a transitive copy exists.
 - After changing zod definitions, regenerate the JSON Schema:
   `pnpm --filter @nfc-tags/schemas emit:json-schema`.
 
@@ -216,3 +249,24 @@ address, and anything beyond that means a real host. A DHCP address is worth
 pinning with a router reservation first: the host is written into the tag, so if it
 changes every sticker has to be rewritten. Note that the cookie only
 gets its `Secure` flag over TLS.
+
+### The app
+
+Needs `ANDROID_HOME` exported — it is not in the environment — and
+`NFC_TAGS_TAP_HOST` set to the same host the stickers carry, because that host
+goes into the intent filter and a mismatch sends the tap to the browser instead.
+
+On Windows it also needs `NFC_TAGS_CXX_DIR` pointed at a very short path, because
+CMake cannot place its object files under pnpm's virtual store — the README does
+the arithmetic.
+
+```bash
+export ANDROID_HOME="$LOCALAPPDATA/Android/Sdk"
+export NFC_TAGS_TAP_HOST=<the host in the tags>
+export NFC_TAGS_CXX_DIR=C:/cxx
+pnpm --filter @nfc-tags/mobile prebuild
+cd apps/mobile/android && ./gradlew assembleDebug   # and assembleRelease
+```
+
+The full protocol, including how to read the numbers and what the emulator can
+and cannot prove, is in [apps/mobile/README.md](../apps/mobile/README.md).
