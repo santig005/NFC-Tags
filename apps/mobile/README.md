@@ -54,11 +54,16 @@ touching the format of a real tap.
 
 - Java 17 and the Android SDK (android-36, build-tools 36, NDK).
 - `ANDROID_HOME` exported. It is not in the environment on this machine.
-- `NFC_TAGS_TAP_HOST` set to **the same host the stickers were written with**
-  (`PUBLIC_URL` in `apps/api/.env`). It goes into the `NDEF_DISCOVERED` intent
-  filter; if it does not match, Android hands the URL to the browser and no tap
-  ever reaches the app. It comes from the environment because a LAN address is
-  not source.
+- `NFC_TAGS_TAP_ORIGIN` set to **the origin the stickers were written with** —
+  the whole thing, scheme included: `PUBLIC_URL` from `apps/api/.env`, without a
+  path. It becomes the `NDEF_DISCOVERED` intent filter, and if it does not match,
+  Android hands the URL to the browser and no tap ever reaches the app.
+
+  **The scheme is the trap.** An intent filter matches it exactly, the design
+  document says `https`, and a laptop on a LAN serves plain `http` on some port.
+  Whatever is on the chip is what has to go here. The plugin derives scheme, host
+  and port from this one value so the three cannot drift apart. It stays in the
+  environment because a network address is not source.
 - **On Windows, `NFC_TAGS_CXX_DIR` set to a very short absolute path** —
   `C:/cxx` works. Without it the build fails inside `ninja` with a message about
   `CMAKE_OBJECT_PATH_MAX`.
@@ -81,7 +86,7 @@ dev client returns a verdict against an app that will never be installed.
 
 ```bash
 export ANDROID_HOME="$LOCALAPPDATA/Android/Sdk"
-export NFC_TAGS_TAP_HOST=<the host in the tags>
+export NFC_TAGS_TAP_ORIGIN=<the PUBLIC_URL origin>
 export NFC_TAGS_CXX_DIR=C:/cxx              # Windows only, see above
 
 pnpm --filter @nfc-tags/mobile prebuild     # regenerates android/ from the plugin
@@ -98,7 +103,7 @@ saying so cuts the build time considerably:
 ```
 
 The APKs land in `android/app/build/outputs/apk/{debug,release}/`. Re-run
-`prebuild` after changing the host or the process branch: `android/` is generated
+`prebuild` after changing the origin or the process branch: `android/` is generated
 output, and everything the native side needs lives in `android-src/` plus
 [plugins/withTapHarness.js](plugins/withTapHarness.js).
 
@@ -172,7 +177,7 @@ intent can:
 
 ```bash
 adb shell am start -a android.nfc.action.NDEF_DISCOVERED \
-  -d https://<host>/t/<some tag id>
+  -d "$NFC_TAGS_TAP_ORIGIN/t/<some tag id>"
 ```
 
 That proves the harness works end to end — filter matches, spool written, toast

@@ -26,23 +26,51 @@ const {
  *    on an `NDEF_DISCOVERED` filter for the configured host.
  *
  * @param {import('@expo/config-types').ExpoConfig} config
- * @param {{ host: string, isolatedProcess?: boolean }} options
+ * @param {{ origin: string, isolatedProcess?: boolean }} options
  */
 function withTapHarness(config, options) {
-  const host = options?.host;
-  if (!host || host === 'example.invalid') {
+  const target = parseOrigin(options?.origin);
+
+  if (target.host === 'example.invalid') {
     console.warn(
-      '[withTapHarness] NFC_TAGS_TAP_HOST is not set, so the intent filter will ' +
-        'match "example.invalid" and no real sticker will reach the app. Set it to ' +
-        'the same host the tags were written with.',
+      '[withTapHarness] NFC_TAGS_TAP_ORIGIN is not set, so the intent filter will ' +
+        'match "https://example.invalid" and no real sticker will reach the app. Set ' +
+        "it to the API's PUBLIC_URL origin — the same one written on the chips.",
     );
   }
 
   let next = withOpenMainApplication(config);
   next = withKotlinSources(next);
-  next = withTapActivityManifest(next, { host, isolatedProcess: !!options?.isolatedProcess });
+  next = withTapActivityManifest(next, { target, isolatedProcess: !!options?.isolatedProcess });
   next = withShortNativeBuildPath(next);
   return next;
+}
+
+/**
+ * An intent filter matches scheme, host and port separately, and the scheme
+ * exactly — so this cannot be reduced to a hostname. A laptop on a LAN serves
+ * plain `http` on a non-standard port while the design document describes
+ * `https`; what has to be matched is whatever is actually on the chip.
+ *
+ * The port is only declared when the origin names one. Omitted, Android matches
+ * any port, which would let the app claim URLs it has no business with.
+ */
+function parseOrigin(origin) {
+  let url;
+  try {
+    url = new URL(origin);
+  } catch {
+    throw new Error(
+      `[withTapHarness] NFC_TAGS_TAP_ORIGIN is not a URL: ${JSON.stringify(origin)}. ` +
+        'Expected something like http://192.168.1.10:8787 or https://tags.example.com.',
+    );
+  }
+
+  return {
+    scheme: url.protocol.replace(/:$/, ''),
+    host: url.hostname,
+    port: url.port || undefined,
+  };
 }
 
 /**
@@ -148,7 +176,7 @@ function withKotlinSources(config) {
   ]);
 }
 
-function withTapActivityManifest(config, { host, isolatedProcess }) {
+function withTapActivityManifest(config, { target, isolatedProcess }) {
   return withAndroidManifest(config, (cfg) => {
     const application = cfg.modResults.manifest.application?.[0];
     if (!application) {
@@ -185,8 +213,9 @@ function withTapActivityManifest(config, { host, isolatedProcess }) {
           data: [
             {
               $: {
-                'android:scheme': 'https',
-                'android:host': host,
+                'android:scheme': target.scheme,
+                'android:host': target.host,
+                ...(target.port ? { 'android:port': target.port } : {}),
                 'android:pathPrefix': '/t/',
               },
             },

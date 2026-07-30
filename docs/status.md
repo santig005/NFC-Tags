@@ -253,8 +253,9 @@ gets its `Secure` flag over TLS.
 ### The app
 
 Needs `ANDROID_HOME` exported — it is not in the environment — and
-`NFC_TAGS_TAP_HOST` set to the same host the stickers carry, because that host
-goes into the intent filter and a mismatch sends the tap to the browser instead.
+`NFC_TAGS_TAP_ORIGIN` set to the origin the stickers carry — scheme included,
+since an intent filter matches it exactly and a laptop on a LAN serves `http`
+where the design says `https`. A mismatch sends the tap to the browser instead.
 
 On Windows it also needs `NFC_TAGS_CXX_DIR` pointed at a very short path, because
 CMake cannot place its object files under pnpm's virtual store — the README does
@@ -262,7 +263,7 @@ the arithmetic.
 
 ```bash
 export ANDROID_HOME="$LOCALAPPDATA/Android/Sdk"
-export NFC_TAGS_TAP_HOST=<the host in the tags>
+export NFC_TAGS_TAP_ORIGIN=<the PUBLIC_URL origin>
 export NFC_TAGS_CXX_DIR=C:/cxx
 pnpm --filter @nfc-tags/mobile prebuild
 cd apps/mobile/android && ./gradlew assembleDebug   # and assembleRelease

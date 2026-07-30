@@ -1,14 +1,16 @@
 import type { ExpoConfig } from 'expo/config';
 
 /**
- * The host written into the stickers. It has to match the `PUBLIC_URL` the tags
- * were written with, or Android hands the URL to the browser and no tap ever
- * reaches this app.
+ * The origin written into the stickers — scheme, host and port, not just the
+ * host. It has to equal the API's `PUBLIC_URL` origin, or Android hands the URL
+ * to the browser and no tap ever reaches this app.
  *
- * It comes from the environment because a LAN address is deployment detail, not
- * source: the repository stays free of anyone's network.
+ * The scheme is part of it because an intent filter matches it exactly, and a
+ * laptop on a LAN serves plain `http` while the design describes `https`. Taking
+ * it from the environment keeps a network address out of the repository, and
+ * keeps this honest about which of the two is actually written on the chip.
  */
-const tapHost = process.env.NFC_TAGS_TAP_HOST ?? 'example.invalid';
+const tapOrigin = process.env.NFC_TAGS_TAP_ORIGIN ?? 'https://example.invalid';
 
 /**
  * Which of the two startup branches to build.
@@ -35,8 +37,10 @@ const config: ExpoConfig = {
     // Placeholder namespace: change it before any store submission.
     package: 'dev.nfctags.mobile',
   },
-  plugins: [['./plugins/withTapHarness', { host: tapHost, isolatedProcess: isolatedTapProcess }]],
-  extra: { tapHost, isolatedTapProcess },
+  plugins: [
+    ['./plugins/withTapHarness', { origin: tapOrigin, isolatedProcess: isolatedTapProcess }],
+  ],
+  extra: { tapOrigin, isolatedTapProcess },
 };
 
 export default config;
