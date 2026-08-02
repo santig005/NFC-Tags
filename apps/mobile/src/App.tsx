@@ -1,10 +1,14 @@
 /**
- * The whole UI for now: a stopwatch readout.
+ * Two things, and they are deliberately not merged.
  *
- * No dashboard, no logging — this build exists to answer one question, which is
- * how much of the tap budget Expo's startup consumes on a real phone. The screen
- * is here so the numbers can be read without a cable; logcat carries the same
- * records for the cases where a screen is not available.
+ * The top of the screen is the real app in its first useful form: it takes the
+ * taps the native layer captured, queues them, and sends them. The rest is the
+ * stopwatch, which stays until the tap has been measured on hardware and the
+ * startup branch is settled.
+ *
+ * Keeping them apart matters — the measurement has to be readable on a build
+ * that is otherwise doing its normal work, and deleting the harness later should
+ * not disturb anything above it.
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -23,7 +27,8 @@ import { StatusBar } from 'expo-status-bar';
 import { backoffDelay } from '@nfc-tags/client';
 import { byMostRecent, medianOf, summarise } from './marks';
 import type { MetricRecord, Summary } from './marks';
-import { clearEverything, pendingSpoolCount, readSamples } from './spool';
+import { clearSamples, pendingSpoolCount, readSamples } from './spool';
+import { SyncPanel } from './SyncPanel';
 
 /** Agreed before measuring, so the number arrives as a verdict and not a debate. */
 const PERCEIVED_BUDGET_MS = 300;
@@ -60,7 +65,10 @@ export function App() {
         contentContainerStyle={styles.content}
         refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
       >
-        <Text style={styles.title}>Tap stopwatch</Text>
+        <Text style={styles.title}>NFC Tags</Text>
+        <SyncPanel onChanged={() => void load()} />
+
+        <Text style={styles.sectionTitle}>Tap stopwatch</Text>
         <Text style={styles.subtitle}>
           {records.length} sample{records.length === 1 ? '' : 's'} · {cold.length} cold ·{' '}
           {warm.length} warm · {pending} tap{pending === 1 ? '' : 's'} in the spool
@@ -103,11 +111,11 @@ export function App() {
         <Pressable
           style={styles.button}
           onPress={() => {
-            clearEverything();
+            clearSamples();
             void load();
           }}
         >
-          <Text style={styles.buttonText}>Clear samples and spool</Text>
+          <Text style={styles.buttonText}>Clear samples</Text>
         </Pressable>
 
         {loading ? <ActivityIndicator color="#8ab4f8" /> : null}
@@ -205,6 +213,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#101114' },
   content: { padding: 20, paddingTop: 56, gap: 12 },
   title: { color: '#f5f6f7', fontSize: 24, fontWeight: '600' },
+  sectionTitle: { color: '#f5f6f7', fontSize: 17, fontWeight: '600', marginTop: 12 },
   subtitle: { color: '#9aa0a6', fontSize: 13 },
   empty: { color: '#9aa0a6', fontSize: 14, lineHeight: 20, marginTop: 8 },
   card: {

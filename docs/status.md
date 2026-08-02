@@ -1,8 +1,8 @@
 # Project status
 
-**Updated:** 2026-07-29
+**Updated:** 2026-08-02
 **Branch:** `main`. Everything below is merged.
-**Tests:** 446 passing — core 181, schemas 38, client 40, api 176, mobile 11.
+**Tests:** 478 passing — core 181, schemas 38, client 40, api 176, mobile 43.
 `pnpm typecheck` and `pnpm build` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do,
@@ -81,15 +81,32 @@ creates an account from a profile file and prints the tag URLs to write, a devic
 token, and the
 pairing link to open on the phone.
 
-### `apps/mobile` — Expo dev client, currently a stopwatch
+### `apps/mobile` — Expo dev client: a tap that arrives, plus a stopwatch
 
-Scaffolded, and deliberately nothing more. Phase 2 rests on a premise no code can
-settle — that a plain Kotlin activity serves a tap without Expo's startup cost
-making it slow — so what exists is the instrument that answers it on hardware:
-`TapActivity` writing one spool file, `InstrumentedApplication` marking the
-startup stages, and a screen that reads the samples back. See
+Two things, deliberately not merged.
+
+**The tap path is real.** `TapActivity` captures a tap into a spool file, and JS
+now owns everything after that: `ingest.ts` turns each file into a queue row,
+`queueStorage.ts` is `QueueStorage` on SQLite, and `sync.ts` assembles them with
+`ApiClient` and `EventQueue` from `packages/client`. Sync runs on mount and
+whenever the app returns to the foreground — the half of the `WorkManager`
+staging decision that needs no native code. The server address and device token
+are typed in and stored locally rather than baked into the build, because the
+server is a laptop on DHCP and a token is a secret.
+
+The ordering is the safety argument and it is tested: **append, then delete.**
+Crashing in between re-ingests the file, which is harmless because the id was
+generated at the tap and `append` keeps the first write.
+
+**The stopwatch stays** until the tap is measured on hardware.
+`InstrumentedApplication` marks the startup stages, `TapActivity` marks its own
+work, and the screen reads the samples back. See
 [apps/mobile/README.md](../apps/mobile/README.md) for the protocol and
 [architecture.md](./architecture.md) §8.2 for the two branches it decides between.
+
+The queue's SQL runs against a real SQLite in Node under vitest — `expo-sqlite`
+needs a device, SQLite does not, and a fake backed by a `Map` would pass while
+`ORDER BY` sorted on the wrong column.
 
 Two things it already settled, both of which were open questions:
 
@@ -149,7 +166,9 @@ These are load-bearing. Change them deliberately, not by accident.
 | **Push has nothing to push to yet** | Expo Push is implemented (`PUSH_TRANSPORT=expo`) and tested, but a push token can only come from an installed app. Until the Android app exists, `console` is the only transport with anything to say. |
 | **No push receipts** | Expo reports some delivery failures only via `getReceipts`, ~15 min later. That needs a ticket id stored per reminder and a second job. Without it, tokens revoked in that particular way are never cleared. |
 | **Landing has one account per browser** | Pairing swaps a device token for a cookie, which is right for phase 1 and one person. Shared tags (§1.9) need a way to pick which account a tap belongs to. |
-| **No mobile app yet, only its stopwatch** | `apps/mobile` captures a tap into the spool and times its own startup. Nothing sends: the SQLite `QueueStorage`, the spool ingestion, `WorkManager`, notification actions and every screen are still to build. See [architecture.md](./architecture.md) §8. |
+| **A URL on the chip costs two taps, permanently** | Confirmed on hardware. Android's `NfcDispatcher` logs `matched Web link - prompting user` and shows a confirmation, *even with our app installed and matching the URI exactly* — every browser also declares `NDEF_DISCOVERED` for `http`, so the app is never the only match. One tap requires a chip that does not carry a web URL (an AAR, a custom scheme, a custom MIME type), which means the stickers have to be rewritten and the app, not the browser, has to be what logs. See [research.md](./research.md) §3. **Do not write the remaining stickers until this is decided.** |
+| **The app sends, but only when opened** | Ingestion and the queue are built and tested; the drain triggers are still stage one — on mount and on foreground. The periodic `WorkManager` job and the per-tap `HeadlessJsTaskService` are not there, so a tap that is never followed by opening the app sits in the queue. §8.1 has what that costs. |
+| **No screens beyond sync** | Dashboard, manual entry, tag writing, notification actions, the undo interface and a widget are all still to build. See [architecture.md](./architecture.md) §8. |
 | **The tap latency is unmeasured** | The instrument is built and both artifacts compile; the numbers need a physical phone, because the emulator has no NFC. Until then, which startup branch phase 2 uses (§8.2) is undecided — and note that the measurement currently *under*-reports the shared-process branch, since `expo-notifications` and `WorkManager` are not installed and both add startup `ContentProvider`s. |
 | **Undo has no UI** | Both halves work — `GET /v1/events` lists the day and `EventQueue.undo` handles the offline cases — but nothing renders it. That is app work, waiting on phase 2. |
 | **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Streaks now count periods, so the numbers are right, but a heatmap drawn cell-per-day will still look sparse. Decide the rendering at the client. |
@@ -170,15 +189,21 @@ In the order that maximises what the user can actually feel:
    ([architecture.md](./architecture.md) §8.2), so everything below it waits.
    Protocol in [apps/mobile/README.md](../apps/mobile/README.md).
 
-2. **Then the rest of the Android app.** The transport is already built and
-   tested in `packages/client`, so what remains is platform work: the spool
-   ingestion and a SQLite `QueueStorage`, `WorkManager` to call `drain()`,
-   notifications with action buttons, tag writing, dashboard, manual entry, the
-   undo interface and a widget. §8 fixes the seam and §8.1 the drain triggers.
-3. **Deliver the weekly summary.** The verdict is built, and so is the push
+2. **Decide what the chip carries.** Now that a tap can be logged by the app, the
+   two-tap confirmation on a web URL is the biggest thing standing between the
+   design and what it promised. Rewriting the water sticker with an AAR or a
+   custom scheme settles it in one experiment — and settles whether the other
+   seven get written at all in their current form.
+
+3. **Then the rest of the Android app.** The transport, the queue and the
+   ingestion are done; what remains is `WorkManager` to call `drain()` without the
+   app being opened, notifications with action buttons, tag writing, dashboard,
+   manual entry, the undo interface and a widget. §8 fixes the seam and §8.1 the
+   drain triggers.
+4. **Deliver the weekly summary.** The verdict is built, and so is the push
    transport; what is missing is the job that decides a week has closed and
    sends it. A digest nobody receives is not a signal.
-4. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
+5. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
    ignores NDEF content, so the same stickers work. App Intents plus a setup
    guide, because each tag needs a manually created automation on iPhone.
 

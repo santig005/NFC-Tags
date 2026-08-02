@@ -1,13 +1,17 @@
 /**
- * The JS side of the seam, for now only reading.
+ * The JS side of the seam.
  *
- * Ingesting the spool into a durable queue is the next piece; this module exists
- * to prove the two halves agree about where the files are, and to let the phone
- * show its own numbers without a cable. `Paths.document` is the app's `filesDir`,
- * which is exactly where the Kotlin writes.
+ * `Paths.document` is the app's `filesDir`, which is exactly where the Kotlin
+ * writes. This module is the only place that knows that, so the two halves can
+ * disagree in exactly one file rather than everywhere.
+ *
+ * Reading the metrics is the stopwatch's half and stays for as long as the
+ * measurement does. `spoolSource` is the real one: it hands the ingestion in
+ * [ingest.ts](ingest.ts) the three operations it needs and nothing else.
  */
 
 import { Directory, File, Paths } from 'expo-file-system';
+import type { SpoolSource } from './ingest';
 import type { MetricRecord } from './marks';
 
 /** Must match `TapSpool.DIRECTORY` and `TapMetrics.DIRECTORY`. */
@@ -48,21 +52,41 @@ export async function readSamples(): Promise<SampleRead> {
 }
 
 /**
- * How many taps are waiting to be ingested.
+ * How many taps have been captured but not yet handed to the queue.
  *
- * Nothing consumes the spool yet, so this only ever grows — which is the honest
- * thing to show: it is the count of taps the server does not know about.
+ * Normally zero: ingestion runs on every sync and empties this. A number that
+ * stays up means the files are there and something is refusing to read them.
  */
 export function pendingSpoolCount(): number {
   return jsonFilesIn(SPOOL_DIRECTORY).length;
 }
 
-/** Between runs, so one experiment's numbers are not read as another's. */
-export function clearEverything(): void {
-  for (const name of [SPOOL_DIRECTORY, METRICS_DIRECTORY]) {
-    const directory = new Directory(Paths.document, name);
-    if (directory.exists) directory.delete();
-  }
+/** The spool as the ingestion sees it: list, read, remove. */
+export function spoolSource(): SpoolSource {
+  return {
+    async list() {
+      return jsonFilesIn(SPOOL_DIRECTORY).map((file) => file.name);
+    },
+    async read(name) {
+      return new File(Paths.document, SPOOL_DIRECTORY, name).text();
+    },
+    async remove(name) {
+      new File(Paths.document, SPOOL_DIRECTORY, name).delete();
+    },
+  };
+}
+
+/**
+ * Between runs, so one experiment's numbers are not read as another's.
+ *
+ * Metrics only. The spool used to be cleared alongside them, back when nothing
+ * consumed it and a stale file was just noise — now a spool file is a tap that
+ * has not reached the server, and deleting it would lose the one thing this
+ * whole design promises to keep.
+ */
+export function clearSamples(): void {
+  const directory = new Directory(Paths.document, METRICS_DIRECTORY);
+  if (directory.exists) directory.delete();
 }
 
 function isMetricRecord(value: unknown): value is MetricRecord {

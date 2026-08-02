@@ -1,8 +1,30 @@
 # `apps/mobile` — the instant tap
 
-Right now this is **a stopwatch, not the app.** It exists to answer one question
-that nothing but a physical phone can answer, and the answer decides how the rest
-of phase 2 is built.
+Two things live here, and they are deliberately separate.
+
+**The tap path**, which is real: `TapActivity` captures a tap into a spool file,
+and JS ingests it into a SQLite queue and sends it. Nothing about a tap touches
+the network at the moment it happens. Sync runs when the app opens and when it
+returns to the foreground — stage one of the drain triggers in
+[architecture.md](../../docs/architecture.md) §8.1; the periodic job is not built
+yet, so **a tap only leaves the phone once the app has been opened.**
+
+Point it at a server the first time it runs: the origin (`http://…:8787`, no
+path) and a device token from `pnpm seed` or `pnpm pair`. Both are typed in and
+stored in the app's own database rather than baked into the build — the server is
+a laptop on DHCP and a token is a secret.
+
+**The stopwatch**, which stays until the tap has been measured on hardware. It
+exists to answer one question that nothing but a physical phone can answer, and
+the answer decides how the rest of phase 2 is built. Everything below is about
+that.
+
+> **A sticker carrying an `http://` URL will always cost two taps.** Confirmed on
+> a Pixel 9a: `NfcDispatcher` logs `matched Web link - prompting user` and shows a
+> confirmation even with this app installed and matching the URI exactly, because
+> every browser also claims `NDEF_DISCOVERED` for `http`. One tap needs a chip
+> that carries something app-specific instead. See
+> [research.md](../../docs/research.md) §3.
 
 **The question.** A tap has to land in milliseconds. The plan is a plain Kotlin
 `Activity` that writes one file and finishes, inside an Expo app. That activity

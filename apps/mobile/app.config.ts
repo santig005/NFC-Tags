@@ -38,6 +38,7 @@ const config: ExpoConfig = {
     package: 'dev.nfctags.mobile',
   },
   plugins: [
+    'expo-sqlite',
     ['./plugins/withTapHarness', { origin: tapOrigin, isolatedProcess: isolatedTapProcess }],
   ],
   extra: { tapOrigin, isolatedTapProcess },

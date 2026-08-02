@@ -1,0 +1,142 @@
+/**
+ * Everything that has to be true for a tap to reach the server, assembled once.
+ *
+ * The interesting decisions are all upstream of here — `packages/client` owns
+ * retries, backoff and idempotency, `ingest.ts` owns the file-to-row handover,
+ * `queueStorage.ts` owns durability. This module is the wiring, and it is worth
+ * keeping boring.
+ *
+ * One thing it does decide: **ingest before draining, always.** A tap captured
+ * thirty seconds ago is still a file on disk, and a drain that ran first would
+ * report "nothing to send" while a tap sat next to it unnoticed.
+ */
+
+import * as SQLite from 'expo-sqlite';
+import { ApiClient, EventQueue } from '@nfc-tags/client';
+import type { FetchLike } from '@nfc-tags/client';
+import { fromExpoSqlite } from './sql';
+import type { SqlDatabase } from './sql';
+import { migrate } from './migrations';
+import { SqliteQueueStorage } from './queueStorage';
+import { ingestSpool } from './ingest';
+import type { IngestResult } from './ingest';
+import { readSettings } from './settings';
+import type { Settings } from './settings';
+import { spoolSource } from './spool';
+
+const DATABASE = 'nfc-tags.db';
+
+/** Sent entries older than this are dropped; rejected ones are kept forever. */
+const PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+
+let handle: SqlDatabase | null = null;
+
+/**
+ * Opens the database once and migrates it.
+ *
+ * Cached because every screen wants it and opening SQLite twice in one process
+ * is how you get two connections disagreeing about a write.
+ */
+export async function database(): Promise<SqlDatabase> {
+  if (handle) return handle;
+
+  const opened = await SQLite.openDatabaseAsync(DATABASE);
+  // WAL is what lets a read for the pending count happen while a drain is
+  // writing, instead of one of them getting SQLITE_BUSY.
+  await opened.execAsync('PRAGMA journal_mode = WAL');
+
+  const db = fromExpoSqlite(opened);
+  await migrate(db);
+
+  handle = db;
+  return db;
+}
+
+export interface SyncOutcome {
+  ingest: IngestResult;
+  sent: number;
+  rejected: number;
+  /** Still queued after this run — offline, or waiting out a backoff. */
+  remaining: number;
+  /** The server's own sentences, ready to display verbatim. */
+  messages: string[];
+  /** Set when the run could not even start. Never thrown: offline is normal. */
+  error?: string;
+}
+
+/**
+ * Ingests the spool and sends what is due.
+ *
+ * Safe to call on any signal — app foregrounded, a button, later a `WorkManager`
+ * job — because both halves are idempotent and self-limiting.
+ */
+export async function syncNow(): Promise<SyncOutcome> {
+  const db = await database();
+  const storage = new SqliteQueueStorage(db);
+
+  // Ingestion first, and it runs even with no settings: capturing a tap into
+  // durable storage must never depend on knowing where the server is.
+  const ingest = await ingestSpool(spoolSource(), storage);
+
+  const settings = await readSettings(db);
+  if (!settings) {
+    return {
+      ingest,
+      sent: 0,
+      rejected: 0,
+      remaining: await storage.pendingCount(),
+      messages: [],
+      error: 'Not set up yet — enter the server address and a device token.',
+    };
+  }
+
+  const queue = buildQueue(settings, storage);
+  const result = await queue.drain();
+  await queue.prune(PRUNE_AFTER_MS);
+
+  return {
+    ingest,
+    sent: result.sent,
+    rejected: result.rejected,
+    remaining: result.remaining,
+    messages: result.responses.map((response) => response.message),
+  };
+}
+
+export function buildQueue(settings: Settings, storage: SqliteQueueStorage): EventQueue {
+  const api = new ApiClient({
+    baseUrl: settings.baseUrl,
+    token: settings.token,
+    fetch: reactNativeFetch,
+  });
+
+  return new EventQueue({ api, storage, now: () => Date.now(), newId });
+}
+
+/**
+ * React Native's `fetch` behind the port's shape.
+ *
+ * Narrowed rather than passed straight through, so a platform that decides to
+ * return something slightly different breaks here, once, instead of inside the
+ * queue's error handling where it would look like a network fault.
+ */
+const reactNativeFetch: FetchLike = async (input, init) => {
+  const response = await fetch(input, init);
+  return {
+    status: response.status,
+    ok: response.ok,
+    text: () => response.text(),
+  };
+};
+
+/**
+ * Idempotency keys for entries this app originates — a manual entry, an undo.
+ *
+ * Taps do not come through here: their id is generated in Kotlin at the moment
+ * of the tap, which is what makes delivery retryable. `crypto.randomUUID` is not
+ * reliably present on Hermes, and a dependency for this would be initialised in
+ * `Application.onCreate`, which is the thing being measured.
+ */
+function newId(): string {
+  return `app-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
