@@ -98,6 +98,11 @@ The ordering is the safety argument and it is tested: **append, then delete.**
 Crashing in between re-ingests the file, which is harmless because the id was
 generated at the tap and `append` keeps the first write.
 
+Verified end to end on a Pixel 9a on 2026-08-02: a tap captured into the spool
+became a queue row, reached the server, and came back as the server's own
+sentence — *"1.5 L of 2.5 L · on track"* — displayed verbatim. The queue and the
+settings survive reinstalling the APK.
+
 **The stopwatch stays** until the tap is measured on hardware.
 `InstrumentedApplication` marks the startup stages, `TapActivity` marks its own
 work, and the screen reads the samples back. See

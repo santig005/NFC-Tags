@@ -62,6 +62,14 @@ export interface SyncOutcome {
   messages: string[];
   /** Set when the run could not even start. Never thrown: offline is normal. */
   error?: string;
+  /**
+   * Why the queue is not moving, taken from the entry itself.
+   *
+   * Without this a failed drain renders as "1 tap waiting" and nothing else,
+   * which is indistinguishable from a tap that simply has not been tried yet —
+   * and that is exactly how a release build unable to speak cleartext looks.
+   */
+  stalledBecause?: string;
 }
 
 /**
@@ -100,7 +108,22 @@ export async function syncNow(): Promise<SyncOutcome> {
     rejected: result.rejected,
     remaining: result.remaining,
     messages: result.responses.map((response) => response.message),
+    ...(await stallReason(storage, result.sent)),
   };
+}
+
+/** The most recent failure still holding something up, if anything is. */
+async function stallReason(
+  storage: SqliteQueueStorage,
+  sent: number,
+): Promise<{ stalledBecause?: string }> {
+  if (sent > 0) return {};
+
+  const stuck = (await storage.all())
+    .filter((entry) => entry.status === 'pending' && entry.last_error)
+    .sort((a, b) => b.occurred_at - a.occurred_at)[0];
+
+  return stuck?.last_error ? { stalledBecause: stuck.last_error } : {};
 }
 
 export function buildQueue(settings: Settings, storage: SqliteQueueStorage): EventQueue {

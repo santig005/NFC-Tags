@@ -12,7 +12,16 @@ yet, so **a tap only leaves the phone once the app has been opened.**
 Point it at a server the first time it runs: the origin (`http://…:8787`, no
 path) and a device token from `pnpm seed` or `pnpm pair`. Both are typed in and
 stored in the app's own database rather than baked into the build — the server is
-a laptop on DHCP and a token is a secret.
+a laptop on DHCP and a token is a secret. Both survive reinstalling the APK.
+
+> **A release build cannot speak plain HTTP unless it is told to.** Android has
+> blocked cleartext by default since API 28 and Expo's template grants it in the
+> *debug* manifest only, so a debug build reaches a laptop on the LAN and a
+> release build silently cannot — `fetch` throws, the queue reads it as being
+> offline, and taps pile up with nothing on screen saying why.
+> [withTapHarness.js](plugins/withTapHarness.js) now emits a network security
+> config permitting cleartext for the tap host alone, and only when
+> `NFC_TAGS_TAP_ORIGIN` is `http`. An `https` origin gets no exception at all.
 
 **The stopwatch**, which stays until the tap has been measured on hardware. It
 exists to answer one question that nothing but a physical phone can answer, and

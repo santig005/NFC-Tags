@@ -183,6 +183,10 @@ function Outcome({ outcome }: { outcome: SyncOutcome }) {
       ) : null}
 
       {outcome.error ? <Text style={styles.warning}>{outcome.error}</Text> : null}
+
+      {outcome.stalledBecause ? (
+        <Text style={styles.warning}>Not moving: {outcome.stalledBecause}</Text>
+      ) : null}
     </View>
   );
 }
