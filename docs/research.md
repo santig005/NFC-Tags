@@ -63,6 +63,13 @@ Verified facts:
 | **Generic URL → browser** | Tap tag + confirm | The default behaviour of a URL-written tag |
 | **MacroDroid / Tasker / Automate** | **Tap tag. That's it.** | The trigger fires even when the automation app is not in the foreground |
 
+- **Confirmed on hardware, 2026-08-02, and it sharpens the first row.** A Pixel 9a on Android 17 tapping a sticker that carries `http://…/t/<id>`, with our app installed and declaring the exact `NDEF_DISCOVERED` filter for that scheme, host, port and path prefix, still shows a confirmation. `NfcDispatcher` says why:
+
+  ```
+  I/NfcDispatcher: tryNdef: matched Web link - prompting user
+  ```
+
+  So "if only your app matches the URI" is not a condition an `http` URL can meet in practice: every installed browser declares `NDEF_DISCOVERED` for `http`/`https`, so the app is never the only match, and Android treats a web link from a tag as untrusted regardless. **A URL-bearing tag costs two taps on Android, permanently.** Getting to one tap means the chip must not carry a web URL — an Android Application Record, a custom scheme, or a custom MIME type — which in turn means the app, not the browser, has to be the thing that logs.
 - Android **also requires the screen on and the device unlocked** (*Secure NFC* policy, since Android 10). Same floor as iOS.
 - Android is meaningfully **more capable** here: a first-party app can deliver the instant tap with no user configuration at all. On iOS the equivalent only exists through Shortcuts, which each user must set up by hand.
 - Real risk: aggressive battery management on Xiaomi, Samsung, Huawei, OnePlus and OPPO kills background processes regardless of whitelisting. This affects MacroDroid, Tasker and any in-app scheduler — **which argues for server-side push as the primary reminder channel.**
