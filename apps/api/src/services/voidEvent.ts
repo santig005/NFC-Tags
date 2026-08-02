@@ -22,28 +22,19 @@
  * never happened.
  */
 
-import { and, eq, gte, isNull, lte } from 'drizzle-orm';
-import { applyEvent, resolveLocalDate, windowDateFor } from '@nfc-tags/core';
+import { and, eq } from 'drizzle-orm';
+import { applyEvent, resolveLocalDate } from '@nfc-tags/core';
 import type { LocalDate } from '@nfc-tags/core';
 import type { VoidEventResponse } from '@nfc-tags/schemas';
 import type { Db } from '../db/client.js';
 import { events, habits, windows } from '../db/schema.js';
-import type { EventRow, HabitRow, UserRow } from '../db/schema.js';
+import type { HabitRow, UserRow } from '../db/schema.js';
 import { toCoreHabit, toCoreWindow, toProgressPayload } from '../domain/mappers.js';
 import { describeHabit } from '../domain/state.js';
 import { newId } from '../ids.js';
 import { closeExpiredWindows } from './scheduler.js';
+import { localDayRange, loggedTotal, rangeOf } from './logged.js';
 import { findWindows } from './windows.js';
-
-/**
- * How far either side of a window set to look for the events belonging to it.
- *
- * An event's window set is decided by the local date its `occurred_at` falls in,
- * which is a timezone computation SQL cannot express. So the query is bounded
- * generously and the exact match is made in memory; the slack only has to
- * outlast a day-start offset and a DST shift.
- */
-const EVENT_SEARCH_SLACK_MS = 48 * 60 * 60 * 1000;
 
 export interface VoidEventContext {
   db: Db;
@@ -114,7 +105,16 @@ function respreadWindows(ctx: VoidEventContext, habit: HabitRow, localDate: Loca
   const existing = findWindows(db, habit, localDate);
   if (existing.length === 0) return;
 
-  const remaining = remainingValue(ctx, habit, localDate, existing);
+  // What the window set still holds once the voided entry is excluded — the
+  // same total the dashboard reports, so the re-spread and the number on screen
+  // are answering with one source rather than two.
+  const remaining = loggedTotal(
+    db,
+    ctx.user,
+    habit,
+    localDate,
+    rangeOf(existing, localDayRange(ctx.user, localDate)),
+  );
 
   db.transaction((tx) => {
     for (const window of existing) {
@@ -164,63 +164,13 @@ function respreadWindows(ctx: VoidEventContext, habit: HabitRow, localDate: Loca
   });
 }
 
-/** What this window set still holds once the voided events are excluded. */
-function remainingValue(
-  ctx: VoidEventContext,
-  habit: HabitRow,
-  localDate: LocalDate,
-  existing: { opensAt: number; dueAt: number }[],
-): number {
-  const { db } = ctx;
-
-  const from = Math.min(...existing.map((window) => window.opensAt)) - EVENT_SEARCH_SLACK_MS;
-  const to = Math.max(...existing.map((window) => window.dueAt)) + EVENT_SEARCH_SLACK_MS;
-
-  const candidates = db
-    .select()
-    .from(events)
-    .where(
-      and(
-        eq(events.habitId, habit.id),
-        eq(events.status, 'applied'),
-        isNull(events.voidedAt),
-        gte(events.occurredAt, from),
-        lte(events.occurredAt, to),
-      ),
-    )
-    .all();
-
-  const coreHabit = toCoreHabit(habit);
-  const key = windowDateFor(coreHabit, localDate);
-
-  return candidates
-    .filter((candidate) => belongsTo(ctx, coreHabit, candidate) === key)
-    .reduce((sum, candidate) => sum + candidate.value, 0);
-}
-
-/**
- * Which window set an event belongs to — the local date it happened on, resolved
- * to a period start for a quota.
- */
-function belongsTo(
-  ctx: VoidEventContext,
-  coreHabit: ReturnType<typeof toCoreHabit>,
-  event: EventRow,
-): LocalDate {
-  const { user } = ctx;
-  return windowDateFor(
-    coreHabit,
-    resolveLocalDate(event.occurredAt, user.timezone, user.dayStart),
-  );
-}
-
 function describe(
   ctx: VoidEventContext,
   habit: HabitRow,
   localDate: LocalDate,
   status: VoidEventResponse['status'],
 ): VoidEventResponse {
-  const state = describeHabit(ctx.db, habit, localDate, ctx.now);
+  const state = describeHabit(ctx.db, ctx.user, habit, localDate, ctx.now);
 
   return {
     status,

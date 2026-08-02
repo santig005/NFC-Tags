@@ -2,7 +2,7 @@
 
 **Updated:** 2026-08-02
 **Branch:** `main`. Everything below is merged.
-**Tests:** 485 passing — core 181, schemas 38, client 40, api 176, mobile 50.
+**Tests:** 494 passing — core 186, schemas 38, client 40, api 180, mobile 50.
 `pnpm typecheck` and `pnpm build` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do,
@@ -23,7 +23,7 @@ No I/O, no ambient clock, no dependencies. `now` is always a parameter.
 | `time.ts` | Timezone maths on `Intl` alone; DST-correct; `resolveLocalDate` honours a day boundary |
 | `windows/generate.ts` | Turns a schedule into the day's or period's windows |
 | `apply/applyEvent.ts` | What a tap means: cascade, partial fills, idempotency, debounce, backfill |
-| `progress.ts` | `behind_by` and daily totals |
+| `progress.ts` | `behind_by` from the windows, `done` from what was actually logged |
 | `summary.ts` | What a week means against the week before it |
 | `quota.ts` | Slack-based pacing for period goals |
 | `reminders.ts` | Whether to interrupt someone right now |
@@ -176,6 +176,13 @@ These are load-bearing. Change them deliberately, not by accident.
     explicitly rejected those. Streaks, personal bests, goals met, comebacks.
 12. **Timestamps are epoch-millisecond integers** everywhere, which is what the
     engine speaks and ports to Postgres `bigint` unchanged.
+13. **Windows are the plan; events are the record.** A window fills to what was
+    planned for it and no further, so `behind_by` is measured from windows and
+    `done` is measured from the entries. Going past a goal counts, and nothing
+    is ever recorded and then left out of a total — the one failure with nothing
+    on screen to surface it. `services/logged.ts` is the single source of that
+    number, so a tap's reply, the dashboard, the calendar, an undo and a goal
+    edit cannot drift apart.
 
 ---
 
@@ -197,7 +204,6 @@ These are load-bearing. Change them deliberately, not by accident.
 | **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Streaks now count periods, so the numbers are right, but a heatmap drawn cell-per-day will still look sparse. Decide the rendering at the client. |
 | **Snooze not built** | `POST /v1/windows/:id/snooze` is designed but needs a `snoozed_until` column and a check in the reminder engine. `skip` covers the escape hatch; snooze is the softer version of it. |
 | **The seed still only creates accounts** | `seedProfile` always mints a new user, so it cannot add to an existing one. That no longer matters for habits, which `POST /v1/habits` covers, but importing a whole profile into a live account is still not a thing. |
-| **Going past the target is stored and not counted** | Confirmed against the running server: `POST /v1/events` for a `count` habit already at its target returns `201 applied`, the row appears in `GET /v1/events`, and `done` does not move. Progress is summed from materialised windows, and a 2500 ml goal in 500 ml portions has exactly five — a sixth serving has no window to live in. Recording something and then not counting it is worse than refusing it, because nothing surfaces the discrepancy. Fixing it touches how surplus cascades (decision 4), so it is a domain decision with tests, not a patch in the view. `limit` habits may want the opposite: exceeding a ceiling *is* the signal. |
 | **Backfill does not honour `occurred_at`** | `design.md` §4.1 says a past entry is assigned to the window where `opens_at <= occurred_at < due_at`. It is not implemented: `allocate` fills windows in index order and reads `occurred_at` only to stamp `satisfied_at`. Indistinguishable for a normal tap, and wrong for "I did this at 3pm". Fixing it changes cascade semantics, so it needs a decision rather than a patch. |
 | **SQLite, not Postgres** | Deliberate, to start without infrastructure. All SQL is in the service layer and instants are integers, so the move is a schema swap. |
 

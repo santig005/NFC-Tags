@@ -4,6 +4,13 @@
  * `behind_by` is the number the whole product hangs on: it is what separates
  * "remind me" from "leave me alone". It counts only windows that have already
  * expired, so being early or exactly on pace never reads as a shortfall.
+ *
+ * `done` answers a different question, and the difference is the point:
+ * **windows are the plan, events are the record.** A window fills to what was
+ * planned for it and no further, so anything logged after the last one is
+ * satisfied has nowhere to go — real, stored, and invisible to a total summed
+ * from windows alone. Passing `loggedTotal` is what makes going past the goal
+ * count as going past the goal.
  */
 
 import type { Habit, HabitWindow, Instant, Progress } from './types.js';
@@ -13,12 +20,21 @@ export interface ComputeProgressOptions {
   /** Windows for a single local date. */
   windows: HabitWindow[];
   now: Instant;
+  /**
+   * Everything recorded against this window set that still counts, surplus
+   * included. Optional, because a caller holding windows and nothing else —
+   * a test, a projection — still gets a usable answer without it.
+   */
+  loggedTotal?: number;
 }
 
 export function computeProgress(options: ComputeProgressOptions): Progress {
-  const { habit, windows, now } = options;
+  const { habit, windows, now, loggedTotal } = options;
 
-  const done = round(windows.reduce((sum, window) => sum + window.filled_value, 0));
+  const filled = round(windows.reduce((sum, window) => sum + window.filled_value, 0));
+  // Never below what the windows already hold: a total arriving short of them
+  // can only be a bug, and losing visible progress is the worst way to show one.
+  const done = loggedTotal === undefined ? filled : round(Math.max(filled, loggedTotal));
   const target = resolveTarget(habit, windows);
 
   const behindBy = round(

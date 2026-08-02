@@ -44,7 +44,7 @@ export function windowsRoute(db: Db, clock: Clock) {
     }
 
     const localDate = resolveLocalDate(now, user.timezone, user.dayStart);
-    const state = describeHabit(db, row.habit, localDate, now);
+    const state = describeHabit(db, user, row.habit, localDate, now);
 
     return c.json({
       window_id: row.window.id,

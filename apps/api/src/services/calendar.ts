@@ -8,13 +8,21 @@
  */
 
 import { and, eq, gte, inArray, isNull, lte } from 'drizzle-orm';
-import { addDays, computeProgress, daysBetween, resolveLocalDate, weekdayOf } from '@nfc-tags/core';
+import {
+  addDays,
+  computeProgress,
+  daysBetween,
+  resolveLocalDate,
+  toInstant,
+  weekdayOf,
+} from '@nfc-tags/core';
 import type { LocalDate } from '@nfc-tags/core';
 import type { CalendarDay, CalendarQuery, CalendarResponse, DayStatus } from '@nfc-tags/schemas';
 import type { Db } from '../db/client.js';
 import { habits, windows } from '../db/schema.js';
 import type { HabitRow, UserRow, WindowRow } from '../db/schema.js';
 import { toCoreHabit, toCoreWindow } from '../domain/mappers.js';
+import { loggedTotals } from './logged.js';
 import { summariseStreaks } from './streak.js';
 
 /** Roughly a quarter — enough for the usual heatmap without asking for it. */
@@ -59,12 +67,27 @@ export function getCalendar(
 
   const windowsByHabit = loadWindows(db, user, habitRows, from, to);
 
+  // History has to count a surplus for the same reason today does, and from the
+  // same source — otherwise a day reads as 2.5 L on the calendar and 3 L on the
+  // dashboard, and neither screen can explain the other.
+  const totalsByHabit = loggedTotals(db, user, habitRows, {
+    from: toInstant(from, user.dayStart, user.timezone),
+    to: toInstant(addDays(to, 1), user.dayStart, user.timezone),
+  });
+
   return {
     ok: true,
     calendar: {
       ...shell,
       habits: habitRows.map((habit) => {
-        const days = buildDays(habit, windowsByHabit.get(habit.id) ?? new Map(), from, span, now);
+        const days = buildDays(
+          habit,
+          windowsByHabit.get(habit.id) ?? new Map(),
+          totalsByHabit.get(habit.id) ?? new Map(),
+          from,
+          span,
+          now,
+        );
         const streaks = summariseStreaks(db, habit, today);
 
         return {
@@ -150,6 +173,7 @@ function loadWindows(
 function buildDays(
   habit: HabitRow,
   byDate: Map<LocalDate, WindowRow[]>,
+  loggedByDate: Map<LocalDate, number>,
   from: LocalDate,
   span: number,
   now: number,
@@ -166,6 +190,7 @@ function buildDays(
       habit: coreHabit,
       windows: dayWindows.map(toCoreWindow),
       now,
+      loggedTotal: loggedByDate.get(localDate) ?? 0,
     });
 
     days.push({

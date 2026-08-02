@@ -263,6 +263,83 @@ describe('POST /v1/events/batch', () => {
   });
 });
 
+describe('going past the target', () => {
+  /** Six servings against a five-serving goal, one at a time, as a day happens. */
+  async function drinkSix(harness: ReturnType<typeof createHarness>): Promise<LogEventResponse> {
+    let last: Response | undefined;
+    for (let serving = 0; serving < 6; serving += 1) {
+      last = await harness.post('/v1/events', {
+        client_event_id: nextClientEventId(),
+        habit_key: 'hydration',
+        source: 'manual',
+      });
+    }
+    return body(last!);
+  }
+
+  it('counts a serving that has no window left to live in', async () => {
+    const harness = createHarness({ now: at('19:00') });
+    const payload = await drinkSix(harness);
+
+    // The failure this replaces: the entry was stored, `done` stayed at 2500,
+    // and nothing on screen could show the difference.
+    expect(payload.status).toBe('applied');
+    expect(payload.progress?.done).toBe(3000);
+    expect(payload.message).toBe('3 L of 2.5 L · done for today');
+  });
+
+  it('leaves the plan alone — five windows, five satisfied, nothing owed', async () => {
+    const harness = createHarness({ now: at('19:00') });
+    const payload = await drinkSix(harness);
+
+    expect(payload.progress?.windows_total).toBe(5);
+    expect(payload.progress?.windows_satisfied).toBe(5);
+    expect(payload.progress?.behind_by).toBe(0);
+    expect(payload.progress?.remaining).toBe(0);
+  });
+
+  it('reports the same total on the dashboard as in the reply', async () => {
+    const harness = createHarness({ now: at('19:00') });
+    await drinkSix(harness);
+
+    const today = (await (await harness.request('/v1/today')).json()) as {
+      habits: { habit: { key: string }; progress: { done: number } }[];
+    };
+    expect(today.habits[0]?.progress.done).toBe(3000);
+
+    const calendar = (await (await harness.request('/v1/calendar?habit=hydration')).json()) as {
+      habits: { days: { local_date: string; done: number }[] }[];
+    };
+    const today_ = calendar.habits[0]?.days.find((day) => day.local_date === '2026-07-28');
+    expect(today_?.done).toBe(3000);
+  });
+
+  it('takes the surplus back when the extra serving is undone', async () => {
+    const harness = createHarness({ now: at('19:00') });
+    const sixth = nextClientEventId();
+
+    for (let serving = 0; serving < 5; serving += 1) {
+      await harness.post('/v1/events', {
+        client_event_id: nextClientEventId(),
+        habit_key: 'hydration',
+        source: 'manual',
+      });
+    }
+    await harness.post('/v1/events', {
+      client_event_id: sixth,
+      habit_key: 'hydration',
+      source: 'manual',
+    });
+
+    const undone = (await (
+      await harness.post(`/v1/events/${sixth}/void`, {})
+    ).json()) as LogEventResponse;
+
+    expect(undone.progress?.done).toBe(2500);
+    expect(undone.progress?.windows_satisfied).toBe(5);
+  });
+});
+
 describe('GET /v1/today', () => {
   it('lists every active habit with its progress', async () => {
     const harness = createHarness();

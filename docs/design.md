@@ -198,6 +198,16 @@ This rule is what stops the system from nagging unfairly:
 
 Effect: logging two servings back to back at 08:00 satisfies windows 0 and 1, and **no reminder fires at 12:12**. Without the cascade, getting ahead would be counted as falling behind — exactly the failure mode that makes people abandon these tools.
 
+**Going past the goal is not an error.** Three litres against a two-litre target
+is three litres, and it is done. The surplus never invents a window, never
+satisfies one, and never touches a streak — but it *is* counted, because the
+alternative is storing an entry and leaving it out of the total, which nothing on
+any screen can surface. That splits the two numbers by source: `behind_by` is
+measured from the windows, which cap at the plan; `done` is measured from the
+entries, which are what happened. A `limit` needs no inverse rule — a ceiling
+already accumulates past its maximum and reports `over_limit`, which is the whole
+point of it.
+
 ### 2.3 Derived state — `behind_by`
 
 ```

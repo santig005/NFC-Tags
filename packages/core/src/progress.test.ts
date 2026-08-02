@@ -4,7 +4,7 @@ import { buildProgressMessage, formatQuantity } from './message.js';
 import { applyEvent } from './apply/applyEvent.js';
 import { generateWindows } from './windows/generate.js';
 import { toInstant } from './time.js';
-import { TZ_NO_DST, hydration, materialise } from './__fixtures__/habits.js';
+import { TZ_NO_DST, caffeine, hydration, materialise } from './__fixtures__/habits.js';
 import type { HabitWindow } from './types.js';
 
 const DATE = '2026-07-28';
@@ -85,6 +85,98 @@ describe('computeProgress', () => {
     const progress = computeProgress({ habit: hydration, windows: freshWindows(), now: at('21:00') });
     expect(progress.next_due_at).toBeNull();
     expect(progress.behind_by).toBe(2500);
+  });
+});
+
+describe('going past the goal', () => {
+  /** Six servings on a five-serving goal: the sixth has no window to live in. */
+  const sixServings = (): HabitWindow[] => {
+    const applied = applyEvent({
+      habit: hydration,
+      windows: freshWindows(),
+      event: { client_event_id: 'evt-1', source: 'manual', occurred_at: at('08:00'), value: 3000 },
+      now: at('08:00'),
+    });
+    if (applied.status !== 'applied') throw new Error(applied.status);
+    expect(applied.bonus_value).toBe(500);
+    return applied.windows;
+  };
+
+  it('counts the surplus when told what was logged', () => {
+    const progress = computeProgress({
+      habit: hydration,
+      windows: sixServings(),
+      now: at('20:30'),
+      loggedTotal: 3000,
+    });
+
+    expect(progress.done).toBe(3000);
+    expect(progress.remaining).toBe(0);
+    expect(buildProgressMessage({ progress })).toBe('3 L of 2.5 L · done for today');
+  });
+
+  it('does not let the surplus invent windows or shortfalls', () => {
+    const progress = computeProgress({
+      habit: hydration,
+      windows: sixServings(),
+      now: at('20:30'),
+      loggedTotal: 3000,
+    });
+
+    // The cascade is untouched: five windows planned, five satisfied, nothing
+    // owed. Only the total moved.
+    expect(progress.windows_total).toBe(5);
+    expect(progress.windows_satisfied).toBe(5);
+    expect(progress.behind_by).toBe(0);
+  });
+
+  it('falls back to the windows when no total is supplied', () => {
+    const progress = computeProgress({ habit: hydration, windows: sixServings(), now: at('20:30') });
+    expect(progress.done).toBe(2500);
+  });
+
+  it('never reports less than the windows already hold', () => {
+    const progress = computeProgress({
+      habit: hydration,
+      windows: sixServings(),
+      now: at('20:30'),
+      loggedTotal: 500,
+    });
+
+    expect(progress.done).toBe(2500);
+  });
+
+  it('leaves a ceiling counting every cup, which is how a ceiling works', () => {
+    // A `limit` never capped in the first place — exceeding it is the signal, so
+    // the fix above must not teach it to swallow anything.
+    const windows = materialise(
+      generateWindows({ habit: caffeine, localDate: DATE, timezone: TZ_NO_DST }),
+      caffeine,
+      DATE,
+    );
+
+    const applied = applyEvent({
+      habit: caffeine,
+      windows,
+      event: { client_event_id: 'evt-2', source: 'manual', occurred_at: at('15:00'), value: 3 },
+      now: at('15:00'),
+    });
+    if (applied.status !== 'applied') throw new Error(applied.status);
+
+    expect(applied.over_limit).toBe(true);
+    expect(applied.bonus_value).toBe(0);
+
+    const progress = computeProgress({
+      habit: caffeine,
+      windows: applied.windows,
+      now: at('15:00'),
+      loggedTotal: 3,
+    });
+
+    expect(progress.done).toBe(3);
+    expect(buildProgressMessage({ progress, overLimit: true })).toBe(
+      '3 cups of 2 cups · over your limit',
+    );
   });
 });
 

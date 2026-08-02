@@ -16,9 +16,10 @@ import {
 } from '@nfc-tags/core';
 import type { LocalDate, Progress, QuotaPace } from '@nfc-tags/core';
 import type { Db } from '../db/client.js';
-import type { HabitRow } from '../db/schema.js';
+import type { HabitRow, UserRow } from '../db/schema.js';
 import { toCoreHabit, toCoreWindow } from './mappers.js';
 import { findWindows } from '../services/windows.js';
+import { localDayRange, loggedTotal, rangeOf } from '../services/logged.js';
 import { computeStreak } from '../services/streak.js';
 
 export interface HabitState {
@@ -31,14 +32,31 @@ export interface HabitState {
 
 export function describeHabit(
   db: Db,
+  user: UserRow,
   habit: HabitRow,
   localDate: LocalDate,
   now: number,
   options: { overLimit?: boolean } = {},
 ): HabitState {
   const coreHabit = toCoreHabit(habit);
-  const windows = findWindows(db, habit, localDate).map(toCoreWindow);
-  const progress = computeProgress({ habit: coreHabit, windows, now });
+  const rows = findWindows(db, habit, localDate);
+  const windows = rows.map(toCoreWindow);
+
+  const progress = computeProgress({
+    habit: coreHabit,
+    windows,
+    now,
+    // What was recorded, not what the plan could absorb. Every caller of this
+    // function gets it, so the dashboard, a tap's reply and the calendar can
+    // never disagree about what "done" means.
+    loggedTotal: loggedTotal(
+      db,
+      user,
+      habit,
+      localDate,
+      rangeOf(rows, localDayRange(user, localDate)),
+    ),
+  });
 
   const window = windows.find((candidate) => isCurrentPeriod(coreHabit, candidate, localDate));
   const quota =

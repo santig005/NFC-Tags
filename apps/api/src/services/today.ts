@@ -27,7 +27,7 @@ export function getToday(db: Db, user: UserRow, now: number): TodayResponse {
     timezone: user.timezone,
     habits: rows.map((habit) => {
       const windowRows = ensureWindows(db, user, habit, localDate);
-      const state = describeHabit(db, habit, localDate, now);
+      const state = describeHabit(db, user, habit, localDate, now);
 
       // The window to act on: the one currently open, else the earliest still
       // owed. Both are "pending" — the difference is whether it is overdue.

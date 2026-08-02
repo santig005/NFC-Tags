@@ -136,7 +136,7 @@ export function logEvent(ctx: LogEventContext, body: LogEventRequest): LogEventR
 
   // Evaluated after the event is durable, so recognition can never be reported
   // for something that failed to record.
-  const state = describeHabit(db, habit, localDate, now, { overLimit: result.over_limit });
+  const state = describeHabit(db, user, habit, localDate, now, { overLimit: result.over_limit });
   const unlocked = unlockAchievements(db, {
     user,
     habit,
@@ -217,7 +217,7 @@ function respond(
   overLimit = false,
   unlocked: AchievementPayload[] = [],
 ): LogEventResponse {
-  const state = describeHabit(ctx.db, habit, localDate, ctx.now, { overLimit });
+  const state = describeHabit(ctx.db, ctx.user, habit, localDate, ctx.now, { overLimit });
 
   return {
     status,

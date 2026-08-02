@@ -21,6 +21,7 @@ import { habits, windows } from '../db/schema.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
 import { toCoreHabit, toCoreWindow } from '../domain/mappers.js';
 import { newId } from '../ids.js';
+import { localDayRange, loggedTotal, rangeOf } from './logged.js';
 import { findWindows } from './windows.js';
 
 export type UpdateHabitOutcome =
@@ -224,7 +225,16 @@ export function rebuildWindows(
   now: number,
 ): void {
   const existing = findWindows(db, habit, localDate);
-  const alreadyLogged = existing.reduce((sum, window) => sum + window.filledValue, 0);
+  // From the entries, not from the windows. Summing windows would silently drop
+  // anything logged past the old goal, so raising a goal after a big day would
+  // reopen windows for servings that had already happened.
+  const alreadyLogged = loggedTotal(
+    db,
+    user,
+    habit,
+    localDate,
+    rangeOf(existing, localDayRange(user, localDate)),
+  );
 
   const plans = generateWindows({
     habit: toCoreHabit(habit),

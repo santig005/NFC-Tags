@@ -20,7 +20,7 @@ import { archiveHabit, createHabit, restoreHabit, updateHabit } from '../service
  */
 function stateOf(db: Db, habit: HabitRow, user: UserRow, now: number) {
   const localDate = resolveLocalDate(now, user.timezone, user.dayStart);
-  const state = describeHabit(db, habit, localDate, now);
+  const state = describeHabit(db, user, habit, localDate, now);
 
   return {
     habit: {

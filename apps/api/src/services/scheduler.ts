@@ -184,7 +184,7 @@ async function deliver(
   now: number,
   transport: ReminderTransport,
 ): Promise<boolean> {
-  const state = describeHabit(db, habit, localDate, now);
+  const state = describeHabit(db, user, habit, localDate, now);
   const payload = buildReminderPayload(due, habit, state.message);
 
   const userDevices = db.select().from(devices).where(eq(devices.userId, user.id)).all();
