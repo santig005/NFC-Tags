@@ -2,7 +2,7 @@
 
 **Updated:** 2026-08-02
 **Branch:** `main`. Everything below is merged.
-**Tests:** 494 passing — core 186, schemas 38, client 40, api 180, mobile 50.
+**Tests:** 509 passing — core 186, schemas 38, client 40, api 184, mobile 61.
 `pnpm typecheck` and `pnpm build` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do,
@@ -81,9 +81,32 @@ creates an account from a profile file and prints the tag URLs to write, a devic
 token, and the
 pairing link to open on the phone.
 
-### `apps/mobile` — Expo dev client: a tap that arrives, plus a stopwatch
+### `apps/mobile` — Expo dev client: an app, a tap that arrives, and a stopwatch
 
-Two things, deliberately not merged.
+Three things, deliberately not merged.
+
+**It is an app now.** Three tabs — Today, Stickers, Settings — plus a habit's own
+screen stacked over the first. Today leads with "4 of 8 done", orders cards by
+what needs attention, and collapses what is finished; every open card logs an
+entry with the amount already filled in, through the same queue a tap uses. A
+habit's screen lists the day's entries with an × on each, which is where undo
+finally has a surface. Stickers lists each tag's id and URL ready to copy, and
+says when each was last tapped rather than offering a checkbox that starts lying
+when it is ticked ahead of time.
+
+The day is drawn as a **strip** rather than a bar: windows positioned by the
+server's own instants, with a marker for now. That is the shape the engine has
+always had, and a percentage discards the two useful facts — which window was
+missed, and how much day is left. It needed `GET /v1/today` to carry the windows,
+which it now does.
+
+No navigation library, by decision: `react-navigation` brings two native
+dependencies, and each one costs a `prebuild`, a Gradle build and another startup
+`ContentProvider` on the path the tap is measured against.
+
+The last `/v1/today` is cached locally and shown with the time it arrived,
+because the server is a laptop on the same Wi-Fi and unreachable is this app's
+normal state rather than its failure mode.
 
 **The tap path is real.** `TapActivity` captures a tap into a spool file, and JS
 now owns everything after that: `ingest.ts` turns each file into a queue row,
@@ -118,11 +141,14 @@ so the server resolves what it means when it applies it.
 floor is 15 minutes and it treats that as a suggestion, which is the honest shape
 of the promise: the buzz is immediate, the server finding out is eventual.
 
-**The stopwatch stays** until the tap is measured on hardware.
-`InstrumentedApplication` marks the startup stages, `TapActivity` marks its own
-work, and the screen reads the samples back. See
-[apps/mobile/README.md](../apps/mobile/README.md) for the protocol and
-[architecture.md](./architecture.md) §8.2 for the two branches it decides between.
+**The stopwatch has answered its question and stays anyway.** Measured on a Pixel
+9a on 2026-08-02: `Application.onCreate` costs 31 ms cold and the whole perceived
+tap 109 ms against a 300 ms budget, so branch 1 of
+[architecture.md](./architecture.md) §8.2 — the shared process — wins and
+`android:process=":tap"` is not needed. It stays because the question comes back
+every time the startup path changes, and it now lives in *Settings →
+Diagnostics* rather than on the front page. See
+[apps/mobile/README.md](../apps/mobile/README.md) for the protocol.
 
 The queue's SQL runs against a real SQLite in Node under vitest — `expo-sqlite`
 needs a device, SQLite does not, and a fake backed by a `Map` would pass while
@@ -196,11 +222,8 @@ These are load-bearing. Change them deliberately, not by accident.
 | **A URL on the chip costs two taps, permanently** | Confirmed on hardware. Android's `NfcDispatcher` logs `matched Web link - prompting user` and shows a confirmation, *even with our app installed and matching the URI exactly* — every browser also declares `NDEF_DISCOVERED` for `http`, so the app is never the only match. One tap requires a chip that does not carry a web URL (an AAR, a custom scheme, a custom MIME type), which means the stickers have to be rewritten and the app, not the browser, has to be what logs. See [research.md](./research.md) §3. **Do not write the remaining stickers until this is decided.** |
 | **A tap can take 15 minutes to reach the server** | Stage one is done — on mount, on foreground, and a periodic background task. Android will not schedule that task more often than every 15 minutes and defers it on a dozing phone. Closing the gap needs a one-off expedited job fired from the tap, which needs a native module with `HeadlessJsTaskService`. §8.1 has what the delay costs: until the tap lands, the server believes it did not happen, and a reminder can scold the user for something already done. |
 | **The notification never gains the server's sentence** | It says "Water recorded" at tap time and stays that way; the real number only appears on the app's screen. Rewriting it after a drain means posting from JS, which means `expo-notifications` — and that brings startup `ContentProvider`s onto the path being measured. Worth doing when push reminders arrive, since that dependency is coming anyway. |
-| **The app is a diagnostic tool with an app hidden inside it** | Opening it shows startup medians, `attachBaseContext`, `ContentProvider` costs — and nothing about the user's day. The stopwatch has to move behind a button and a dashboard has to take its place: what is done today, what is left, how much. Every endpoint it needs already exists. |
-| **Writing a sticker is worse than it sounds** | The tag URLs live in `_private/pairing.md` on the laptop, so writing one means copying a URL out of a code editor, sending it to the phone through a notes app, and pasting it into NFC Tools. Five of the eight stickers are unwritten purely because of that friction. The app should list each habit's tag and URL ready to copy — `GET /v1/tags` and `POST /v1/tags` already serve it. |
-| **No screens beyond sync** | Manual entry, notification actions, the undo interface and a widget are all still to build. See [architecture.md](./architecture.md) §8. |
-| **The tap latency is unmeasured** | The instrument is built and both artifacts compile; the numbers need a physical phone, because the emulator has no NFC. Until then, which startup branch phase 2 uses (§8.2) is undecided — and note that the measurement currently *under*-reports the shared-process branch, since `expo-notifications` and `WorkManager` are not installed and both add startup `ContentProvider`s. |
-| **Undo has no UI** | Both halves work — `GET /v1/events` lists the day and `EventQueue.undo` handles the offline cases — but nothing renders it. That is app work, waiting on phase 2. |
+| **The tag origin and the cleartext exception are the same value** | `plugins/withTapHarness.js` derives the HTTP-in-the-clear exception from `NFC_TAGS_TAP_ORIGIN`, which is the origin on the *chip*. They coincide today. The day the chip carries a domain and the server is still a laptop on `http`, the exception disappears and a release build silently stops reaching the server — the exact failure the README already documents an afternoon lost to. Separate them before adopting a domain. |
+| **One intent filter, one origin** | The filter is baked into the manifest at `prebuild`, and Android matches it as a string. Stickers written with one origin stop reaching the app the moment a build declares another, so a migration to a domain has to emit both. |
 | **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Streaks now count periods, so the numbers are right, but a heatmap drawn cell-per-day will still look sparse. Decide the rendering at the client. |
 | **Snooze not built** | `POST /v1/windows/:id/snooze` is designed but needs a `snoozed_until` column and a check in the reminder engine. `skip` covers the escape hatch; snooze is the softer version of it. |
 | **The seed still only creates accounts** | `seedProfile` always mints a new user, so it cannot add to an existing one. That no longer matters for habits, which `POST /v1/habits` covers, but importing a whole profile into a live account is still not a thing. |
@@ -213,23 +236,25 @@ These are load-bearing. Change them deliberately, not by accident.
 
 In the order that maximises what the user can actually feel:
 
-1. **Measure the tap on hardware.** The instrument exists; the reading does not,
-   and it cannot be taken anywhere else — the emulator has no NFC. It decides
-   which startup branch the rest of the phase is built on
-   ([architecture.md](./architecture.md) §8.2), so everything below it waits.
-   Protocol in [apps/mobile/README.md](../apps/mobile/README.md).
-
-2. **Decide what the chip carries.** Now that a tap can be logged by the app, the
+1. **Decide what the chip carries, then write the remaining stickers.** The
    two-tap confirmation on a web URL is the biggest thing standing between the
-   design and what it promised. Rewriting the water sticker with an AAR or a
-   custom scheme settles it in one experiment — and settles whether the other
-   seven get written at all in their current form.
+   design and what it promised, and the host on the chip is the one decision here
+   that is expensive to undo. Two things follow from it and neither is hard:
+   the plugin should emit an intent filter per origin, so adopting a domain does
+   not orphan the stickers already written; and the cleartext exception it derives
+   must stop being derived from the *tag* origin, or the day the chip says `https`
+   and the server still says `http`, a release build stops reaching the server in
+   silence.
 
-3. **Then the rest of the Android app.** The transport, the queue and the
-   ingestion are done; what remains is `WorkManager` to call `drain()` without the
-   app being opened, notifications with action buttons, tag writing, dashboard,
-   manual entry, the undo interface and a widget. §8 fixes the seam and §8.1 the
-   drain triggers.
+2. **Write a sticker from the app.** Copying a URL is one record; the AAR has to
+   be the second, in that order, and getting it wrong fails silently. A button
+   that writes both and verifies by reading back removes NFC Tools from the loop —
+   `react-native-nfc-manager`, one native dependency, and the friction that left
+   five of eight stickers unwritten disappears entirely.
+
+3. **The rest of the app.** Notification action buttons, a widget, editing a goal
+   from the phone, and the expedited drain that needs `HeadlessJsTaskService`.
+   §8 fixes the seam and §8.1 the drain triggers.
 4. **Deliver the weekly summary.** The verdict is built, and so is the push
    transport; what is missing is the job that decides a week has closed and
    sends it. A digest nobody receives is not a signal.
