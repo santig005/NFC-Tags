@@ -7,7 +7,7 @@
  */
 
 import type { Habit, HabitWindow, Progress } from '@nfc-tags/core';
-import type { ProgressPayload } from '@nfc-tags/schemas';
+import type { ProgressPayload, TodayWindow } from '@nfc-tags/schemas';
 import type { HabitRow, WindowRow } from '../db/schema.js';
 
 export function toCoreHabit(row: HabitRow): Habit {
@@ -40,6 +40,23 @@ export function toCoreWindow(row: WindowRow): HabitWindow {
     status: row.status,
     satisfied_at: row.satisfiedAt,
     reminders_sent: row.remindersSent,
+  };
+}
+
+/**
+ * A window as a client draws it. `reminders_sent` and the ids around it stay
+ * server-side: nothing on a screen is a function of how often someone was
+ * nagged.
+ */
+export function toWindowPayload(row: WindowRow): TodayWindow {
+  return {
+    id: row.id,
+    index: row.idx,
+    opens_at: new Date(row.opensAt).toISOString(),
+    due_at: new Date(row.dueAt).toISOString(),
+    expected_value: row.expectedValue,
+    filled_value: row.filledValue,
+    status: row.status,
   };
 }
 

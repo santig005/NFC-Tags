@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { LogEventResponse } from '@nfc-tags/schemas';
+import type { LogEventResponse, TodayWindow } from '@nfc-tags/schemas';
 import { at, createHarness, nextClientEventId } from './helpers.js';
 
 async function body(response: Response): Promise<LogEventResponse> {
@@ -356,5 +356,28 @@ describe('GET /v1/today', () => {
     expect(today.timezone).toBe('America/Bogota');
     expect(today.habits.map((entry) => entry.habit.key)).toEqual(['hydration', 'wind-down']);
     expect(today.habits[0]?.current_window_id).not.toBeNull();
+  });
+
+  it('carries the shape of the day, not only its totals', async () => {
+    const harness = createHarness({ now: at('13:00') });
+    await harness.post('/v1/events', {
+      client_event_id: nextClientEventId(),
+      habit_key: 'hydration',
+      source: 'manual',
+    });
+
+    const today = (await (await harness.request('/v1/today')).json()) as {
+      habits: { habit: { key: string }; windows: TodayWindow[] }[];
+    };
+    const hydration = today.habits.find((entry) => entry.habit.key === 'hydration');
+
+    expect(hydration?.windows).toHaveLength(5);
+    expect(hydration?.windows.map((window) => window.index)).toEqual([0, 1, 2, 3, 4]);
+
+    // One serving at 13:00 satisfies the first window, and the client can see
+    // which one — "1 of 5" alone cannot say the shortfall is behind you.
+    expect(hydration?.windows[0]).toMatchObject({ status: 'satisfied', filled_value: 500 });
+    expect(hydration?.windows[1]).toMatchObject({ status: 'pending', filled_value: 0 });
+    expect(hydration?.windows[0]?.due_at).toBe(new Date(at('09:36')).toISOString());
   });
 });

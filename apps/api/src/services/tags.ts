@@ -16,8 +16,8 @@
  * not an error.
  */
 
-import { and, eq } from 'drizzle-orm';
-import { habits, tagBindings, tags } from '../db/schema.js';
+import { and, eq, isNotNull, max } from 'drizzle-orm';
+import { events, habits, tagBindings, tags } from '../db/schema.js';
 import type { Db } from '../db/client.js';
 import type { UserRow } from '../db/schema.js';
 import { newId, newTagId } from '../ids.js';
@@ -28,6 +28,8 @@ export interface TagView {
   label: string | null;
   value_override: number | null;
   active: boolean;
+  /** ISO instant of the last entry this sticker produced, or `null` if none. */
+  last_event_at: string | null;
 }
 
 export interface BindTagInput {
@@ -41,6 +43,8 @@ export type TagOutcome =
   | { ok: false; error: 'unknown_habit' | 'unknown_tag' };
 
 export function listTags(db: Db, user: UserRow): TagView[] {
+  const lastSeen = lastEventPerTag(db, user);
+
   return db
     .select({ binding: tagBindings, tag: tags, habitKey: habits.key })
     .from(tagBindings)
@@ -49,13 +53,52 @@ export function listTags(db: Db, user: UserRow): TagView[] {
     .where(eq(tagBindings.userId, user.id))
     .orderBy(tagBindings.createdAt)
     .all()
-    .map((row) => ({
-      tag_id: row.binding.tagId,
-      habit_key: row.habitKey,
-      label: row.tag.label,
-      value_override: row.binding.valueOverride,
-      active: row.binding.active,
-    }));
+    .map((row) => {
+      const seen = lastSeen.get(row.binding.tagId);
+      return {
+        tag_id: row.binding.tagId,
+        habit_key: row.habitKey,
+        label: row.tag.label,
+        value_override: row.binding.valueOverride,
+        active: row.binding.active,
+        last_event_at: seen === undefined ? null : new Date(seen).toISOString(),
+      };
+    });
+}
+
+/**
+ * When each sticker last recorded something.
+ *
+ * Derived rather than stored, which is the point: "has this one been written
+ * yet?" is a question a checkbox answers by being trusted and a tap answers by
+ * being true. Voided entries still count — an accidental tap proves the sticker
+ * works just as well as a deliberate one, and this is a question about the
+ * hardware, not about the day.
+ */
+function lastEventPerTag(db: Db, user: UserRow): Map<string, number> {
+  const rows = db
+    .select({ tagId: events.tagId, lastAt: max(events.occurredAt) })
+    .from(events)
+    .where(and(eq(events.userId, user.id), isNotNull(events.tagId)))
+    .groupBy(events.tagId)
+    .all();
+
+  const seen = new Map<string, number>();
+  for (const row of rows) {
+    if (row.tagId !== null && row.lastAt !== null) seen.set(row.tagId, row.lastAt);
+  }
+  return seen;
+}
+
+/** The same answer for one sticker, for the replies that describe a single tag. */
+function lastEventFor(db: Db, user: UserRow, tagId: string): string | null {
+  const row = db
+    .select({ lastAt: max(events.occurredAt) })
+    .from(events)
+    .where(and(eq(events.userId, user.id), eq(events.tagId, tagId)))
+    .get();
+
+  return row?.lastAt == null ? null : new Date(row.lastAt).toISOString();
 }
 
 /** Mints a fresh opaque id and binds it in one step, ready to write. */
@@ -131,6 +174,9 @@ export function bindTag(
       label: input.label ?? null,
       value_override: input.value_override ?? null,
       active: true,
+      // A reassigned sticker keeps the taps it has already produced: the
+      // question is whether the chip works, not what it currently means.
+      last_event_at: lastEventFor(db, user, tagId),
     },
   };
 }
@@ -164,6 +210,7 @@ export function unbindTag(db: Db, user: UserRow, tagId: string): TagOutcome {
       label: existing.label,
       value_override: existing.binding.valueOverride,
       active: false,
+      last_event_at: lastEventFor(db, user, tagId),
     },
   };
 }

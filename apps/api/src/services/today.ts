@@ -4,7 +4,7 @@ import type { TodayResponse } from '@nfc-tags/schemas';
 import type { Db } from '../db/client.js';
 import { habits } from '../db/schema.js';
 import type { UserRow } from '../db/schema.js';
-import { toProgressPayload } from '../domain/mappers.js';
+import { toProgressPayload, toWindowPayload } from '../domain/mappers.js';
 import { describeHabit } from '../domain/state.js';
 import { ensureWindows } from './windows.js';
 
@@ -46,6 +46,9 @@ export function getToday(db: Db, user: UserRow, now: number): TodayResponse {
         message: state.message,
         current_window_id: current?.id ?? null,
         streak_days: state.streakDays,
+        // The day's shape, not just its totals: a client can only draw where a
+        // window sits and which one was missed if it is told.
+        windows: windowRows.map(toWindowPayload),
       };
     }),
   };

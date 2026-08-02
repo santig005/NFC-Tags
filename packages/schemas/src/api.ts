@@ -140,12 +140,33 @@ export const eventListResponseSchema = z.object({
   entries: z.array(eventEntrySchema),
 });
 
+/**
+ * One window as a client draws it.
+ *
+ * The counts in `progress` say how much of the plan happened; this says *when*,
+ * and which one was missed. That is the difference between a progress bar and a
+ * picture of the day — "3 of 5" cannot show that the shortfall was at noon and
+ * there are two chances left before eight.
+ */
+export const todayWindowSchema = z.object({
+  id: z.string(),
+  index: z.number().int().min(0),
+  opens_at: isoDateTimeSchema,
+  due_at: isoDateTimeSchema,
+  /** `null` on a check-off window: any positive value completes it. */
+  expected_value: z.number().nullable(),
+  filled_value: z.number(),
+  status: z.enum(['pending', 'satisfied', 'missed', 'skipped']),
+});
+
 export const todayHabitSchema = z.object({
   habit: habitSummarySchema,
   progress: progressSchema,
   message: z.string(),
   current_window_id: z.string().nullable(),
   streak_days: z.number().int().min(0),
+  /** In index order. Empty when the habit does not apply today. */
+  windows: z.array(todayWindowSchema).default([]),
 });
 
 export const todayResponseSchema = z.object({
@@ -216,6 +237,16 @@ export const tagViewSchema = z.object({
   value_override: z.number().nullable(),
   /** A retired binding is kept, so events already logged keep their provenance. */
   active: z.boolean(),
+  /**
+   * When this sticker last recorded anything, or `null` if it never has.
+   *
+   * This is how a client answers "which ones have I written yet?" without
+   * storing a flag that lies the moment it is ticked in advance. A tag that has
+   * never been tapped is unwritten, mis-written or unstuck — and all three want
+   * the same thing from the user. Tapping one after writing it is verification
+   * rather than trust, and it was a step worth taking anyway.
+   */
+  last_event_at: isoDateTimeSchema.nullable().default(null),
 });
 
 export const tagListResponseSchema = z.object({ tags: z.array(tagViewSchema) });
@@ -270,6 +301,8 @@ export type EventListQuery = z.infer<typeof eventListQuerySchema>;
 export type EventListResponse = z.infer<typeof eventListResponseSchema>;
 export type ProgressPayload = z.infer<typeof progressSchema>;
 export type TodayResponse = z.infer<typeof todayResponseSchema>;
+export type TodayHabit = z.infer<typeof todayHabitSchema>;
+export type TodayWindow = z.infer<typeof todayWindowSchema>;
 export type RegisterDeviceRequest = z.infer<typeof registerDeviceRequestSchema>;
 export type BindTagRequest = z.infer<typeof bindTagRequestSchema>;
 export type UpdateHabitRequest = z.infer<typeof updateHabitRequestSchema>;

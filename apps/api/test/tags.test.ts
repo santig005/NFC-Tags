@@ -30,6 +30,41 @@ describe('GET /v1/tags', () => {
   });
 });
 
+describe('which stickers have been written', () => {
+  it('reports a tag nobody has ever tapped as never tapped', async () => {
+    const h = harness();
+    const body = (await (await h.request('/v1/tags')).json()) as TagListResponse;
+
+    expect(body.tags.every((tag) => tag.last_event_at === null)).toBe(true);
+  });
+
+  it('learns a sticker works from the sticker working', async () => {
+    const h = harness();
+    await tap(h, h.tagFor('hydration'));
+
+    const body = (await (await h.request('/v1/tags')).json()) as TagListResponse;
+    const hydration = body.tags.find((tag) => tag.habit_key === 'hydration');
+    const windDown = body.tags.find((tag) => tag.habit_key === 'wind-down');
+
+    expect(hydration?.last_event_at).toBe(new Date(at('08:00')).toISOString());
+    // Only the one that was tapped: this is per sticker, not per account.
+    expect(windDown?.last_event_at).toBeNull();
+  });
+
+  it('keeps the proof when the sticker is reassigned', async () => {
+    const h = harness();
+    const tagId = h.tagFor('hydration');
+    await tap(h, tagId);
+
+    const tag = await tagOf(await h.post(`/v1/tags/${tagId}/bind`, { habit_key: 'wind-down' }));
+
+    // The chip demonstrably works. What it currently means is a separate
+    // question, and rebinding is the one thing that must not require rewriting.
+    expect(tag.habit_key).toBe('wind-down');
+    expect(tag.last_event_at).toBe(new Date(at('08:00')).toISOString());
+  });
+});
+
 describe('POST /v1/tags', () => {
   it('mints an id that is ready to write and already works', async () => {
     const h = harness();

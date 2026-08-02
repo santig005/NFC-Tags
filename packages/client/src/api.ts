@@ -126,11 +126,25 @@ export class ApiClient {
     return this.request<TagListResponse>('GET', '/v1/tags');
   }
 
+  /** Mints an opaque id already bound to a habit, ready to write to a sticker. */
+  mintTag(body: {
+    habit_key: string;
+    label?: string;
+    value_override?: number;
+  }): Promise<{ tag: TagView }> {
+    return this.request<{ tag: TagView }>('POST', '/v1/tags', body);
+  }
+
   bindTag(
     tagId: string,
     body: { habit_key: string; label?: string; value_override?: number },
   ): Promise<{ tag: TagView }> {
     return this.request<{ tag: TagView }>('POST', `/v1/tags/${encodeURIComponent(tagId)}/bind`, body);
+  }
+
+  /** Retires a binding. The tag keeps its name on everything already recorded. */
+  unbindTag(tagId: string): Promise<{ tag: TagView }> {
+    return this.request<{ tag: TagView }>('DELETE', `/v1/tags/${encodeURIComponent(tagId)}/bind`);
   }
 
   /** Where the OS push token lands, after the app first asks permission. */
