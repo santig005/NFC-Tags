@@ -38,16 +38,17 @@ export interface LabelSink {
 /**
  * The part of the server's tag view this cares about.
  *
- * Structural rather than imported: `@nfc-tags/schemas` is not a dependency of
- * this app and declaring one for a single shape would be a package to keep in
- * step forever. `ApiClient` already returns the real type, and a narrower
- * parameter accepts it.
+ * Narrower than the contract on purpose: naming a habit needs three fields, and
+ * a function that asks for exactly those is one a test can call without
+ * constructing a whole `TagView`. The screens do import the real type — the
+ * dashboard renders shapes too nested to restate honestly — so `@nfc-tags/schemas`
+ * is now a declared dependency of this app rather than something it structurally
+ * imitates.
  */
 export interface TagRow {
   tag_id: string;
   habit_key: string | null;
   label: string | null;
-  value_override: number | null;
   active: boolean;
 }
 

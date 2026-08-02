@@ -1,6 +1,32 @@
 # `apps/mobile` — the instant tap
 
-Two things live here, and they are deliberately separate.
+Three things live here, and they are deliberately separate.
+
+**The app**, which is what a person opens. Three tabs — Today, Stickers,
+Settings — plus a habit's own screen stacked over the first. No navigation
+library: `react-navigation` brings two native dependencies, and every one of
+those costs a `prebuild`, a Gradle build, and another startup `ContentProvider`
+on the path the tap is measured against. For five destinations a discriminated
+union in `useState` is the whole feature.
+
+| Screen | What it is for |
+|---|---|
+| Today | The day at a glance, ordered by what needs attention. One press logs an entry with the amount already filled in |
+| A habit | Its day drawn as windows, the entries behind it, and an × on each one. This is where undo finally has a surface |
+| Stickers | Each tag's id and the URL to write on it, ready to copy, and whether it has ever been tapped |
+| Settings | Server, token, tag origin — and Diagnostics, where the stopwatch now lives |
+
+The day is drawn as a **strip** rather than a bar, because that is the shape the
+engine has always had: a habit is a handful of concrete opportunities laid out in
+time, and the useful questions are which one was missed and how much day is left.
+Windows are positioned by the server's own instants, so a habit type the
+component has never heard of still renders — a deadline is one long window near
+the end of its day, a weekly quota is a week with sessions where they happened.
+
+The last `/v1/today` is cached in the app's database and shown with the time it
+arrived. The server is a laptop on the same Wi-Fi, so "unreachable" is this app's
+normal state rather than its failure mode, and logging keeps working throughout
+because logging goes through the queue rather than the network.
 
 **The tap path**, which is real: `TapActivity` captures a tap into a spool file,
 and JS ingests it into a SQLite queue and sends it. Nothing about a tap touches
@@ -23,10 +49,12 @@ a laptop on DHCP and a token is a secret. Both survive reinstalling the APK.
 > config permitting cleartext for the tap host alone, and only when
 > `NFC_TAGS_TAP_ORIGIN` is `http`. An `https` origin gets no exception at all.
 
-**The stopwatch**, which stays until the tap has been measured on hardware. It
-exists to answer one question that nothing but a physical phone can answer, and
-the answer decides how the rest of phase 2 is built. Everything below is about
-that.
+**The stopwatch**, which has answered its question — 109 ms perceived on a Pixel
+9a — and stays because the question comes back every time the startup path
+changes. It now lives in *Settings → Diagnostics* rather than on the front page:
+medians and `attachBaseContext` are the right thing to show an engineer holding a
+phone against a sticker and the wrong thing to show someone who opened the app to
+find out about their day. Everything below is about that.
 
 > **A sticker carrying an `http://` URL will always cost two taps.** Confirmed on
 > a Pixel 9a: `NfcDispatcher` logs `matched Web link - prompting user` and shows a

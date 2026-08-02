@@ -11,6 +11,7 @@ import type { SqlDatabase } from './sql';
 
 export const QUEUE_TABLE = 'queue';
 export const SETTINGS_TABLE = 'settings';
+export const CACHE_TABLE = 'cache';
 
 /**
  * Ordered and append-only. Each entry runs once, on a database whose
@@ -39,6 +40,15 @@ const MIGRATIONS: string[] = [
   `CREATE TABLE IF NOT EXISTS ${SETTINGS_TABLE} (
      key   TEXT PRIMARY KEY NOT NULL,
      value TEXT NOT NULL
+   );`,
+
+  // The last answer the server gave, so opening the app with the server
+  // unreachable shows the day as of a stated moment rather than nothing at all.
+  // Deliberately not the source of truth: it is stamped and displayed as stale.
+  `CREATE TABLE IF NOT EXISTS ${CACHE_TABLE} (
+     key        TEXT PRIMARY KEY NOT NULL,
+     value      TEXT    NOT NULL,
+     fetched_at INTEGER NOT NULL
    );`,
 ];
 

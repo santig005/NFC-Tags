@@ -1,0 +1,338 @@
+/**
+ * The first thing the app shows, and the only screen that has to work in two
+ * seconds without being read.
+ *
+ * Three decisions carry it. The headline is a sentence about the day rather
+ * than a number about a habit. The cards are ordered by what needs attention,
+ * so scanning downwards is the same as descending priority and what is finished
+ * shrinks to a line. And every open card carries its own action with the amount
+ * already filled in, because a dashboard you can only read is a report.
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { TodayHabit } from '@nfc-tags/schemas';
+import { DayStrip } from '../components/DayStrip';
+import { clockOf, summariseDay, untilLabel } from '../day';
+import type { DayEntry, HabitState } from '../day';
+import { loadToday, logManual } from '../dashboard';
+import type { Fetched } from '../dashboard';
+import { colour, space, tabular } from '../theme';
+
+export function TodayScreen({ onOpenHabit }: { onOpenHabit: (habitKey: string) => void }) {
+  const [state, setState] = useState<Fetched<Awaited<ReturnType<typeof loadToday>>['value']>>({
+    value: null,
+    fetchedAt: null,
+    stale: false,
+  });
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      setState(await loadToday());
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const log = useCallback(
+    async (entry: TodayHabit) => {
+      setBusy(entry.habit.key);
+      try {
+        const outcome = await logManual(entry.habit.key);
+        // The server's own sentence when it answered, and an honest "queued"
+        // when it did not. Neither is a failure worth an alert.
+        setFlash(outcome.error ?? outcome.message ?? `${entry.habit.name} recorded — not sent yet`);
+        await refresh();
+      } finally {
+        setBusy(null);
+      }
+    },
+    [refresh],
+  );
+
+  const now = Date.now();
+  const day = summariseDay(state.value, now);
+
+  return (
+    <ScrollView
+      contentContainerStyle={styles.content}
+      refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
+    >
+      <Headline
+        date={state.value?.local_date ?? null}
+        day={day}
+        now={now}
+        fetched={state}
+      />
+
+      {day.entries.length === 0 && !loading ? (
+        <Text style={styles.empty}>
+          {state.error ?? 'No habits yet. Create one on the server and pull to refresh.'}
+        </Text>
+      ) : null}
+
+      {flash ? <Text style={styles.flash}>{flash}</Text> : null}
+
+      {day.entries
+        .filter((row) => row.state !== 'done' && row.state !== 'none')
+        .map((row) => (
+          <OpenCard
+            key={row.entry.habit.key}
+            row={row}
+            now={now}
+            busy={busy === row.entry.habit.key}
+            onLog={() => void log(row.entry)}
+            onOpen={() => onOpenHabit(row.entry.habit.key)}
+          />
+        ))}
+
+      <Settled rows={day.entries.filter((row) => row.state === 'done')} onOpen={onOpenHabit} />
+      <NotToday rows={day.entries.filter((row) => row.state === 'none')} />
+    </ScrollView>
+  );
+}
+
+function Headline({
+  date,
+  day,
+  now,
+  fetched,
+}: {
+  date: string | null;
+  day: ReturnType<typeof summariseDay>;
+  now: number;
+  fetched: Fetched<unknown>;
+}) {
+  return (
+    <View style={styles.headlineBlock}>
+      <Text style={styles.kicker}>{date ? longDate(date) : ' '}</Text>
+      <Text style={styles.headline}>
+        {day.done}
+        <Text style={styles.headlineQuiet}> of {day.applicable} done</Text>
+      </Text>
+
+      <Text style={styles.subline}>
+        {day.behind > 0 ? <Text style={styles.sublineHot}>{day.behind} behind</Text> : null}
+        {day.behind > 0 && day.nextDueAt !== null ? ' · ' : ''}
+        {day.nextDueAt === null ? null : `next closes ${clockOf(day.nextDueAt)}`}
+        {day.behind === 0 && day.nextDueAt === null && day.applicable > 0 ? 'nothing left today' : ''}
+      </Text>
+
+      <View style={styles.ribbon}>
+        {day.entries
+          .filter((row) => row.state !== 'none')
+          .map((row) => (
+            <View
+              key={row.entry.habit.key}
+              style={[styles.tick, { backgroundColor: tickColour(row.state) }]}
+            />
+          ))}
+      </View>
+
+      {fetched.stale ? (
+        <Text style={styles.stale}>
+          Server unreachable — showing {fetched.fetchedAt === null ? 'a copy' : clockOf(fetched.fetchedAt)}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+function OpenCard({
+  row,
+  now,
+  busy,
+  onLog,
+  onOpen,
+}: {
+  row: DayEntry;
+  now: number;
+  busy: boolean;
+  onLog: () => void;
+  onOpen: () => void;
+}) {
+  const { entry, state } = row;
+  const attention = state === 'behind' || state === 'missed';
+
+  return (
+    <Pressable style={[styles.card, attention ? styles.cardAttention : null]} onPress={onOpen}>
+      <View style={styles.cardTop}>
+        {entry.habit.icon ? <Text style={styles.glyph}>{entry.habit.icon}</Text> : null}
+        <Text style={styles.name}>{entry.habit.name}</Text>
+        {entry.streak_days > 0 ? <Text style={styles.streak}>🔥 {entry.streak_days}</Text> : null}
+      </View>
+
+      {/* The server's sentence, verbatim. The app adds a colour and nothing else. */}
+      <Text style={[styles.message, messageStyle(state)]}>{entry.message}</Text>
+
+      <DayStrip windows={entry.windows} now={now} />
+
+      <View style={styles.actions}>
+        <Text style={styles.until}>
+          {entry.progress.next_due_at === null
+            ? ' '
+            : untilLabel(Date.parse(entry.progress.next_due_at), now)}
+        </Text>
+        <Pressable
+          style={[styles.pill, busy ? styles.pillBusy : null]}
+          disabled={busy}
+          onPress={onLog}
+        >
+          <Text style={styles.pillText}>{busy ? '…' : logLabel(entry)}</Text>
+        </Pressable>
+      </View>
+    </Pressable>
+  );
+}
+
+function Settled({ rows, onOpen }: { rows: DayEntry[]; onOpen: (key: string) => void }) {
+  if (rows.length === 0) return null;
+
+  return (
+    <View style={styles.group}>
+      <Text style={styles.groupTitle}>Done today</Text>
+      {rows.map((row) => (
+        <Pressable
+          key={row.entry.habit.key}
+          style={[styles.card, styles.cardQuiet]}
+          onPress={() => onOpen(row.entry.habit.key)}
+        >
+          <View style={styles.cardTop}>
+            {row.entry.habit.icon ? <Text style={styles.glyph}>{row.entry.habit.icon}</Text> : null}
+            <Text style={styles.nameQuiet}>{row.entry.habit.name}</Text>
+            {row.entry.streak_days > 0 ? (
+              <Text style={styles.streak}>🔥 {row.entry.streak_days}</Text>
+            ) : null}
+          </View>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+function NotToday({ rows }: { rows: DayEntry[] }) {
+  if (rows.length === 0) return null;
+
+  return (
+    <Text style={styles.notToday}>
+      Not today: {rows.map((row) => row.entry.habit.name).join(', ')}
+    </Text>
+  );
+}
+
+/** The action says what it will record, so pressing it is never a guess. */
+function logLabel(entry: TodayHabit): string {
+  const step = stepOf(entry);
+  if (step === null) return 'Log it';
+  return `+ ${formatQuantity(step, entry.progress.unit)}`;
+}
+
+/**
+ * What one press is worth: the amount a single window still expects. It comes
+ * from the windows rather than from a habit field the dashboard is not given,
+ * which also makes it right for a habit whose portions are not uniform.
+ */
+function stepOf(entry: TodayHabit): number | null {
+  const pending = entry.windows.find((window) => window.status === 'pending');
+  if (!pending || pending.expected_value === null) return null;
+  return Math.round((pending.expected_value - pending.filled_value) * 1e6) / 1e6;
+}
+
+function formatQuantity(value: number, unit: string | null): string {
+  if (unit === 'ml' && value >= 1000) return `${trim(value / 1000)} L`;
+  return unit ? `${trim(value)} ${unit}` : trim(value);
+}
+
+function trim(value: number): string {
+  return String(Math.round(value * 100) / 100);
+}
+
+function longDate(localDate: string): string {
+  const [year, month, day] = localDate.split('-').map(Number);
+  if (!year || !month || !day) return localDate;
+  // Constructed as a local date rather than parsed as an instant, so it cannot
+  // land on the previous day in a negative offset.
+  return new Date(year, month - 1, day).toLocaleDateString(undefined, {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  });
+}
+
+function tickColour(state: HabitState): string {
+  if (state === 'done') return colour.done;
+  if (state === 'behind') return colour.behind;
+  if (state === 'missed') return colour.missed;
+  return colour.line;
+}
+
+function messageStyle(state: HabitState) {
+  if (state === 'behind') return { color: colour.behind };
+  if (state === 'missed') return { color: colour.missed };
+  return { color: colour.text };
+}
+
+const styles = StyleSheet.create({
+  content: { padding: space.lg, paddingTop: space.xl, gap: space.md, paddingBottom: space.xl },
+
+  headlineBlock: { gap: space.xs },
+  kicker: { color: colour.muted, fontSize: 12 },
+  headline: { color: colour.text, fontSize: 30, fontWeight: '600', letterSpacing: -0.5 },
+  headlineQuiet: { color: colour.dim, fontSize: 30, fontWeight: '400' },
+  subline: { color: colour.muted, fontSize: 13 },
+  sublineHot: { color: colour.behind, fontWeight: '600' },
+  ribbon: { flexDirection: 'row', gap: 3, marginTop: space.xs },
+  tick: { flex: 1, height: 4, borderRadius: 2 },
+  stale: { color: colour.dim, fontSize: 11, marginTop: space.xs },
+
+  empty: { color: colour.muted, fontSize: 14, lineHeight: 20 },
+  flash: { color: colour.done, fontSize: 13, lineHeight: 18 },
+
+  card: {
+    backgroundColor: colour.card,
+    borderRadius: 13,
+    padding: 13,
+    gap: 9,
+    borderWidth: 1,
+    borderColor: colour.line,
+  },
+  cardAttention: { backgroundColor: colour.cardAttention, borderColor: colour.lineAttention },
+  cardQuiet: { backgroundColor: colour.cardQuiet, paddingVertical: 11, gap: 0 },
+
+  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  glyph: { fontSize: 17 },
+  name: { color: colour.text, fontSize: 15, fontWeight: '600', flex: 1 },
+  nameQuiet: { color: colour.muted, fontSize: 14, fontWeight: '500', flex: 1 },
+  streak: { color: colour.dim, fontSize: 11, ...tabular },
+  message: { fontSize: 13 },
+
+  actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  until: { color: colour.dim, fontSize: 11, ...tabular },
+  pill: {
+    borderWidth: 1,
+    borderColor: '#33414f',
+    backgroundColor: '#1b2430',
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+  },
+  pillBusy: { opacity: 0.5 },
+  pillText: { color: colour.accent, fontSize: 12.5, fontWeight: '600' },
+
+  group: { gap: space.sm, marginTop: space.sm },
+  groupTitle: {
+    color: colour.dim,
+    fontSize: 10.5,
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+  },
+  notToday: { color: colour.dim, fontSize: 11.5, marginTop: space.xs },
+});

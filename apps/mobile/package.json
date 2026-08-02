@@ -9,15 +9,17 @@
     "start": "pnpm --filter @nfc-tags/client build && expo start --dev-client",
     "prebuild": "expo prebuild --platform android",
     "android": "pnpm --filter @nfc-tags/client build && expo run:android",
-    "typecheck": "pnpm --filter @nfc-tags/client build && tsc --noEmit",
+    "typecheck": "pnpm --filter @nfc-tags/client... build && tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "bundle:check": "pnpm --filter @nfc-tags/client build && expo export --platform android --output-dir .expo/bundle-check"
   },
   "dependencies": {
     "@nfc-tags/client": "workspace:*",
+    "@nfc-tags/schemas": "workspace:*",
     "expo": "~57.0.9",
     "expo-background-task": "~57.0.7",
+    "expo-clipboard": "^57.0.1",
     "expo-dev-client": "~57.0.10",
     "expo-file-system": "~57.0.1",
     "expo-sqlite": "~57.0.1",

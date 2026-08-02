@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import type { TagView } from '@nfc-tags/schemas';
 import { labelsFrom, refreshLabels } from './labels';
-import type { LabelSink, TagRow } from './labels';
+import type { LabelSink } from './labels';
 
-const tag = (over: Partial<TagRow> = {}): TagRow => ({
+// The contract's own shape, so a field added to it shows up here rather than in
+// a fake that quietly drifted away from what the server sends.
+const tag = (over: Partial<TagView> = {}): TagView => ({
   tag_id: 'abc',
   habit_key: 'hydration',
   label: null,
   value_override: null,
   active: true,
+  last_event_at: null,
   ...over,
 });
 
