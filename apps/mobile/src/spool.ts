@@ -12,6 +12,8 @@
 
 import { Directory, File, Paths } from 'expo-file-system';
 import type { SpoolSource } from './ingest';
+import { LABELS_FILE } from './labels';
+import type { LabelSink } from './labels';
 import type { MetricRecord } from './marks';
 
 /** Must match `TapSpool.DIRECTORY` and `TapMetrics.DIRECTORY`. */
@@ -59,6 +61,29 @@ export async function readSamples(): Promise<SampleRead> {
  */
 export function pendingSpoolCount(): number {
   return jsonFilesIn(SPOOL_DIRECTORY).length;
+}
+
+/**
+ * Where the label cache is written, so the tap can name a sticker.
+ *
+ * Temporary file then rename, the same contract the Kotlin honours writing the
+ * spool — in the opposite direction. Kotlin reads this on the critical path of a
+ * tap and must never see half an object.
+ */
+export function labelSink(): LabelSink {
+  return {
+    async write(contents: string) {
+      const temporary = new File(Paths.document, `${LABELS_FILE}.tmp`);
+      if (temporary.exists) temporary.delete();
+
+      temporary.create();
+      temporary.write(contents);
+
+      const target = new File(Paths.document, LABELS_FILE);
+      if (target.exists) target.delete();
+      temporary.move(target);
+    },
+  };
 }
 
 /** The spool as the ingestion sees it: list, read, remove. */

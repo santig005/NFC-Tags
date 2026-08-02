@@ -2,7 +2,7 @@
 
 **Updated:** 2026-08-02
 **Branch:** `main`. Everything below is merged.
-**Tests:** 478 passing — core 181, schemas 38, client 40, api 176, mobile 43.
+**Tests:** 485 passing — core 181, schemas 38, client 40, api 176, mobile 50.
 `pnpm typecheck` and `pnpm build` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do,
@@ -103,6 +103,21 @@ became a queue row, reached the server, and came back as the server's own
 sentence — *"1.5 L of 2.5 L · on track"* — displayed verbatim. The queue and the
 settings survive reinstalling the APK.
 
+**The tap confirms itself locally.** `TapFeedback` vibrates and posts a
+notification the system owns, replacing a toast that the tap process was the
+wrong owner for — it calls `finish()` immediately and was exactly the candidate
+to be reaped before the system called back to draw it. The notification names the
+habit, not "Recorded", because `TapLabels` reads a cache of `tag id → label` that
+JS refreshes after every sync. That cache is the spool's mirror image: JS writes,
+Kotlin reads, atomic rename, no database on the tap's critical path. Being stale
+is cosmetic by construction — a tap sends the tag id, never a label or an amount,
+so the server resolves what it means when it applies it.
+
+**Sending no longer needs the app opened.** `expo-background-task` is
+`WorkManager` underneath, so stage one of §8.1 costs no native code. Android's
+floor is 15 minutes and it treats that as a suggestion, which is the honest shape
+of the promise: the buzz is immediate, the server finding out is eventual.
+
 **The stopwatch stays** until the tap is measured on hardware.
 `InstrumentedApplication` marks the startup stages, `TapActivity` marks its own
 work, and the screen reads the samples back. See
@@ -172,7 +187,8 @@ These are load-bearing. Change them deliberately, not by accident.
 | **No push receipts** | Expo reports some delivery failures only via `getReceipts`, ~15 min later. That needs a ticket id stored per reminder and a second job. Without it, tokens revoked in that particular way are never cleared. |
 | **Landing has one account per browser** | Pairing swaps a device token for a cookie, which is right for phase 1 and one person. Shared tags (§1.9) need a way to pick which account a tap belongs to. |
 | **A URL on the chip costs two taps, permanently** | Confirmed on hardware. Android's `NfcDispatcher` logs `matched Web link - prompting user` and shows a confirmation, *even with our app installed and matching the URI exactly* — every browser also declares `NDEF_DISCOVERED` for `http`, so the app is never the only match. One tap requires a chip that does not carry a web URL (an AAR, a custom scheme, a custom MIME type), which means the stickers have to be rewritten and the app, not the browser, has to be what logs. See [research.md](./research.md) §3. **Do not write the remaining stickers until this is decided.** |
-| **The app sends, but only when opened** | Ingestion and the queue are built and tested; the drain triggers are still stage one — on mount and on foreground. The periodic `WorkManager` job and the per-tap `HeadlessJsTaskService` are not there, so a tap that is never followed by opening the app sits in the queue. §8.1 has what that costs. |
+| **A tap can take 15 minutes to reach the server** | Stage one is done — on mount, on foreground, and a periodic background task. Android will not schedule that task more often than every 15 minutes and defers it on a dozing phone. Closing the gap needs a one-off expedited job fired from the tap, which needs a native module with `HeadlessJsTaskService`. §8.1 has what the delay costs: until the tap lands, the server believes it did not happen, and a reminder can scold the user for something already done. |
+| **The notification never gains the server's sentence** | It says "Water recorded" at tap time and stays that way; the real number only appears on the app's screen. Rewriting it after a drain means posting from JS, which means `expo-notifications` — and that brings startup `ContentProvider`s onto the path being measured. Worth doing when push reminders arrive, since that dependency is coming anyway. |
 | **No screens beyond sync** | Dashboard, manual entry, tag writing, notification actions, the undo interface and a widget are all still to build. See [architecture.md](./architecture.md) §8. |
 | **The tap latency is unmeasured** | The instrument is built and both artifacts compile; the numbers need a physical phone, because the emulator has no NFC. Until then, which startup branch phase 2 uses (§8.2) is undecided — and note that the measurement currently *under*-reports the shared-process branch, since `expo-notifications` and `WorkManager` are not installed and both add startup `ContentProvider`s. |
 | **Undo has no UI** | Both halves work — `GET /v1/events` lists the day and `EventQueue.undo` handles the offline cases — but nothing renders it. That is app work, waiting on phase 2. |

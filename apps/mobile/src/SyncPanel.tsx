@@ -17,6 +17,8 @@ import { database, syncNow } from './sync';
 import type { SyncOutcome } from './sync';
 import { readSettings, writeSettings } from './settings';
 import type { Settings } from './settings';
+import { ensureBackgroundSync } from './background';
+import { ensureNotificationPermission } from './permissions';
 
 type Phase = 'loading' | 'setup' | 'ready';
 
@@ -52,6 +54,11 @@ export function SyncPanel({ onChanged }: { onChanged?: () => void }) {
   }, [onChanged, pending]);
 
   const load = useCallback(async () => {
+    // Both are best-effort and neither gates the app: a refused notification
+    // costs the confirmation, and a refused background job costs promptness.
+    void ensureNotificationPermission();
+    void ensureBackgroundSync();
+
     const existing = await readSettings(await database());
     if (existing) {
       setBaseUrl(existing.baseUrl);

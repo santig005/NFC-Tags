@@ -78,6 +78,25 @@ Verified facts:
 
 > The ideal tap **does exist**, but only via Shortcuts (iOS) or an intent-filtered app (Android). Never via a plain URL written to the tag — that path always shows the confirmation popup, on both platforms.
 
+### What the two platforms can actually promise
+
+Decided 2026-08-02, after confirming the Android behaviour on hardware and reading Apple's own limits. **Both platforms are supported, and the difference is documented rather than hidden** — a promise kept on one platform and quietly broken on the other is worse than two honest promises.
+
+| | Android | iOS |
+|---|---|---|
+| Taps to log | **One.** Tag → app, no prompt | **Two.** Tag → system notification → tap it |
+| How | `NDEF_DISCOVERED` intent filter + an AAR as the last record | Background tag reading delivers a universal link to the app |
+| Whose limit | — | Apple's, deliberately: user interaction is required before any app is brought forward |
+
+The iOS second tap is not something better engineering removes. Apple requires the notification tap for privacy, so the design target there is to make it the *only* interaction — no app launch, no screen, no confirmation dialog of our own.
+
+**This is what the chip has to carry, and it settles the format.** iOS background reading accepts a universal link, which means an `https` URL on a domain with an associated-domain entitlement. A custom scheme is dead on arrival there. So the tag carries a URL on a **domain we control** — never a server address:
+
+- The app never fetches that URL. It reads the id out of the path and posts to whatever server its settings name, so the host in the chip is an *identity*, not an *address*.
+- Android matches the intent filter by string comparison and never resolves DNS, so the domain does not even have to exist for the app path to work.
+- Which means the backend can move host, provider or continent and **no sticker is ever rewritten**. Putting a deployment's address on a chip is the one decision here that would be expensive to undo.
+- And a phone with no app installed still gets a real web page, which is the only onboarding a sticker can offer a stranger.
+
 ---
 
 ## 4. Prior art, and why it isn't enough

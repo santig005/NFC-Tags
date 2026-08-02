@@ -5,7 +5,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
-import android.widget.Toast
 import java.util.UUID
 
 /**
@@ -65,10 +64,11 @@ class TapActivity : Activity() {
       }
     }
 
-    // Local, generic and immediate. The server's own sentence arrives later, when
-    // the drain answers — nothing here waits for it.
-    Toast.makeText(this, if (failure == null) TOAST_RECORDED else TOAST_FAILED, Toast.LENGTH_SHORT)
-      .show()
+    // Local and immediate. The name comes from a cache JS keeps up to date, so
+    // this can say "Water" rather than "Recorded" without asking anyone — and
+    // falls back to the generic wording when there is no cache yet. The server's
+    // own sentence arrives later, when the drain answers; nothing here waits.
+    TapFeedback.confirm(this, TapLabels.labelFor(this, tagId), failure)
     val toastRequestedAt = StartupMarks.nowMs()
 
     finish()
@@ -106,7 +106,5 @@ class TapActivity : Activity() {
   private companion object {
     const val TAG = "TapActivity"
     const val PATH_PREFIX = "/t/"
-    const val TOAST_RECORDED = "Tap recorded"
-    const val TOAST_FAILED = "Tap not recorded"
   }
 }

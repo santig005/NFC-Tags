@@ -22,7 +22,8 @@ import { ingestSpool } from './ingest';
 import type { IngestResult } from './ingest';
 import { readSettings } from './settings';
 import type { Settings } from './settings';
-import { spoolSource } from './spool';
+import { refreshLabels } from './labels';
+import { labelSink, spoolSource } from './spool';
 
 const DATABASE = 'nfc-tags.db';
 
@@ -60,6 +61,8 @@ export interface SyncOutcome {
   remaining: number;
   /** The server's own sentences, ready to display verbatim. */
   messages: string[];
+  /** How many stickers the tap can now name. Absent when the refresh failed. */
+  labelled?: number;
   /** Set when the run could not even start. Never thrown: offline is normal. */
   error?: string;
   /**
@@ -98,9 +101,15 @@ export async function syncNow(): Promise<SyncOutcome> {
     };
   }
 
-  const queue = buildQueue(settings, storage);
+  const api = buildApi(settings);
+  const queue = buildQueue(api, storage);
   const result = await queue.drain();
   await queue.prune(PRUNE_AFTER_MS);
+
+  // After the drain, not before: delivering taps is what this is for, and a tag
+  // list is never worth delaying one for. It cannot throw, so it cannot cost the
+  // drain anything either.
+  const labelled = await refreshLabels(api, labelSink());
 
   return {
     ingest,
@@ -108,6 +117,7 @@ export async function syncNow(): Promise<SyncOutcome> {
     rejected: result.rejected,
     remaining: result.remaining,
     messages: result.responses.map((response) => response.message),
+    ...(labelled === null ? {} : { labelled }),
     ...(await stallReason(storage, result.sent)),
   };
 }
@@ -126,13 +136,15 @@ async function stallReason(
   return stuck?.last_error ? { stalledBecause: stuck.last_error } : {};
 }
 
-export function buildQueue(settings: Settings, storage: SqliteQueueStorage): EventQueue {
-  const api = new ApiClient({
+export function buildApi(settings: Settings): ApiClient {
+  return new ApiClient({
     baseUrl: settings.baseUrl,
     token: settings.token,
     fetch: reactNativeFetch,
   });
+}
 
+export function buildQueue(api: ApiClient, storage: SqliteQueueStorage): EventQueue {
   return new EventQueue({ api, storage, now: () => Date.now(), newId });
 }
 

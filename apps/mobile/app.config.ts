@@ -36,9 +36,14 @@ const config: ExpoConfig = {
   android: {
     // Placeholder namespace: change it before any store submission.
     package: 'dev.nfctags.mobile',
+    // The tap's confirmation. `VIBRATE` is granted at install; `POST_NOTIFICATIONS`
+    // has to be asked for at runtime on API 33+, which the app does when it opens
+    // — `TapActivity` is invisible and finishes too fast to ask anyone anything.
+    permissions: ['android.permission.VIBRATE', 'android.permission.POST_NOTIFICATIONS'],
   },
   plugins: [
     'expo-sqlite',
+    'expo-background-task',
     ['./plugins/withTapHarness', { origin: tapOrigin, isolatedProcess: isolatedTapProcess }],
   ],
   extra: { tapOrigin, isolatedTapProcess },
