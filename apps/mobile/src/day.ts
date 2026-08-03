@@ -8,7 +8,7 @@
  * would otherwise be buried in a component.
  */
 
-import type { TodayHabit, TodayResponse } from '@nfc-tags/schemas';
+import type { TodayHabit, TodayResponse, TodayWindow } from '@nfc-tags/schemas';
 
 /**
  * `none` is not a failure and not an achievement: the habit does not apply
@@ -94,6 +94,74 @@ function byUrgency(a: DayEntry, b: DayEntry): number {
 
   return a.entry.habit.name.localeCompare(b.entry.habit.name);
 }
+
+/**
+ * The span every strip is drawn against: from the first window that opens today
+ * to the last one that closes.
+ *
+ * Without a shared axis each habit normalises to its own windows, and a habit
+ * with a single window has that window *be* the axis — a dose due between 08:00
+ * and 09:00 renders as a bar from edge to edge, which is true and says nothing.
+ * Against the day it is a short mark in the morning with `now` far to the right,
+ * which says the whole thing at a glance.
+ *
+ * Sharing it has a second effect worth having: the rows become comparable. Water
+ * spread across the day and a deadline at nine o'clock sit on the same ruler.
+ *
+ * Windows longer than a day are excluded — a weekly quota would stretch the
+ * ruler over seven days and flatten everything else into it. Those keep their
+ * own extent, which for them is the right one.
+ */
+export function dayAxis(today: TodayResponse | null, now: number): Axis | null {
+  const spans = (today?.habits ?? [])
+    .flatMap((entry) => entry.windows)
+    .map((window) => ({ opens: Date.parse(window.opens_at), due: Date.parse(window.due_at) }))
+    .filter((span) => span.due - span.opens <= LONGEST_DAY_WINDOW_MS);
+
+  if (spans.length === 0) return null;
+
+  // `now` is folded in so the marker is always somewhere on the ruler. At 23:00
+  // with everything closed, a marker pinned to the right edge says "the day is
+  // behind you"; no marker at all just looks like a rendering failure.
+  return {
+    from: Math.min(now, ...spans.map((span) => span.opens)),
+    to: Math.max(now, ...spans.map((span) => span.due)),
+  };
+}
+
+export interface Axis {
+  from: number;
+  to: number;
+}
+
+/**
+ * Whether drawing the day is worth the space it takes.
+ *
+ * "Read for five minutes, any time before midnight" is one window covering the
+ * whole day. The strip renders it faithfully as a bar from edge to edge — and a
+ * bar with no variation in it is a chart that answers nothing, while costing a
+ * row of height on every card. The deadline label already says the useful part.
+ *
+ * Anything with more than one window earns it, however short: two doses at eight
+ * and eight is exactly the picture worth having.
+ */
+export function stripSaysSomething(windows: TodayWindow[], axis: Axis | null): boolean {
+  if (windows.length === 0) return false;
+  if (windows.length > 1) return true;
+  if (axis === null) return false;
+
+  const only = windows[0]!;
+  const span = Date.parse(only.due_at) - Date.parse(only.opens_at);
+  const day = axis.to - axis.from;
+
+  return day > 0 && span / day < ALL_DAY_SHARE;
+}
+
+/** A window covering this much of the day is, for drawing purposes, the day. */
+const ALL_DAY_SHARE = 0.85;
+
+/** Anything longer belongs to a period rather than to a day. */
+const LONGEST_DAY_WINDOW_MS = 18 * 60 * 60 * 1000;
 
 /** "in 32 min", "in 3 h" — a deadline is only useful as a distance from now. */
 export function untilLabel(instant: number, now: number): string {

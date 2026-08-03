@@ -14,17 +14,27 @@
 
 import { StyleSheet, Text, View } from 'react-native';
 import type { TodayWindow } from '@nfc-tags/schemas';
+import type { Axis } from '../day';
 import { colour, tabular } from '../theme';
 
 export interface DayStripProps {
   windows: TodayWindow[];
   now: number;
+  /**
+   * The span to draw against, shared by every strip on the screen. Without it a
+   * habit with one window has that window *be* the axis, which renders a dose
+   * due at nine in the morning as a bar from edge to edge.
+   *
+   * Ignored when the habit's own windows do not fit inside it — a weekly quota
+   * is not a thing that happens within today.
+   */
+  axis?: Axis | null;
   /** Adds the opening and closing times underneath. Off in a dense list. */
   showEnds?: boolean;
   height?: number;
 }
 
-export function DayStrip({ windows, now, showEnds = false, height = 9 }: DayStripProps) {
+export function DayStrip({ windows, now, axis, showEnds = false, height = 9 }: DayStripProps) {
   if (windows.length === 0) return null;
 
   const spans = windows
@@ -37,8 +47,10 @@ export function DayStrip({ windows, now, showEnds = false, height = 9 }: DayStri
 
   const first = spans[0]!;
   const last = spans[spans.length - 1]!;
-  const start = first.opens;
-  const end = Math.max(last.due, start + 1);
+  const fits = axis != null && first.opens >= axis.from && last.due <= axis.to;
+
+  const start = fits ? axis.from : first.opens;
+  const end = Math.max(fits ? axis.to : last.due, start + 1);
   const total = end - start;
 
   const position = (instant: number): number =>

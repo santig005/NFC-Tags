@@ -13,8 +13,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { TodayHabit } from '@nfc-tags/schemas';
 import { DayStrip } from '../components/DayStrip';
-import { clockOf, summariseDay, untilLabel } from '../day';
-import type { DayEntry, HabitState } from '../day';
+import { clockOf, dayAxis, stripSaysSomething, summariseDay, untilLabel } from '../day';
+import type { Axis, DayEntry, HabitState } from '../day';
 import { loadToday, logManual } from '../dashboard';
 import type { Fetched } from '../dashboard';
 import { colour, space, tabular } from '../theme';
@@ -60,6 +60,8 @@ export function TodayScreen({ onOpenHabit }: { onOpenHabit: (habitKey: string) =
 
   const now = Date.now();
   const day = summariseDay(state.value, now);
+  // One ruler for every card, so the rows can be read against each other.
+  const axis = dayAxis(state.value, now);
 
   return (
     <ScrollView
@@ -88,6 +90,7 @@ export function TodayScreen({ onOpenHabit }: { onOpenHabit: (habitKey: string) =
             key={row.entry.habit.key}
             row={row}
             now={now}
+            axis={axis}
             busy={busy === row.entry.habit.key}
             onLog={() => void log(row.entry)}
             onOpen={() => onOpenHabit(row.entry.habit.key)}
@@ -149,12 +152,14 @@ function Headline({
 function OpenCard({
   row,
   now,
+  axis,
   busy,
   onLog,
   onOpen,
 }: {
   row: DayEntry;
   now: number;
+  axis: Axis | null;
   busy: boolean;
   onLog: () => void;
   onOpen: () => void;
@@ -173,7 +178,9 @@ function OpenCard({
       {/* The server's sentence, verbatim. The app adds a colour and nothing else. */}
       <Text style={[styles.message, messageStyle(state)]}>{entry.message}</Text>
 
-      <DayStrip windows={entry.windows} now={now} />
+      {stripSaysSomething(entry.windows, axis) ? (
+        <DayStrip windows={entry.windows} now={now} axis={axis} />
+      ) : null}
 
       <View style={styles.actions}>
         <Text style={styles.until}>

@@ -2,7 +2,7 @@
 
 **Updated:** 2026-08-02
 **Branch:** `main`. Everything below is merged.
-**Tests:** 509 passing — core 186, schemas 38, client 40, api 184, mobile 61.
+**Tests:** 518 passing — core 186, schemas 38, client 40, api 184, mobile 70.
 `pnpm typecheck` and `pnpm build` clean.
 
 Read [research.md](./research.md) for what NFC can and cannot do,

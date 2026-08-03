@@ -15,8 +15,13 @@ export const colour = {
   cardAttention: '#1c1a16',
   line: '#272b33',
   lineAttention: '#4a4127',
-  track: '#202329',
-  trackSegment: '#2b3038',
+  /**
+   * The rail and an unfilled window on it. They have to be clearly different:
+   * a pending window is a promise the day still holds, and at four points of
+   * lightness apart it reads as an empty rail instead.
+   */
+  track: '#1a1d22',
+  trackSegment: '#3a4250',
 
   text: '#f2f4f6',
   muted: '#878e97',

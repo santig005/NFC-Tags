@@ -15,12 +15,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { EventEntry, TodayHabit } from '@nfc-tags/schemas';
 import { DayStrip } from '../components/DayStrip';
-import { clockOf } from '../day';
+import { clockOf, dayAxis, stripSaysSomething } from '../day';
+import type { Axis } from '../day';
 import { loadEntries, loadToday, logManual, undoEntry } from '../dashboard';
 import { colour, space, tabular } from '../theme';
 
 export function HabitScreen({ habitKey, onBack }: { habitKey: string; onBack: () => void }) {
   const [entry, setEntry] = useState<TodayHabit | null>(null);
+  // Taken from the whole day rather than from this habit, so the same window
+  // sits in the same place here as it did on the card that led here.
+  const [axis, setAxis] = useState<Axis | null>(null);
   const [entries, setEntries] = useState<EventEntry[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [amount, setAmount] = useState('');
@@ -32,6 +36,7 @@ export function HabitScreen({ habitKey, onBack }: { habitKey: string; onBack: ()
     try {
       const [today, day] = await Promise.all([loadToday(), loadEntries(habitKey)]);
       setEntry(today.value?.habits.find((row) => row.habit.key === habitKey) ?? null);
+      setAxis(dayAxis(today.value, Date.now()));
       setEntries(day.value ?? []);
       setNotice(day.error ?? today.error ?? null);
     } finally {
@@ -82,7 +87,7 @@ export function HabitScreen({ habitKey, onBack }: { habitKey: string; onBack: ()
       {entry ? (
         <>
           <Text style={styles.message}>{entry.message}</Text>
-          <DayStrip windows={entry.windows} now={Date.now()} showEnds height={11} />
+          <DayStrip windows={entry.windows} now={Date.now()} axis={axis} showEnds height={11} />
         </>
       ) : null}
 

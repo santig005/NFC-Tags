@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { TodayHabit, TodayWindow } from '@nfc-tags/schemas';
-import { stateOf, summariseDay, untilLabel } from './day';
+import { dayAxis, stateOf, stripSaysSomething, summariseDay, untilLabel } from './day';
 
 const DAY = Date.parse('2026-07-28T12:00:00-05:00');
 const at = (hour: number, minute = 0): number => DAY + (hour - 12) * 3_600_000 + minute * 60_000;
@@ -124,6 +124,85 @@ describe('summariseDay', () => {
 
   it('survives having nothing to show', () => {
     expect(summariseDay(null, at(16))).toMatchObject({ done: 0, applicable: 0, nextDueAt: null });
+  });
+});
+
+describe('dayAxis', () => {
+  const today = (habits: TodayHabit[]) => ({
+    local_date: '2026-07-28',
+    timezone: 'America/Bogota',
+    habits,
+  });
+
+  it('spans from the first window that opens to the last that closes', () => {
+    const axis = dayAxis(
+      today([
+        habit({ key: 'water', windows: [window(0, at(7), at(13)), window(1, at(13), at(20))] }),
+        habit({ key: 'pill', windows: [window(0, at(8), at(9))] }),
+      ]),
+      at(16),
+    );
+
+    expect(axis).toEqual({ from: at(7), to: at(20) });
+  });
+
+  it('is what stops a single window from becoming the whole ruler', () => {
+    // The bug this exists for: a dose due 08:00–09:00, drawn against its own
+    // extent, fills the strip edge to edge and says nothing about the day.
+    const pillOnly = [habit({ key: 'pill', windows: [window(0, at(8), at(9))] })];
+    const axis = dayAxis(today([...pillOnly, habit({ key: 'water' })]), at(16));
+
+    const width = (axis!.to - axis!.from) / 3_600_000;
+    expect(width).toBeGreaterThan(6);
+  });
+
+  it('ignores a window longer than a day, which would flatten every other one', () => {
+    // A weekly quota spans seven days. On a seven-day ruler a two-hour window
+    // is a pixel.
+    const axis = dayAxis(
+      today([
+        habit({ key: 'water', windows: [window(0, at(7), at(20))] }),
+        habit({ key: 'gym', windows: [window(0, at(0), at(24 * 7))] }),
+      ]),
+      at(16),
+    );
+
+    expect(axis).toEqual({ from: at(7), to: at(20) });
+  });
+
+  it('stretches to keep now on the ruler', () => {
+    // 23:00 with everything closed at 20:00. A marker at the right edge says
+    // the day is behind you; no marker looks like a rendering fault.
+    const axis = dayAxis(today([habit({ key: 'water', windows: [window(0, at(7), at(20))] })]), at(23));
+    expect(axis).toEqual({ from: at(7), to: at(23) });
+  });
+
+  it('has nothing to draw against when no habit applies today', () => {
+    expect(dayAxis(today([habit({ windows: [] })]), at(16))).toBeNull();
+  });
+});
+
+describe('stripSaysSomething', () => {
+  const axis = { from: at(6), to: at(24) };
+
+  it('says nothing about a habit whose one window is the whole day', () => {
+    // "Read for five minutes, some time before midnight" draws as a bar from
+    // edge to edge. A chart with no variation costs a row and answers nothing.
+    expect(stripSaysSomething([window(0, at(6), at(24))], axis)).toBe(false);
+  });
+
+  it('is worth drawing for a window that sits somewhere in particular', () => {
+    expect(stripSaysSomething([window(0, at(8), at(9))], axis)).toBe(true);
+  });
+
+  it('is always worth drawing for more than one window', () => {
+    expect(stripSaysSomething([window(0, at(6), at(15)), window(1, at(15), at(24))], axis)).toBe(
+      true,
+    );
+  });
+
+  it('has nothing to draw with no windows', () => {
+    expect(stripSaysSomething([], axis)).toBe(false);
   });
 });
 
