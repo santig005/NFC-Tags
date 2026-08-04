@@ -172,6 +172,18 @@ export const todayHabitSchema = z.object({
 export const todayResponseSchema = z.object({
   local_date: z.string(),
   timezone: z.string(),
+  /**
+   * The user's day boundary, `HH:MM`.
+   *
+   * Sent because `local_date` alone does not let a client work out whether the
+   * payload is still about today: at 01:00 under a 04:00 day start the current
+   * day is yesterday's date, so comparing calendar dates would call a live
+   * answer stale every night. With this the client can resolve the same logical
+   * date the server did.
+   *
+   * Optional only so that a payload cached by an older build still parses.
+   */
+  day_start: z.string().optional(),
   habits: z.array(todayHabitSchema),
 });
 

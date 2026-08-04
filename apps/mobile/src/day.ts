@@ -8,6 +8,8 @@
  * would otherwise be buried in a component.
  */
 
+import { resolveLocalDate } from '@nfc-tags/core';
+import type { LocalDate } from '@nfc-tags/core';
 import type { TodayHabit, TodayResponse, TodayWindow } from '@nfc-tags/schemas';
 
 /**
@@ -176,6 +178,99 @@ export function untilLabel(instant: number, now: number): string {
 export function clockOf(instant: number): string {
   const date = new Date(instant);
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+/**
+ * Which day the screen is actually looking at.
+ *
+ * The dashboard is computed entirely by the server, and the app keeps the last
+ * answer so a sleeping laptop does not blank the screen. The failure that
+ * arrangement produces is not a blank screen but a confident wrong one: with the
+ * server unreachable for eighteen hours the app showed Sunday's totals under
+ * Monday's date, and the only hint was a footnote reading "showing 00:17" — a
+ * clock time, which is the one unit that cannot express "yesterday".
+ *
+ * Everything needed to catch that was already on the device. The payload names
+ * the day it describes; the phone knows what time it is. Nothing compared them.
+ */
+export interface Freshness {
+  /** The logical day the payload describes. Null before the first answer. */
+  showing: LocalDate | null;
+  /** The logical day it is now, resolved the same way the server resolves it. */
+  today: LocalDate;
+  /** The payload is about some day other than the one happening now. */
+  outOfDate: boolean;
+  /** It came from disk rather than from this attempt. */
+  cached: boolean;
+  fetchedAt: number | null;
+}
+
+export interface FetchedDay {
+  value: TodayResponse | null;
+  fetchedAt: number | null;
+  stale: boolean;
+}
+
+export function freshnessOf(fetched: FetchedDay, now: number): Freshness {
+  const payload = fetched.value;
+
+  // The user's configured zone rather than the device's, so that carrying the
+  // phone across a border does not silently re-file the day. Which of the two
+  // should win once the engine is local is still open — moving-the-engine §5.
+  const timezone = payload?.timezone ?? deviceTimeZone();
+  // A payload cached by a build older than `day_start` has none. Midnight is the
+  // wrong answer for this user but only between midnight and 04:00, and the next
+  // successful fetch corrects it.
+  const dayStart = payload?.day_start ?? '00:00';
+
+  const showing = payload?.local_date ?? null;
+  const today = resolveLocalDate(now, timezone, dayStart);
+
+  return {
+    showing,
+    today,
+    outOfDate: showing !== null && showing !== today,
+    cached: fetched.stale,
+    fetchedAt: fetched.fetchedAt,
+  };
+}
+
+/**
+ * What to tell the reader, as a shape rather than a sentence.
+ *
+ * The wording is the screen's business — it needs a locale to name a weekday —
+ * but *which* of the three things to say is a decision, and decisions belong
+ * where they can be tested.
+ */
+export type DayNotice =
+  /** The numbers on screen belong to another day. The loud one. */
+  | { kind: 'other-day'; showing: LocalDate; today: LocalDate }
+  /** Today's numbers, but from disk. Worth a footnote, not a warning. */
+  | { kind: 'copy'; fetchedAt: number }
+  | null;
+
+export function noticeFor(freshness: Freshness): DayNotice {
+  // Ordered deliberately: a payload for the wrong day is worth saying whether it
+  // came from the cache or straight from a server whose clock has drifted.
+  if (freshness.outOfDate && freshness.showing !== null) {
+    return { kind: 'other-day', showing: freshness.showing, today: freshness.today };
+  }
+
+  // Stale with nothing ever fetched is the empty state, which the screen already
+  // says better than a footnote could.
+  if (freshness.cached && freshness.fetchedAt !== null) {
+    return { kind: 'copy', fetchedAt: freshness.fetchedAt };
+  }
+
+  return null;
+}
+
+function deviceTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
 }
 
 function trim(value: number): string {

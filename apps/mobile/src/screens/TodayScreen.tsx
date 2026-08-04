@@ -9,12 +9,28 @@
  * already filled in, because a dashboard you can only read is a report.
  */
 
-import { useCallback, useEffect, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AppState,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import type { TodayHabit } from '@nfc-tags/schemas';
 import { DayStrip } from '../components/DayStrip';
-import { clockOf, dayAxis, stripSaysSomething, summariseDay, untilLabel } from '../day';
-import type { Axis, DayEntry, HabitState } from '../day';
+import {
+  clockOf,
+  dayAxis,
+  freshnessOf,
+  noticeFor,
+  stripSaysSomething,
+  summariseDay,
+  untilLabel,
+} from '../day';
+import type { Axis, DayEntry, DayNotice, HabitState } from '../day';
 import { loadToday, logManual } from '../dashboard';
 import type { Fetched } from '../dashboard';
 import { colour, space, tabular } from '../theme';
@@ -42,6 +58,28 @@ export function TodayScreen({ onOpenHabit }: { onOpenHabit: (habitKey: string) =
     void refresh();
   }, [refresh]);
 
+  /**
+   * A tick, so the screen is about now rather than about whenever it rendered.
+   *
+   * `now` is read during render and nothing was causing a re-render, so a
+   * dashboard left open showed deadlines counting down from a frozen moment and
+   * never noticed the day turning over underneath it.
+   */
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setTick((count) => count + 1), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Coming back to the app is the cheapest and most reliable moment to sync —
+  // no background work, no permissions, and it is when someone is looking.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (status) => {
+      if (status === 'active') void refresh();
+    });
+    return () => subscription.remove();
+  }, [refresh]);
+
   const log = useCallback(
     async (entry: TodayHabit) => {
       setBusy(entry.habit.key);
@@ -62,6 +100,22 @@ export function TodayScreen({ onOpenHabit }: { onOpenHabit: (habitKey: string) =
   const day = summariseDay(state.value, now);
   // One ruler for every card, so the rows can be read against each other.
   const axis = dayAxis(state.value, now);
+  const freshness = freshnessOf(state, now);
+
+  /**
+   * Refetch once when the day turns over, and only once.
+   *
+   * Guarded by the day it already reacted to rather than by a boolean: with the
+   * server unreachable the refresh fails and the payload stays out of date, and
+   * an unguarded effect would retry on every tick forever.
+   */
+  const rolledOverFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!freshness.outOfDate) return;
+    if (rolledOverFor.current === freshness.today) return;
+    rolledOverFor.current = freshness.today;
+    void refresh();
+  }, [freshness.outOfDate, freshness.today, refresh]);
 
   return (
     <ScrollView
@@ -71,8 +125,7 @@ export function TodayScreen({ onOpenHabit }: { onOpenHabit: (habitKey: string) =
       <Headline
         date={state.value?.local_date ?? null}
         day={day}
-        now={now}
-        fetched={state}
+        notice={noticeFor(freshness)}
       />
 
       {day.entries.length === 0 && !loading ? (
@@ -106,28 +159,47 @@ export function TodayScreen({ onOpenHabit }: { onOpenHabit: (habitKey: string) =
 function Headline({
   date,
   day,
-  now,
-  fetched,
+  notice,
 }: {
   date: string | null;
   day: ReturnType<typeof summariseDay>;
-  now: number;
-  fetched: Fetched<unknown>;
+  notice: DayNotice;
 }) {
+  const otherDay = notice?.kind === 'other-day';
+
   return (
     <View style={styles.headlineBlock}>
+      {otherDay ? (
+        <View style={styles.banner}>
+          <Text style={styles.bannerText}>
+            These are {longDate(notice.showing)}&apos;s numbers. Today has not loaded — the server
+            cannot be reached.
+          </Text>
+        </View>
+      ) : null}
+
       <Text style={styles.kicker}>{date ? longDate(date) : ' '}</Text>
       <Text style={styles.headline}>
         {day.done}
         <Text style={styles.headlineQuiet}> of {day.applicable} done</Text>
       </Text>
 
-      <Text style={styles.subline}>
-        {day.behind > 0 ? <Text style={styles.sublineHot}>{day.behind} behind</Text> : null}
-        {day.behind > 0 && day.nextDueAt !== null ? ' · ' : ''}
-        {day.nextDueAt === null ? null : `next closes ${clockOf(day.nextDueAt)}`}
-        {day.behind === 0 && day.nextDueAt === null && day.applicable > 0 ? 'nothing left today' : ''}
-      </Text>
+      {/*
+        Suppressed when the payload is another day's. "2 behind" and "next closes
+        16:00" are measured against *now*, so on yesterday's data they are not
+        stale — they are false. How much was done that day survives, because that
+        is a fact about the day rather than about the moment.
+      */}
+      {otherDay ? null : (
+        <Text style={styles.subline}>
+          {day.behind > 0 ? <Text style={styles.sublineHot}>{day.behind} behind</Text> : null}
+          {day.behind > 0 && day.nextDueAt !== null ? ' · ' : ''}
+          {day.nextDueAt === null ? null : `next closes ${clockOf(day.nextDueAt)}`}
+          {day.behind === 0 && day.nextDueAt === null && day.applicable > 0
+            ? 'nothing left today'
+            : ''}
+        </Text>
+      )}
 
       <View style={styles.ribbon}>
         {day.entries
@@ -140,9 +212,9 @@ function Headline({
           ))}
       </View>
 
-      {fetched.stale ? (
+      {notice?.kind === 'copy' ? (
         <Text style={styles.stale}>
-          Server unreachable — showing {fetched.fetchedAt === null ? 'a copy' : clockOf(fetched.fetchedAt)}
+          Server unreachable — showing today&apos;s copy from {clockOf(notice.fetchedAt)}
         </Text>
       ) : null}
     </View>
@@ -299,6 +371,17 @@ const styles = StyleSheet.create({
   ribbon: { flexDirection: 'row', gap: 3, marginTop: space.xs },
   tick: { flex: 1, height: 4, borderRadius: 2 },
   stale: { color: colour.dim, fontSize: 11, marginTop: space.xs },
+  // Loud on purpose. The previous version of this was a dim footnote, and a dim
+  // footnote is exactly how eighteen hours of wrong numbers went unnoticed.
+  banner: {
+    backgroundColor: '#3a2a10',
+    borderColor: colour.behind,
+    borderWidth: 1,
+    borderRadius: 10,
+    padding: 10,
+    marginBottom: space.sm,
+  },
+  bannerText: { color: '#f0c987', fontSize: 12, lineHeight: 17 },
 
   empty: { color: colour.muted, fontSize: 14, lineHeight: 20 },
   flash: { color: colour.done, fontSize: 13, lineHeight: 18 },

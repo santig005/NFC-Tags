@@ -1,6 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import type { TodayHabit, TodayWindow } from '@nfc-tags/schemas';
-import { dayAxis, stateOf, stripSaysSomething, summariseDay, untilLabel } from './day';
+import {
+  dayAxis,
+  freshnessOf,
+  noticeFor,
+  stateOf,
+  stripSaysSomething,
+  summariseDay,
+  untilLabel,
+} from './day';
 
 const DAY = Date.parse('2026-07-28T12:00:00-05:00');
 const at = (hour: number, minute = 0): number => DAY + (hour - 12) * 3_600_000 + minute * 60_000;
@@ -215,5 +223,98 @@ describe('untilLabel', () => {
 
   it('says now rather than counting backwards', () => {
     expect(untilLabel(at(15), at(16))).toBe('now');
+  });
+});
+
+describe('freshnessOf', () => {
+  // The real failure, reproduced: the laptop slept, the phone kept Sunday's
+  // answer, and by Monday evening the app was still presenting it as today.
+  const sunday = {
+    value: {
+      local_date: '2026-08-02',
+      timezone: 'America/Bogota',
+      day_start: '04:00',
+      habits: [],
+    },
+    fetchedAt: Date.parse('2026-08-03T00:17:00-05:00'),
+    stale: true,
+  };
+
+  it('sees that Sunday’s answer is not Monday evening’s day', () => {
+    const freshness = freshnessOf(sunday, Date.parse('2026-08-03T18:00:00-05:00'));
+
+    expect(freshness.showing).toBe('2026-08-02');
+    expect(freshness.today).toBe('2026-08-03');
+    expect(freshness.outOfDate).toBe(true);
+  });
+
+  it('resolves the logical day with day_start, so 01:00 is still yesterday', () => {
+    // The whole reason `day_start` is on the payload. Comparing calendar dates
+    // would call this live answer stale every night between midnight and 04:00.
+    const freshness = freshnessOf(
+      { ...sunday, stale: false },
+      Date.parse('2026-08-03T01:00:00-05:00'),
+    );
+
+    expect(freshness.today).toBe('2026-08-02');
+    expect(freshness.outOfDate).toBe(false);
+  });
+
+  it('falls back to midnight when an older build cached a payload without day_start', () => {
+    const { day_start: _omitted, ...withoutDayStart } = sunday.value;
+    const freshness = freshnessOf(
+      { ...sunday, value: withoutDayStart as typeof sunday.value },
+      Date.parse('2026-08-03T01:00:00-05:00'),
+    );
+
+    // Wrong for this user, and self-correcting on the next successful fetch.
+    expect(freshness.today).toBe('2026-08-03');
+  });
+
+  it('reports no day at all before the first answer', () => {
+    const freshness = freshnessOf({ value: null, fetchedAt: null, stale: false }, Date.now());
+
+    expect(freshness.showing).toBeNull();
+    expect(freshness.outOfDate).toBe(false);
+  });
+});
+
+describe('noticeFor', () => {
+  const freshness = (over: Partial<ReturnType<typeof freshnessOf>>) => ({
+    showing: '2026-08-02',
+    today: '2026-08-03',
+    outOfDate: false,
+    cached: false,
+    fetchedAt: 1_000,
+    ...over,
+  });
+
+  it('warns about the wrong day ahead of merely being a copy', () => {
+    expect(noticeFor(freshness({ outOfDate: true, cached: true }))).toEqual({
+      kind: 'other-day',
+      showing: '2026-08-02',
+      today: '2026-08-03',
+    });
+  });
+
+  it('warns about the wrong day even when the server answered just now', () => {
+    // A live answer for another day means a clock disagreement, which is worth
+    // surfacing rather than trusting.
+    expect(noticeFor(freshness({ outOfDate: true, cached: false }))?.kind).toBe('other-day');
+  });
+
+  it('calls today’s numbers from disk a copy', () => {
+    expect(noticeFor(freshness({ cached: true, showing: '2026-08-03' }))).toEqual({
+      kind: 'copy',
+      fetchedAt: 1_000,
+    });
+  });
+
+  it('says nothing when the answer is live and about today', () => {
+    expect(noticeFor(freshness({ showing: '2026-08-03' }))).toBeNull();
+  });
+
+  it('says nothing when nothing has ever been fetched', () => {
+    expect(noticeFor(freshness({ cached: true, fetchedAt: null, showing: null }))).toBeNull();
   });
 });

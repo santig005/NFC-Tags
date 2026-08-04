@@ -25,6 +25,9 @@ export function getToday(db: Db, user: UserRow, now: number): TodayResponse {
   return {
     local_date: localDate,
     timezone: user.timezone,
+    // Enough for a client to resolve the same logical date this did, and so to
+    // tell "the day has turned over" from "the answer is still current".
+    day_start: user.dayStart,
     habits: rows.map((habit) => {
       const windowRows = ensureWindows(db, user, habit, localDate);
       const state = describeHabit(db, user, habit, localDate, now);
