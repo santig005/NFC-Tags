@@ -37,26 +37,39 @@ const DATABASE = 'nfc-tags.db';
 const PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 
 let handle: SqlDatabase | null = null;
+let opening: Promise<SqlDatabase> | null = null;
 
 /**
  * Opens the database once and migrates it.
  *
  * Cached because every screen wants it and opening SQLite twice in one process
- * is how you get two connections disagreeing about a write.
+ * is how you get two connections disagreeing about a write. If multiple callers
+ * arrive before the first completes, they all await the same in-flight promise
+ * instead of each starting its own open — preventing a race that could split
+ * writes across two connections.
  */
 export async function database(): Promise<SqlDatabase> {
   if (handle) return handle;
+  if (opening) return opening;
 
-  const opened = await SQLite.openDatabaseAsync(DATABASE);
-  // WAL is what lets a read for the pending count happen while a drain is
-  // writing, instead of one of them getting SQLITE_BUSY.
-  await opened.execAsync('PRAGMA journal_mode = WAL');
+  opening = (async () => {
+    const opened = await traced('db: open', () => SQLite.openDatabaseAsync(DATABASE));
+    // WAL is what lets a read for the pending count happen while a drain is
+    // writing, instead of one of them getting SQLITE_BUSY.
+    await opened.execAsync('PRAGMA journal_mode = WAL');
 
-  const db = fromExpoSqlite(opened);
-  await migrate(db);
+    const db = fromExpoSqlite(opened);
+    await traced('db: migrate', () => migrate(db));
 
-  handle = db;
-  return db;
+    handle = db;
+    return db;
+  })();
+
+  try {
+    return await opening;
+  } finally {
+    opening = null;
+  }
 }
 
 export interface SyncOutcome {
