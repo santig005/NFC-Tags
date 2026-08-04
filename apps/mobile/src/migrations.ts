@@ -30,6 +30,18 @@ export const EVENTS_TABLE = 'events';
 export const WINDOWS_TABLE = 'windows';
 
 /**
+ * What a sticker means, kept where the engine can reach it.
+ *
+ * `labels.json` already caches the tag list, but only as `id → display name` for
+ * the Kotlin toast; the habit each sticker stands for was fetched and thrown
+ * away. That was fine while the server resolved every tap. It stopped being fine
+ * the moment the day was computed here: without this, a tap is captured, queued
+ * and completely invisible until a round trip attributes it — which on a phone
+ * whose server is asleep is never.
+ */
+export const BINDINGS_TABLE = 'tag_bindings';
+
+/**
  * Ordered and append-only. Each entry runs once, on a database whose
  * `user_version` is below its index. Never edit one that has shipped — the
  * phones that already ran it will not run it again.
@@ -116,6 +128,16 @@ const MIGRATIONS: string[] = [
    -- The streak walk and the calendar both read a date range for one habit.
    CREATE INDEX IF NOT EXISTS idx_windows_habit_date
      ON ${WINDOWS_TABLE} (habit_key, local_date);`,
+
+  `CREATE TABLE IF NOT EXISTS ${BINDINGS_TABLE} (
+     tag_id         TEXT PRIMARY KEY NOT NULL,
+     habit_key      TEXT    NOT NULL,
+     -- What this particular sticker is worth, when it differs from the habit's
+     -- step. A small glass by the desk and a bottle in the kitchen are the same
+     -- habit at different amounts.
+     value_override REAL,
+     active         INTEGER NOT NULL DEFAULT 1
+   );`,
 ];
 
 /**

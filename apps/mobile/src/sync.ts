@@ -24,8 +24,11 @@ import { ingestSpool } from './ingest';
 import type { IngestResult } from './ingest';
 import { readSettings } from './settings';
 import type { Settings } from './settings';
-import { refreshLabels } from './labels';
+import { fetchTags, writeLabels } from './labels';
 import { labelSink, spoolSource } from './spool';
+import { resolveBinding, saveBindings } from './bindings';
+import { recordLocalEvent, readHabits } from './snapshot';
+import type { SpoolEntry, LocalRecorder } from './ingest';
 import { traced } from './trace';
 
 const DATABASE = 'nfc-tags.db';
@@ -95,8 +98,12 @@ export async function syncNow(): Promise<SyncOutcome> {
   const storage = new SqliteQueueStorage(db);
 
   // Ingestion first, and it runs even with no settings: capturing a tap into
-  // durable storage must never depend on knowing where the server is.
-  const ingest = await ingestSpool(spoolSource(), storage);
+  // durable storage must never depend on knowing where the server is. The same
+  // is true of counting it — the recorder reads bindings this phone already
+  // holds and needs no network at all.
+  const ingest = await traced('sync: ingest spool', () =>
+    ingestSpool(spoolSource(), storage, localRecorder(db)),
+  );
 
   const settings = await readSettings(db);
   if (!settings) {
@@ -118,7 +125,19 @@ export async function syncNow(): Promise<SyncOutcome> {
   // After the drain, not before: delivering taps is what this is for, and a tag
   // list is never worth delaying one for. It cannot throw, so it cannot cost the
   // drain anything either.
-  const labelled = await refreshLabels(api, labelSink());
+  // One request, two consumers: names for the tap's toast, bindings so the
+  // engine can attribute the tap it just captured. Both are guarded — neither is
+  // worth turning a successful drain into a failed sync.
+  const tags = await fetchTags(api);
+  let labelled: number | null = null;
+  if (tags !== null) {
+    try {
+      labelled = await writeLabels(tags, labelSink());
+      await saveBindings(db, tags);
+    } catch {
+      labelled = null;
+    }
+  }
 
   const snapshot = await traced('sync: import snapshot', () => pullSnapshot(db, api));
 
@@ -152,6 +171,39 @@ async function pullSnapshot(db: SqlDatabase, api: ApiClient): Promise<ImportResu
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Puts a captured tap into the local log, resolved to its habit.
+ *
+ * Returns false for a sticker this phone has never been told about. That is not
+ * an error: the tap is queued and the server will attribute it. It just does not
+ * move a number on screen until then, and the caller counts those so the
+ * difference is visible rather than mysterious.
+ */
+function localRecorder(db: SqlDatabase): LocalRecorder {
+  return {
+    async record(entry: SpoolEntry): Promise<boolean> {
+      const binding = await resolveBinding(db, entry.tag_id);
+      if (binding === null) return false;
+
+      const habit = (await readHabits(db)).find((row) => row.key === binding.habitKey);
+
+      await recordLocalEvent(db, {
+        clientEventId: entry.client_event_id,
+        habitKey: binding.habitKey,
+        // Always `nfc`: the engine's debounce depends on being told the truth
+        // about where an entry came from.
+        source: 'nfc',
+        occurredAt: entry.occurred_at,
+        // The sticker's own amount wins over the habit's step — a small glass by
+        // the desk and a bottle in the kitchen are one habit at two amounts.
+        value: binding.valueOverride ?? habit?.definition.step_value ?? 1,
+      });
+
+      return true;
+    },
+  };
 }
 
 /** The most recent failure still holding something up, if anything is. */

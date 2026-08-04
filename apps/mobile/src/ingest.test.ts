@@ -133,4 +133,53 @@ describe('ingestSpool', () => {
     expect(all).toHaveLength(1);
     expect(all[0]?.status).toBe('sent');
   });
+
+  it('records a tap locally so it counts before it is delivered', async () => {
+    const recorded: string[] = [];
+    const result = await ingestSpool(
+      spool({ 'a.json': written(validEntry) }),
+      new InMemoryQueueStorage(),
+      {
+        async record(entry) {
+          recorded.push(entry.tag_id);
+          return true;
+        },
+      },
+    );
+
+    expect(recorded).toEqual([validEntry.tag_id]);
+    expect(result.unattributed).toBe(0);
+  });
+
+  it('counts a tap whose sticker this phone does not know, without losing it', async () => {
+    const storage = new InMemoryQueueStorage();
+    const result = await ingestSpool(spool({ 'a.json': written(validEntry) }), storage, {
+      async record() {
+        return false;
+      },
+    });
+
+    // Queued regardless: the server can attribute what this phone cannot, and a
+    // tap is never lost for want of a name.
+    expect(result.ingested).toBe(1);
+    expect(result.unattributed).toBe(1);
+    expect(await storage.all()).toHaveLength(1);
+  });
+
+  it('still queues and deletes when recording locally throws', async () => {
+    const source = spool({ 'a.json': written(validEntry) });
+    const storage = new InMemoryQueueStorage();
+    const result = await ingestSpool(source, storage, {
+      async record() {
+        throw new Error('database gone');
+      },
+    });
+
+    // Losing visibility is survivable; losing the tap is not. The queue holds it
+    // and the file is gone, exactly as when no recorder is passed at all.
+    expect(result.ingested).toBe(1);
+    expect(result.unattributed).toBe(1);
+    expect(Object.keys(source.files)).toEqual([]);
+    expect(await storage.all()).toHaveLength(1);
+  });
 });

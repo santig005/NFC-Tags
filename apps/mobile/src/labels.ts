@@ -49,6 +49,12 @@ export interface TagRow {
   tag_id: string;
   habit_key: string | null;
   label: string | null;
+  /**
+   * What this sticker is worth, when it differs from the habit's step. Named
+   * here because the phone now resolves a tap itself and needs the amount, not
+   * only the name — see `bindings.ts`.
+   */
+  value_override: number | null;
   active: boolean;
 }
 
@@ -72,24 +78,52 @@ export function labelsFrom(tags: TagRow[]): LabelFile {
 }
 
 /**
- * Refreshes the cache from the server.
+ * The tag list, or null when the server could not be reached.
  *
- * Returns how many stickers the tap can now name, or `null` when the server
- * could not be reached. **Never throws**: this runs inside a sync whose actual
- * job is delivering taps, and failing to refresh a label must not turn a
- * successful drain into a failure. Being offline leaves the previous file in
- * place, which is exactly right — an old name beats no name.
+ * Split from writing the file because the same response now has two consumers:
+ * the names Kotlin shows on a tap, and the bindings the engine needs to know
+ * which habit a sticker means. Fetching it twice for that would be two round
+ * trips for one answer.
+ *
+ * **Never throws**: this runs inside a sync whose actual job is delivering taps,
+ * and failing to refresh a name must not turn a successful drain into a failure.
+ */
+export async function fetchTags(api: Pick<ApiClient, 'tags'>): Promise<TagRow[] | null> {
+  try {
+    return (await api.tags()) .tags;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Writes the cache, and reports how many stickers the tap can now name.
+ *
+ * Being offline leaves the previous file in place, which is exactly right — an
+ * old name beats no name.
  */
 export async function refreshLabels(
   api: Pick<ApiClient, 'tags'>,
   sink: LabelSink,
 ): Promise<number | null> {
+  const tags = await fetchTags(api);
+  if (tags === null) return null;
+
+  // The write is guarded too, not only the fetch. Splitting this function moved
+  // the write outside the original `try` and quietly broke the "never throws"
+  // contract above — a full disk would have turned a successful drain into a
+  // failed sync. The test that caught it is worth keeping in mind: the promise
+  // this makes is about the whole operation, not about the network half.
   try {
-    const response = await api.tags();
-    const file = labelsFrom(response.tags);
-    await sink.write(JSON.stringify(file));
-    return Object.keys(file.tags).length;
+    return await writeLabels(tags, sink);
   } catch {
     return null;
   }
+}
+
+/** Writes the cache. Throws on a write failure; callers inside a sync guard it. */
+export async function writeLabels(tags: TagRow[], sink: LabelSink): Promise<number> {
+  const file = labelsFrom(tags);
+  await sink.write(JSON.stringify(file));
+  return Object.keys(file.tags).length;
 }

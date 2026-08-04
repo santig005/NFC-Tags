@@ -33,6 +33,24 @@ export interface IngestResult {
   ingested: number;
   /** Files that are still there because they could not be understood. */
   unreadable: string[];
+  /**
+   * Taps this phone could not attribute to a habit, because it has never been
+   * told what their sticker means. They are queued and will be resolved by the
+   * server; they just do not count on screen until then.
+   */
+  unattributed: number;
+}
+
+/**
+ * Where a captured tap goes so that it counts *before* it is delivered.
+ *
+ * A port rather than a database handle for the same reason `SpoolSource` is one:
+ * the interesting logic here is ordering and parsing, and neither needs SQLite
+ * to be wrong. It returns whether the tap could be attributed, because a sticker
+ * this phone has never heard of is a real outcome rather than a failure.
+ */
+export interface LocalRecorder {
+  record(entry: SpoolEntry): Promise<boolean>;
 }
 
 /**
@@ -93,10 +111,12 @@ export function toQueuedEvent(entry: SpoolEntry): QueuedEvent {
 export async function ingestSpool(
   source: SpoolSource,
   storage: QueueStorage,
+  recorder?: LocalRecorder,
 ): Promise<IngestResult> {
   const names = await source.list();
   const unreadable: string[] = [];
   let ingested = 0;
+  let unattributed = 0;
 
   for (const name of names) {
     let entry: SpoolEntry | null = null;
@@ -111,10 +131,23 @@ export async function ingestSpool(
       continue;
     }
 
+    // The queue first, always: it is what guarantees the tap is delivered, and
+    // it is the half that must not be skipped if recording locally throws.
     await storage.append(toQueuedEvent(entry));
+
+    if (recorder) {
+      try {
+        if (!(await recorder.record(entry))) unattributed += 1;
+      } catch {
+        // A tap that reached the queue is not lost, so a local write that fails
+        // costs visibility rather than data — and the snapshot brings it back.
+        unattributed += 1;
+      }
+    }
+
     await source.remove(name);
     ingested += 1;
   }
 
-  return { ingested, unreadable };
+  return { ingested, unreadable, unattributed };
 }

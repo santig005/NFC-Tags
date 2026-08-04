@@ -41,7 +41,7 @@ export function SyncPanel({ onChanged }: { onChanged?: () => void }) {
       // Reaching here means the database itself failed, not the network — the
       // queue swallows connectivity by design. Worth showing rather than hiding.
       setOutcome({
-        ingest: { ingested: 0, unreadable: [] },
+        ingest: { ingested: 0, unreadable: [], unattributed: 0 },
         sent: 0,
         rejected: 0,
         remaining: pending,
@@ -197,6 +197,13 @@ function Outcome({ outcome }: { outcome: SyncOutcome }) {
           {outcome.snapshot.localOnly > 0
             ? ` · ${outcome.snapshot.localOnly} not on the server yet`
             : ''}
+        </Text>
+      ) : null}
+
+      {outcome.ingest.unattributed > 0 ? (
+        <Text style={styles.warning}>
+          {outcome.ingest.unattributed} tap{outcome.ingest.unattributed === 1 ? '' : 's'} from a
+          sticker this phone does not know yet — queued, and counted once the server answers.
         </Text>
       ) : null}
 
