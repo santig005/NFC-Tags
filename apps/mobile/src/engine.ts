@@ -1,0 +1,633 @@
+/**
+ * The day, computed here.
+ *
+ * This is the inversion. Until now every number on the dashboard came from
+ * `getToday()` on the server, which is why a sleeping laptop produced eighteen
+ * hours of Sunday's totals under Monday's date. The same answer is built here,
+ * from the tables `snapshot.ts` fills, and returned in the **same
+ * `TodayResponse` shape** — so no screen changes and the two can be compared
+ * against each other while the switch is being trusted.
+ *
+ * ---
+ *
+ * One decision separates this from the server's version, and it is the reason
+ * the rest of the plan gets cheap.
+ *
+ * **The server mutates windows as taps arrive. This rebuilds them from the log.**
+ *
+ * On the server a tap runs `applyEvent` and writes the resulting window state;
+ * the row is the accumulated history of every tap that touched it. Here a day is
+ * derived: generate the windows from the schedule, replay that day's events
+ * through the same `applyEvent`, close what has expired. Deterministic, and the
+ * same code path whether the day is today or last Tuesday.
+ *
+ * What that buys:
+ *
+ *  - **Editing history is free.** Adding or undoing an entry on a past day is
+ *    just a different log; rebuilding that day is the whole of the update. No
+ *    incremental correction, no drift between what was stored and what the
+ *    events say.
+ *  - **There is no ingest path to keep in step.** A tap appends to the log and
+ *    rebuilds the day. One way in, one way to be right.
+ *  - **A bug in the engine is repaired by rebuilding**, not by migrating rows
+ *    that were computed wrongly.
+ *
+ * What it costs: replaying a day, which is a handful of events through pure
+ * functions. Nothing measurable.
+ */
+
+import {
+  appliesOnDate,
+  applyEvent,
+  buildProgressMessage,
+  buildQuotaMessage,
+  computeProgress,
+  computeQuotaPace,
+  generateWindows,
+  isCurrentPeriod,
+  previousWindowDate,
+  resolveLocalDate,
+  toInstant,
+  addDays,
+  windowDateFor,
+} from '@nfc-tags/core';
+import type { Habit, HabitWindow, LocalDate, WindowPlan } from '@nfc-tags/core';
+import type { EventEntry, TodayHabit, TodayResponse, TodayWindow } from '@nfc-tags/schemas';
+import { WINDOWS_TABLE } from './migrations';
+import { readEvents, readHabits, readProfile } from './snapshot';
+import type { Profile, StoredHabit } from './snapshot';
+import type { SqlDatabase } from './sql';
+
+/**
+ * How long a window stays open past its deadline before it counts as missed.
+ *
+ * The same three hours the server uses, and for the same reason: a reminder only
+ * fires for a `pending` window, so closing one the instant it expired would kill
+ * its own "shortly after" nudge. Kept identical so the two answers match while
+ * both exist.
+ */
+const CLOSE_GRACE_MS = 3 * 60 * 60 * 1000;
+
+/** How far past a day's own bounds to look for events belonging to it. */
+const EVENT_SEARCH_SLACK_MS = 48 * 60 * 60 * 1000;
+
+/** Streaks look no further back than this, as on the server. */
+const LOOKBACK_DAYS = 400;
+
+/**
+ * The day, or null when there is nothing to compute it from.
+ *
+ * Null means no snapshot has ever been imported — a fresh install that has not
+ * reached the server yet. It is not an error and not an empty day; the caller
+ * has to be able to tell "you have no habits" from "I do not know yet".
+ */
+export async function computeToday(db: SqlDatabase, now: number): Promise<TodayResponse | null> {
+  const profile = await readProfile(db);
+  if (profile === null) return null;
+
+  return computeDay(db, resolveLocalDate(now, profile.timezone, profile.dayStart), now);
+}
+
+/**
+ * Any day, in the same shape as today.
+ *
+ * Today is not a special case — it is the day whose windows are still open. That
+ * makes history nearly free: the same generate-replay-close pass, pointed at a
+ * different date, and every screen that can draw today can draw last Tuesday.
+ */
+export async function computeDay(
+  db: SqlDatabase,
+  localDate: LocalDate,
+  now: number,
+): Promise<TodayResponse | null> {
+  const profile = await readProfile(db);
+  if (profile === null) return null;
+
+  const stored = (await readHabits(db)).filter(
+    (habit) => habit.archivedAt === null && habit.definition.active !== false,
+  );
+
+  const habits: TodayHabit[] = [];
+  for (const entry of stored) {
+    habits.push(await describeHabit(db, profile, entry, localDate, now));
+  }
+
+  return {
+    local_date: localDate,
+    timezone: profile.timezone,
+    day_start: profile.dayStart,
+    habits,
+  };
+}
+
+async function describeHabit(
+  db: SqlDatabase,
+  profile: Profile,
+  stored: StoredHabit,
+  localDate: LocalDate,
+  now: number,
+): Promise<TodayHabit> {
+  const habit = toCoreHabit(stored);
+  const windows = await rebuildDay(db, profile, stored, localDate, now);
+
+  const progress = computeProgress({
+    habit,
+    windows,
+    now,
+    // What was recorded, not what the plan could absorb: a sixth serving against
+    // a five-serving goal has nowhere to land in the windows but still happened.
+    loggedTotal: await loggedTotal(db, profile, stored, localDate, windows),
+  });
+
+  const current = windows.find((window) => isCurrentPeriod(habit, window, localDate));
+  const pace =
+    habit.schedule.kind === 'quota' && current
+      ? computeQuotaPace({ habit, window: current, today: localDate })
+      : null;
+
+  const message =
+    pace && habit.schedule.kind === 'quota'
+      ? buildQuotaMessage({ pace, period: habit.schedule.period })
+      : buildProgressMessage({ progress });
+
+  // The window to act on: the one open now, else the earliest still owed.
+  const actionable =
+    windows.find((window) => window.status === 'pending' && window.due_at > now) ??
+    windows.find((window) => window.status === 'pending');
+
+  return {
+    habit: {
+      key: stored.key,
+      name: stored.definition.name,
+      ...(stored.definition.icon ? { icon: stored.definition.icon } : {}),
+      ...(stored.definition.color ? { color: stored.definition.color } : {}),
+    },
+    progress: {
+      done: progress.done,
+      target: progress.target,
+      unit: progress.unit,
+      behind_by: progress.behind_by,
+      remaining: progress.remaining,
+      next_due_at: progress.next_due_at === null ? null : new Date(progress.next_due_at).toISOString(),
+      windows_satisfied: progress.windows_satisfied,
+      windows_total: progress.windows_total,
+    },
+    message,
+    current_window_id: actionable?.id ?? null,
+    streak_days: await computeStreak(db, stored, localDate),
+    windows: windows.map(toPayload),
+  };
+}
+
+/**
+ * The day's entries for one habit, as things that can be taken back.
+ *
+ * Read from the local log, not from the server, and that is the whole point.
+ * `/v1/events` was the source until now, which was right while the server was
+ * the truth — but a tap counts here the instant it is captured, so a tap that
+ * has not drained yet was appearing in the totals and *missing from the list you
+ * undo it from*. It could be seen and not removed, which is the worst pairing
+ * available: the escape hatch closes exactly when the entry is newest and most
+ * likely to be the mistake.
+ */
+export async function listEntries(
+  db: SqlDatabase,
+  habitKey: string,
+  now: number,
+): Promise<EventEntry[] | null> {
+  const profile = await readProfile(db);
+  if (profile === null) return null;
+
+  const stored = (await readHabits(db)).find((habit) => habit.key === habitKey);
+  if (!stored) return [];
+
+  const localDate = resolveLocalDate(now, profile.timezone, profile.dayStart);
+  const from = toInstant(localDate, profile.dayStart, profile.timezone);
+  const to = toInstant(addDays(localDate, 1), profile.dayStart, profile.timezone);
+
+  const events = await readEvents(db, habitKey, from, to);
+
+  return (
+    events
+      .map((event) => ({
+        client_event_id: event.clientEventId,
+        habit_key: habitKey,
+        habit_name: stored.definition.name,
+        value: event.value,
+        unit: stored.definition.unit ?? null,
+        occurred_at: new Date(event.occurredAt).toISOString(),
+        source: event.source as EventEntry['source'],
+        // Not kept locally: the spool carries a tag id but the log stores what
+        // the tap *meant*, and nothing on this screen distinguishes two stickers
+        // of the same habit. Worth adding the day something does.
+        tag_id: null,
+        // Voided entries stay on the list, struck through. Hiding them would
+        // make this the only place in the app that erases evidence.
+        voided: event.voidedAt !== null,
+      }))
+      // Most recent first: the entry most likely to be a mistake is the last one.
+      .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at))
+  );
+}
+
+/**
+ * Generate, replay, close — and persist the result.
+ *
+ * Persisted rather than kept in memory because the streak walk and, later, the
+ * calendar both read whole ranges of days, and re-deriving a year of them on
+ * every read is the one thing in this model that would actually cost something.
+ */
+export async function rebuildDay(
+  db: SqlDatabase,
+  profile: Profile,
+  stored: StoredHabit,
+  localDate: LocalDate,
+  now: number,
+): Promise<HabitWindow[]> {
+  const habit = toCoreHabit(stored);
+  const windowDate = windowDateFor(habit, localDate);
+
+  // The plan for a day is frozen the first time that day is materialised.
+  //
+  // This is the answer to a hazard that arrives with editing. Windows are
+  // generated from the habit's *current* configuration, and rebuilding is how
+  // every edit is applied — so raising hydration from 2.5 L to 3 L and then
+  // fixing a typo in last Tuesday would silently rebuild last Tuesday as a 3 L
+  // day that was failed. The edit would rewrite how well you did.
+  //
+  // The obvious fix is versioned habit config with an `effective_from`, and it
+  // is a large piece of machinery: a versions table, a lookup on every
+  // generation, migrations on both sides. This gets the same guarantee from
+  // something already present — **the stored window row is the version record.**
+  // What the plan was on a past day is a historical fact, and it was written
+  // down when the day happened.
+  //
+  // So a rebuild reuses the shape it finds and recomputes only the fill. Editing
+  // an entry changes what happened; it cannot change what was being asked. The
+  // day the goal itself needs to be editable *retroactively*, this becomes
+  // insufficient and the versions table is the answer — but that is a feature
+  // nobody has asked for, and this closes the hole today.
+  const frozen = await storedWindows(db, stored, windowDate);
+
+  // A habit has no history before it existed.
+  //
+  // This only bites once history is browsable, and then it bites hard: asking
+  // for a day from before the habit was created would *generate* windows for it
+  // — from today's configuration — and close every one as missed. Opening the
+  // calendar would manufacture a past of failures that never happened, and
+  // write it down.
+  //
+  // Only when there is nothing stored. A day that really was materialised keeps
+  // whatever it holds, whatever the creation date says.
+  if (frozen.length === 0 && windowDate < createdOn(stored, profile)) return [];
+
+  const plans =
+    frozen.length > 0
+      ? frozen
+      : generateWindows({
+          habit,
+          localDate,
+          timezone: profile.timezone,
+          dayStart: profile.dayStart,
+          ...(await lastCompletedDate(db, stored.key)),
+        });
+
+  // An empty plan is a real answer: the habit does not apply on this date.
+  if (plans.length === 0) return [];
+
+  let windows: HabitWindow[] = plans.map((plan) => ({
+    ...plan,
+    // Deterministic rather than random. Rebuilding a day has to produce the same
+    // identity for the same window, or every rebuild would churn the ids a
+    // screen is keyed by and orphan the rows already stored for that date.
+    id: `${stored.key}:${plan.local_date}:${plan.index}`,
+    habit_id: stored.id,
+    // Reset before the replay, always. The fill is derived from the log; keeping
+    // the stored value here would double-count every event on every rebuild.
+    filled_value: 0,
+    status: 'pending',
+  }));
+
+  const range = instantRange(windows, profile, windowDate);
+  const events = await readEvents(
+    db,
+    stored.key,
+    range.from - EVENT_SEARCH_SLACK_MS,
+    range.to + EVENT_SEARCH_SLACK_MS,
+  );
+
+  for (const event of events) {
+    // A voided entry has been taken back; it stays in the log so the day can
+    // show that it happened, and contributes nothing to the day's state.
+    if (event.voidedAt !== null) continue;
+    // Only what belongs to this window set. The query is deliberately generous
+    // — an instant's local date depends on a timezone and a day boundary, which
+    // SQL cannot express — so the exact match is made here.
+    if (windowDateFor(habit, resolveLocalDate(event.occurredAt, profile.timezone, profile.dayStart)) !== windowDate) {
+      continue;
+    }
+
+    const result = applyEvent({
+      habit,
+      windows,
+      event: {
+        client_event_id: event.clientEventId,
+        source: event.source as never,
+        occurred_at: event.occurredAt,
+        value: event.value,
+      },
+      // Replaying is not logging: `now` here is the moment the event happened,
+      // so a past day is rebuilt under the rules that applied to it rather than
+      // being rejected as a stale backfill.
+      now: event.occurredAt,
+    });
+
+    if (result.status === 'applied') windows = result.windows;
+  }
+
+  windows = windows.map((window) => closeIfExpired(window, habit, now));
+  await persist(db, stored.key, windows);
+  return windows;
+}
+
+/** A window whose moment has fully passed is settled, one way or the other. */
+function closeIfExpired(window: HabitWindow, habit: Habit, now: number): HabitWindow {
+  if (window.status !== 'pending') return window;
+  if (window.due_at >= now - CLOSE_GRACE_MS) return window;
+
+  // A ceiling inverts the meaning of an unfilled window: ending the day under
+  // the limit is the success. Closing it as missed would destroy the streak of
+  // every habit someone is trying to reduce.
+  const stayedUnderLimit =
+    habit.type === 'limit' &&
+    (window.expected_value === null || window.filled_value <= window.expected_value);
+
+  return stayedUnderLimit
+    ? { ...window, status: 'satisfied', satisfied_at: window.due_at }
+    : { ...window, status: 'missed' };
+}
+
+async function persist(db: SqlDatabase, habitKey: string, windows: HabitWindow[]): Promise<void> {
+  for (const window of windows) {
+    await db.run(
+      `INSERT INTO ${WINDOWS_TABLE}
+         (id, habit_key, local_date, idx, opens_at, due_at, expected_value,
+          filled_value, status, satisfied_at, reminders_sent)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+       ON CONFLICT(habit_key, local_date, idx) DO UPDATE SET
+         opens_at       = excluded.opens_at,
+         due_at         = excluded.due_at,
+         expected_value = excluded.expected_value,
+         filled_value   = excluded.filled_value,
+         status         = excluded.status,
+         satisfied_at   = excluded.satisfied_at`,
+      [
+        window.id,
+        habitKey,
+        window.local_date,
+        window.index,
+        window.opens_at,
+        window.due_at,
+        window.expected_value,
+        window.filled_value,
+        window.status,
+        window.satisfied_at ?? null,
+      ],
+    );
+  }
+}
+
+/**
+ * Consecutive complete units ending with the one in progress.
+ *
+ * Derived on every read rather than stored — see docs/moving-the-engine.md §3.2.
+ * The unit in progress never counts as a break: at 08:00 nothing is done yet,
+ * and a counter that reads zero every morning teaches people to ignore it.
+ */
+async function computeStreak(
+  db: SqlDatabase,
+  stored: StoredHabit,
+  today: LocalDate,
+): Promise<number> {
+  const habit = toCoreHabit(stored);
+  const earliest = addDays(today, -LOOKBACK_DAYS);
+
+  const rows = await db.all<{ local_date: string; status: string }>(
+    `SELECT local_date, status FROM ${WINDOWS_TABLE}
+      WHERE habit_key = ? AND local_date >= ?`,
+    [stored.key, earliest],
+  );
+
+  // A date is complete only when every one of its windows is done. `skipped`
+  // counts as done: the escape hatch for travel and illness must not paint the
+  // day red.
+  const complete = new Map<LocalDate, boolean>();
+  for (const row of rows) {
+    const done = row.status === 'satisfied' || row.status === 'skipped';
+    complete.set(row.local_date, (complete.get(row.local_date) ?? true) && done);
+  }
+
+  const applies = (date: LocalDate): boolean =>
+    habit.schedule.kind === 'quota' || appliesOnDate(habit, date);
+
+  let running = applies(windowDateFor(habit, today)) && complete.get(windowDateFor(habit, today)) === true ? 1 : 0;
+  let cursor = previousWindowDate(habit, today);
+
+  // A unit the habit does not run on is neither a success nor a break, so it is
+  // stepped over without ending the run.
+  while (cursor >= earliest && (!applies(cursor) || complete.get(cursor) === true)) {
+    if (applies(cursor)) running += 1;
+    cursor = previousWindowDate(habit, cursor);
+  }
+
+  return running;
+}
+
+async function loggedTotal(
+  db: SqlDatabase,
+  profile: Profile,
+  stored: StoredHabit,
+  localDate: LocalDate,
+  windows: HabitWindow[],
+): Promise<number> {
+  const habit = toCoreHabit(stored);
+  const windowDate = windowDateFor(habit, localDate);
+  const range = instantRange(windows, profile, windowDate);
+
+  const events = await readEvents(
+    db,
+    stored.key,
+    range.from - EVENT_SEARCH_SLACK_MS,
+    range.to + EVENT_SEARCH_SLACK_MS,
+  );
+
+  let total = 0;
+  for (const event of events) {
+    if (event.voidedAt !== null) continue;
+    const key = windowDateFor(
+      habit,
+      resolveLocalDate(event.occurredAt, profile.timezone, profile.dayStart),
+    );
+    if (key === windowDate) total += event.value;
+  }
+
+  return Math.round(total * 1e6) / 1e6;
+}
+
+/**
+ * The instants a window set covers, or the local day when there are none — a
+ * habit that does not apply, a date before it existed.
+ */
+function instantRange(
+  windows: HabitWindow[],
+  profile: Profile,
+  windowDate: LocalDate,
+): { from: number; to: number } {
+  if (windows.length === 0) {
+    return {
+      from: toInstant(windowDate, profile.dayStart, profile.timezone),
+      to: toInstant(addDays(windowDate, 1), profile.dayStart, profile.timezone),
+    };
+  }
+
+  return {
+    from: Math.min(...windows.map((window) => window.opens_at)),
+    to: Math.max(...windows.map((window) => window.due_at)),
+  };
+}
+
+/**
+ * The plan already written down for a date, in the shape the generator produces.
+ *
+ * Only the *shape* — when each window opens, when it closes, and what it asked
+ * for. The fill and the status are not read back: they are derived from the log
+ * on every rebuild, and trusting the stored ones would make a rebuild
+ * accumulate instead of recompute.
+ */
+async function storedWindows(
+  db: SqlDatabase,
+  stored: StoredHabit,
+  windowDate: LocalDate,
+): Promise<WindowPlan[]> {
+  const rows = await db.all<{
+    idx: number;
+    local_date: string;
+    opens_at: number;
+    due_at: number;
+    expected_value: number | null;
+  }>(
+    `SELECT idx, local_date, opens_at, due_at, expected_value
+       FROM ${WINDOWS_TABLE}
+      WHERE habit_key = ? AND local_date = ?
+      ORDER BY idx`,
+    [stored.key, windowDate],
+  );
+
+  return rows.map((row) => ({
+    index: row.idx,
+    local_date: row.local_date,
+    opens_at: row.opens_at,
+    due_at: row.due_at,
+    expected_value: row.expected_value,
+  }));
+}
+
+/** The logical date a habit came into existence, in the user's own day. */
+function createdOn(stored: StoredHabit, profile: Profile): LocalDate {
+  return resolveLocalDate(stored.createdAt, profile.timezone, profile.dayStart);
+}
+
+/**
+ * Every day in `[from, to]`, as a rollup — enough to draw a calendar.
+ *
+ * Computed rather than fetched, like everything else now. It also settles a
+ * distinction the server's `/v1/calendar` gets wrong: a day with no windows is
+ * reported there as `none`, the same code it uses for "the habit does not run
+ * today". Those are different facts. A daily hydration habit reported as *not
+ * applicable* on a Thursday because the laptop was asleep is a lie in the data,
+ * and the streak walk consumes it as a break.
+ */
+export interface DayRollup {
+  localDate: LocalDate;
+  /** Habits that ran that day. Zero means none applied, not none exist. */
+  applicable: number;
+  /** Of those, how many ended the day satisfied or deliberately skipped. */
+  done: number;
+  /** True when at least one habit had something recorded against it. */
+  anyLogged: boolean;
+}
+
+export async function computeHistory(
+  db: SqlDatabase,
+  from: LocalDate,
+  to: LocalDate,
+  now: number,
+): Promise<DayRollup[]> {
+  const rollups: DayRollup[] = [];
+
+  for (let date = from; date <= to; date = addDays(date, 1)) {
+    const day = await computeDay(db, date, now);
+    if (day === null) return [];
+
+    const applicable = day.habits.filter((habit) => habit.windows.length > 0);
+
+    rollups.push({
+      localDate: date,
+      applicable: applicable.length,
+      done: applicable.filter((habit) =>
+        habit.windows.every(
+          (window) => window.status === 'satisfied' || window.status === 'skipped',
+        ),
+      ).length,
+      anyLogged: applicable.some((habit) => habit.progress.done > 0),
+    });
+  }
+
+  return rollups;
+}
+
+/** The anchor a `periodic` schedule counts its interval from. */
+async function lastCompletedDate(
+  db: SqlDatabase,
+  habitKey: string,
+): Promise<{ lastCompletedDate?: LocalDate }> {
+  const rows = await db.all<{ local_date: string }>(
+    `SELECT local_date FROM ${WINDOWS_TABLE}
+      WHERE habit_key = ? AND status = 'satisfied'
+      ORDER BY local_date DESC LIMIT 1`,
+    [habitKey],
+  );
+
+  const found = rows[0]?.local_date;
+  return found === undefined ? {} : { lastCompletedDate: found };
+}
+
+function toCoreHabit(stored: StoredHabit): Habit {
+  const definition = stored.definition;
+  return {
+    id: stored.id,
+    key: stored.key,
+    type: definition.type,
+    schedule: definition.schedule,
+    unit: definition.unit,
+    target_value: definition.target_value,
+    step_value: definition.step_value,
+    ...(definition.reminders ? { reminders: definition.reminders } : {}),
+    dedupe_seconds: definition.dedupe_seconds,
+    backfill_hours: definition.backfill_hours,
+    ...(definition.days_of_week ? { days_of_week: definition.days_of_week } : {}),
+    active: definition.active,
+  };
+}
+
+function toPayload(window: HabitWindow): TodayWindow {
+  return {
+    id: window.id,
+    index: window.index,
+    opens_at: new Date(window.opens_at).toISOString(),
+    due_at: new Date(window.due_at).toISOString(),
+    expected_value: window.expected_value,
+    filled_value: window.filled_value,
+    status: window.status,
+  };
+}

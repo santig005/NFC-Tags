@@ -9,9 +9,16 @@
 
 import type { EventEntry, TagView, TodayResponse } from '@nfc-tags/schemas';
 import { readCache, writeCache } from './cache';
+import type { Cached } from './cache';
 import { readSettings } from './settings';
+import type { Settings } from './settings';
 import { buildApi, buildQueue, database } from './sync';
+import { computeDay, computeHistory, computeToday, listEntries } from './engine';
+import type { DayRollup } from './engine';
+import { traced } from './trace';
+import { readHabits, recordLocalEvent, voidLocalEvent } from './snapshot';
 import { SqliteQueueStorage } from './queueStorage';
+import type { SqlDatabase } from './sql';
 
 const TODAY_KEY = 'today';
 const TAGS_KEY = 'tags';
@@ -30,9 +37,87 @@ export interface Fetched<T> {
   error?: string;
 }
 
-/** The day, from the server when it can be reached and from disk when it cannot. */
+/**
+ * The day, computed here.
+ *
+ * This is the inversion arriving at the screen. It used to be
+ * `load(TODAY_KEY, api => api.today())` — the server's answer, cached so a
+ * sleeping laptop showed something rather than nothing. What it showed was
+ * yesterday, confidently, for as long as the laptop stayed asleep.
+ *
+ * Now the answer is built from the local tables, which makes it *today's* by
+ * construction: there is no staleness to report because nothing was fetched.
+ *
+ * The server is still the fallback, for exactly one case — a phone that has
+ * never synced and so has no snapshot to compute from. That path keeps its cache
+ * and its "showing another day" warning, because on that path they are still the
+ * honest thing to say.
+ */
 export async function loadToday(): Promise<Fetched<TodayResponse>> {
+  try {
+    const db = await database();
+    const now = Date.now();
+    const local = await traced('engine: compute today', () => computeToday(db, now));
+    if (local !== null) return { value: local, fetchedAt: now, stale: false };
+  } catch (cause) {
+    // Falling through rather than returning: a phone that can still reach the
+    // server should show the server's day rather than an error, and the error
+    // surfaces anyway if that fails too.
+    return load<TodayResponse>(TODAY_KEY, (api) => api.today(), describe(cause));
+  }
+
   return load<TodayResponse>(TODAY_KEY, (api) => api.today());
+}
+
+/**
+ * A window of past days, rolled up.
+ *
+ * Local, like the day itself. `GET /v1/calendar` exists and is not used, partly
+ * because it needs a server and partly because it reports a day with no record
+ * as `none` — the same code it uses for "the habit does not run that day". This
+ * keeps the two apart.
+ */
+export async function loadHistory(days: number): Promise<Fetched<DayRollup[]>> {
+  try {
+    const db = await database();
+    const now = Date.now();
+    const today = await computeToday(db, now);
+    if (today === null) {
+      return { value: null, fetchedAt: null, stale: false, error: NOT_SYNCED };
+    }
+
+    const from = shiftDate(today.local_date, -(days - 1));
+    return {
+      value: await computeHistory(db, from, today.local_date, now),
+      fetchedAt: now,
+      stale: false,
+    };
+  } catch (cause) {
+    return { value: null, fetchedAt: null, stale: false, error: describe(cause) };
+  }
+}
+
+/** One past day in full, for the screen that lets it be corrected. */
+export async function loadDay(localDate: string): Promise<Fetched<TodayResponse>> {
+  try {
+    const db = await database();
+    const now = Date.now();
+    const day = await computeDay(db, localDate, now);
+    if (day === null) {
+      return { value: null, fetchedAt: null, stale: false, error: NOT_SYNCED };
+    }
+    return { value: day, fetchedAt: now, stale: false };
+  } catch (cause) {
+    return { value: null, fetchedAt: null, stale: false, error: describe(cause) };
+  }
+}
+
+/** Calendar arithmetic on the date itself, so no DST shift can move it. */
+function shiftDate(date: string, days: number): string {
+  const [year, month, day] = date.split('-').map(Number);
+  const shifted = new Date(Date.UTC(year ?? 1970, (month ?? 1) - 1, (day ?? 1) + days));
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())}`;
 }
 
 /** Every sticker, with the habit it means and when it last proved it works. */
@@ -41,13 +126,30 @@ export async function loadTags(): Promise<Fetched<{ tags: TagView[] }>> {
 }
 
 /**
- * A habit's entries for the day.
+ * A habit's entries for the day, from the local log.
  *
- * Not cached, because it exists to be acted on: a list of things to delete has
- * to be the real list, and offering an undo for an entry that may already be
- * gone is worse than saying the server cannot be reached.
+ * This used to ask the server, on the reasoning that a list of things to delete
+ * has to be the real list. That reasoning inverted the moment a tap started
+ * counting locally: the newest entry — the one most likely to be the mistake
+ * someone wants gone — is precisely the one the server has not heard of yet. It
+ * showed up in the totals and not in the list, so it could be seen and not
+ * removed.
+ *
+ * The local log is now the real list. It is a superset of the server's: it holds
+ * everything the server has, plus whatever is still queued.
  */
 export async function loadEntries(habitKey: string): Promise<Fetched<EventEntry[]>> {
+  try {
+    const db = await database();
+    const now = Date.now();
+    const entries = await traced('engine: list entries', () => listEntries(db, habitKey, now));
+    if (entries !== null) return { value: entries, fetchedAt: now, stale: false };
+  } catch (cause) {
+    return { value: null, fetchedAt: null, stale: false, error: describe(cause) };
+  }
+
+  // No snapshot yet — a phone that has never synced. The server is the only
+  // place these can come from.
   const settings = await readSettings(await database());
   if (!settings) return { value: null, fetchedAt: null, stale: false, error: NOT_SET_UP };
 
@@ -88,6 +190,21 @@ export async function logManual(habitKey: string, value?: number): Promise<LogOu
     ...(value === undefined ? {} : { value }),
   });
 
+  // Into the local log as well as the queue, so the number moves now rather than
+  // when a sync comes back. `step_value` is resolved by the engine when no value
+  // was given, the same way the server resolves it.
+  if (result.status !== 'rejected') {
+    await recordLocalEvent(db, {
+      clientEventId: result.client_event_id,
+      habitKey,
+      source: 'manual',
+      // Read back from the queue rather than stamped again here, so the local
+      // row carries the same instant the server will eventually be told about.
+      occurredAt: (await queuedAt(db, result.client_event_id)) ?? Date.now(),
+      value: value ?? (await stepValueOf(db, habitKey)),
+    });
+  }
+
   if (result.status === 'synced') {
     return { synced: true, message: result.response.message };
   }
@@ -116,6 +233,12 @@ export async function undoEntry(clientEventId: string): Promise<LogOutcome> {
   const api = buildApi(settings);
   const result = await buildQueue(api, new SqliteQueueStorage(db)).undo(clientEventId);
 
+  // Locally first, and for every outcome that means "this no longer counts" —
+  // including the queued one, where the server has not been told yet. The day on
+  // screen has to stop counting it now, which is the whole point of the engine
+  // being here.
+  if (result.status !== 'rejected') await voidLocalEvent(db, clientEventId, Date.now());
+
   if (result.status === 'undone') return { synced: true, message: result.response.message };
   if (result.status === 'cancelled') return { synced: true };
   if (result.status === 'queued') return { synced: false };
@@ -129,15 +252,37 @@ export async function undoEntry(clientEventId: string): Promise<LogOutcome> {
   }
 }
 
+const NOT_SYNCED =
+  'Nothing to show yet — this phone has not taken a copy from the server.';
+
 const NOT_SET_UP = 'Not set up yet — add the server address and a device token in Settings.';
 
 async function load<T>(
   key: string,
   fetch: (api: ReturnType<typeof buildApi>) => Promise<T>,
+  /** Why the caller could not answer locally. Shown if the server cannot either. */
+  localFailure?: string,
 ): Promise<Fetched<T>> {
-  const db = await database();
-  const cached = await readCache<T>(db, key);
-  const settings = await readSettings(db);
+  // Opening the database is inside the guard, not before it.
+  //
+  // It used to sit outside: `database()` runs the migrations, and a migration
+  // that throws made this function *reject* rather than return. The caller does
+  // `setState(await loadToday())`, so nothing was ever set — the screen kept its
+  // initial `{ value: null, error: undefined }` and rendered the "No habits yet"
+  // placeholder, which is the message for an account with no habits rather than
+  // for a database that would not open. A failure that presents as an empty
+  // dashboard is worse than a crash, because there is nothing to search for.
+  let db: SqlDatabase;
+  let cached: Cached<T> | null;
+  let settings: Settings | null;
+
+  try {
+    db = await database();
+    cached = await readCache<T>(db, key);
+    settings = await readSettings(db);
+  } catch (cause) {
+    return { value: null, fetchedAt: null, stale: false, error: localFailure ?? describe(cause) };
+  }
 
   if (!settings) {
     return {
@@ -160,11 +305,32 @@ async function load<T>(
       value: cached?.value ?? null,
       fetchedAt: cached?.fetchedAt ?? null,
       stale: cached !== null,
-      error: describe(cause),
+      error: localFailure ?? describe(cause),
     };
   }
 }
 
+/** What one entry of this habit is worth when no amount was given. */
+async function stepValueOf(db: SqlDatabase, habitKey: string): Promise<number> {
+  const habit = (await readHabits(db)).find((candidate) => candidate.key === habitKey);
+  // The engine's own default for a habit with no step: one of whatever it counts.
+  return habit?.definition.step_value ?? 1;
+}
+
+/** The instant the queue stamped an entry with, so the local copy matches it. */
+async function queuedAt(db: SqlDatabase, clientEventId: string): Promise<number | null> {
+  const rows = await db.all<{ occurred_at: number }>(
+    'SELECT occurred_at FROM queue WHERE client_event_id = ?',
+    [clientEventId],
+  );
+  return rows[0]?.occurred_at ?? null;
+}
+
+/**
+ * Never empty. An `Error` with a blank message would render as nothing at all,
+ * which is the same silence this function exists to prevent.
+ */
 function describe(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
+  const described = cause instanceof Error ? cause.message : String(cause);
+  return described.trim() === '' ? `Unexpected ${typeof cause} with no message` : described;
 }
