@@ -424,3 +424,60 @@ export type DayStatus = z.infer<typeof dayStatusSchema>;
 export type CalendarDay = z.infer<typeof calendarDaySchema>;
 export type CalendarHabit = z.infer<typeof calendarHabitSchema>;
 export type CalendarResponse = z.infer<typeof calendarResponseSchema>;
+
+/**
+ * `GET /v1/export` — everything needed to run the engine somewhere else.
+ *
+ * The other endpoints all answer a question ("how is today going", "what did I
+ * log on Tuesday"). This one hands over the *inputs*: the profile that defines a
+ * day, the habit definitions that generate windows, and the whole event log.
+ * Given these three a client can compute every other endpoint's answer for
+ * itself, which is the point — see docs/moving-the-engine.md.
+ *
+ * It is deliberately not a view. `GET /v1/habits` returns habits with today's
+ * progress attached, which is right for a screen and useless for an engine: it
+ * carries no `schedule`, no reminder config, no dedupe window.
+ */
+export const exportedHabitSchema = z.object({
+  id: z.string(),
+  /** Null while the habit is in use. Archived habits are exported too, because
+   *  their history exists and a client that dropped them could not explain it. */
+  archived_at: isoDateTimeSchema.nullable(),
+  created_at: isoDateTimeSchema,
+  /** The same shape the profile seed and `POST /v1/habits` use, on purpose. */
+  definition: habitDefinitionSchema,
+});
+
+export const exportedEventSchema = z.object({
+  client_event_id: z.string(),
+  /** By key rather than id: stable, readable, and what a client already sends. */
+  habit_key: slugSchema,
+  source: eventSourceSchema,
+  occurred_at: isoDateTimeSchema,
+  value: z.number(),
+  /** Set when the entry was undone. The row survives; its effect does not. */
+  voided_at: isoDateTimeSchema.nullable(),
+});
+
+export const exportResponseSchema = z.object({
+  exported_at: isoDateTimeSchema,
+  profile: z.object({
+    timezone: z.string(),
+    day_start: z.string(),
+    quiet_from: z.string().nullable(),
+    quiet_to: z.string().nullable(),
+  }),
+  habits: z.array(exportedHabitSchema),
+  /**
+   * Only entries that were applied, oldest first.
+   *
+   * Duplicates and rejections are audit trail: replaying them would either
+   * change nothing or re-run a decision the engine already made against state
+   * that no longer exists. What a rebuild needs is what counted.
+   */
+  events: z.array(exportedEventSchema),
+});
+
+export type ExportedHabit = z.infer<typeof exportedHabitSchema>;
+export type ExportedEvent = z.infer<typeof exportedEventSchema>;
+export type ExportResponse = z.infer<typeof exportResponseSchema>;

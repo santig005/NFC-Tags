@@ -1,0 +1,302 @@
+/**
+ * Taking a copy of everything the engine needs, and keeping it.
+ *
+ * This is the first half of the inversion in `docs/moving-the-engine.md`: the
+ * phone stops being a client that displays the server's answer and starts
+ * holding the inputs that answer is derived from. Nothing computes anything
+ * locally yet — that is phase 2 — but after this runs, everything needed to is
+ * on the device.
+ *
+ * Two rules shape the whole file.
+ *
+ * **Importing is idempotent.** Every write is an upsert keyed by something the
+ * server and the phone already agree on: a habit's `key`, an event's
+ * `client_event_id`. Running an import twice, or against a snapshot that
+ * overlaps one already applied, converges rather than accumulates. That matters
+ * more than it sounds: the import will eventually run on a schedule, on a
+ * connection that drops, and a half-applied snapshot must be safe to re-apply.
+ *
+ * **The local log is a superset, never a subset.** The snapshot carries what the
+ * server knows. The phone may hold taps the server has not seen — sitting in the
+ * queue, captured offline — and an import must not erase them. So it inserts and
+ * updates; it never deletes an event.
+ */
+
+import type { ExportResponse } from '@nfc-tags/schemas';
+import type { HabitDefinition } from '@nfc-tags/schemas';
+import { EVENTS_TABLE, HABITS_TABLE, SETTINGS_TABLE } from './migrations';
+import type { SqlDatabase } from './sql';
+
+/** The day's shape, as the engine needs it. Mirrors the server's `users` row. */
+export interface Profile {
+  timezone: string;
+  dayStart: string;
+  quietFrom: string | null;
+  quietTo: string | null;
+}
+
+export interface StoredHabit {
+  id: string;
+  key: string;
+  definition: HabitDefinition;
+  archivedAt: number | null;
+  createdAt: number;
+}
+
+export interface StoredEvent {
+  clientEventId: string;
+  habitKey: string;
+  source: string;
+  occurredAt: number;
+  value: number;
+  voidedAt: number | null;
+}
+
+export interface ImportResult {
+  habits: number;
+  events: number;
+  /** Entries already on the device that the snapshot did not mention. */
+  localOnly: number;
+}
+
+const PROFILE_KEYS = {
+  timezone: 'profile_timezone',
+  dayStart: 'profile_day_start',
+  quietFrom: 'profile_quiet_from',
+  quietTo: 'profile_quiet_to',
+  importedAt: 'snapshot_imported_at',
+} as const;
+
+/** The profile the engine resolves days against, or null before the first import. */
+export async function readProfile(db: SqlDatabase): Promise<Profile | null> {
+  const rows = await db.all<{ key: string; value: string }>(
+    `SELECT key, value FROM ${SETTINGS_TABLE}`,
+  );
+  const map = new Map(rows.map((row) => [row.key, row.value]));
+
+  const timezone = map.get(PROFILE_KEYS.timezone);
+  const dayStart = map.get(PROFILE_KEYS.dayStart);
+  if (!timezone || !dayStart) return null;
+
+  return {
+    timezone,
+    dayStart,
+    quietFrom: map.get(PROFILE_KEYS.quietFrom) ?? null,
+    quietTo: map.get(PROFILE_KEYS.quietTo) ?? null,
+  };
+}
+
+/** When a snapshot was last applied. Null when none ever has been. */
+export async function readImportedAt(db: SqlDatabase): Promise<number | null> {
+  const rows = await db.all<{ value: string }>(
+    `SELECT value FROM ${SETTINGS_TABLE} WHERE key = ?`,
+    [PROFILE_KEYS.importedAt],
+  );
+  const raw = rows[0]?.value;
+  const parsed = raw === undefined ? Number.NaN : Number(raw);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export async function importSnapshot(
+  db: SqlDatabase,
+  snapshot: ExportResponse,
+  now: number,
+): Promise<ImportResult> {
+  await writeProfile(db, snapshot.profile);
+
+  for (const habit of snapshot.habits) {
+    // Keyed by `key`, not `id`. The key is what an event refers to and what a
+    // sticker resolves to, and it is the one identifier that survives an account
+    // being re-seeded — which is how this database will most often meet a habit
+    // it already has under a different id.
+    await db.run(
+      `INSERT INTO ${HABITS_TABLE} (id, key, definition, archived_at, created_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         id          = excluded.id,
+         definition  = excluded.definition,
+         archived_at = excluded.archived_at,
+         created_at  = excluded.created_at`,
+      [
+        habit.id,
+        habit.definition.key,
+        JSON.stringify(habit.definition),
+        habit.archived_at === null ? null : Date.parse(habit.archived_at),
+        Date.parse(habit.created_at),
+      ],
+    );
+  }
+
+  for (const event of snapshot.events) {
+    // `occurred_at` and `value` are deliberately not updated on conflict: they
+    // are facts about the tap, fixed when it happened. Only `voided_at` moves,
+    // because undoing is the one thing that can happen to an entry afterwards.
+    await db.run(
+      `INSERT INTO ${EVENTS_TABLE}
+         (client_event_id, habit_key, source, occurred_at, value, voided_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(client_event_id) DO UPDATE SET voided_at = excluded.voided_at`,
+      [
+        event.client_event_id,
+        event.habit_key,
+        event.source,
+        Date.parse(event.occurred_at),
+        event.value,
+        event.voided_at === null ? null : Date.parse(event.voided_at),
+      ],
+    );
+  }
+
+  await db.run(
+    `INSERT INTO ${SETTINGS_TABLE} (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+    [PROFILE_KEYS.importedAt, String(now)],
+  );
+
+  // Every event in the snapshot is now in the table, so whatever the table holds
+  // beyond the snapshot's own count is what the server has never seen. Expected
+  // to be zero on a first import and non-zero whenever taps are waiting in the
+  // queue; a number that keeps growing is the queue failing to drain.
+  const localOnly = (await countEvents(db)) - snapshot.events.length;
+
+  return {
+    habits: snapshot.habits.length,
+    events: snapshot.events.length,
+    localOnly: Math.max(0, localOnly),
+  };
+}
+
+/**
+ * Puts an entry into the local log the moment it is made.
+ *
+ * The queue exists to deliver a tap; this exists to make it *count* — the engine
+ * reads this table, so without it a tap would sit in the queue and the number on
+ * screen would not move until a sync came back. Which is exactly the complaint
+ * the whole inversion is answering.
+ *
+ * Keyed by `client_event_id`, so the snapshot that eventually brings the same
+ * entry back from the server collapses onto this row rather than doubling it.
+ */
+export async function recordLocalEvent(
+  db: SqlDatabase,
+  event: {
+    clientEventId: string;
+    habitKey: string;
+    source: string;
+    occurredAt: number;
+    value: number;
+  },
+): Promise<void> {
+  await db.run(
+    `INSERT INTO ${EVENTS_TABLE}
+       (client_event_id, habit_key, source, occurred_at, value, voided_at)
+     VALUES (?, ?, ?, ?, ?, NULL)
+     ON CONFLICT(client_event_id) DO NOTHING`,
+    [event.clientEventId, event.habitKey, event.source, event.occurredAt, event.value],
+  );
+}
+
+/** Marks an entry undone locally, so the day stops counting it immediately. */
+export async function voidLocalEvent(
+  db: SqlDatabase,
+  clientEventId: string,
+  at: number,
+): Promise<void> {
+  await db.run(
+    `UPDATE ${EVENTS_TABLE} SET voided_at = ? WHERE client_event_id = ? AND voided_at IS NULL`,
+    [at, clientEventId],
+  );
+}
+
+export async function readHabits(db: SqlDatabase): Promise<StoredHabit[]> {
+  const rows = await db.all<{
+    id: string;
+    key: string;
+    definition: string;
+    archived_at: number | null;
+    created_at: number;
+  }>(`SELECT id, key, definition, archived_at, created_at FROM ${HABITS_TABLE} ORDER BY key`);
+
+  return rows.flatMap((row) => {
+    try {
+      return [
+        {
+          id: row.id,
+          key: row.key,
+          definition: JSON.parse(row.definition) as HabitDefinition,
+          archivedAt: row.archived_at,
+          createdAt: row.created_at,
+        },
+      ];
+    } catch {
+      // A definition written by a build whose schema has since changed shape.
+      // Skipped rather than thrown: one unreadable habit must not take the
+      // dashboard down with it, and the next import replaces it.
+      return [];
+    }
+  });
+}
+
+/**
+ * The events for one habit inside an instant range, oldest first.
+ *
+ * Voided entries are returned and flagged rather than filtered out, for the same
+ * reason the server returns them: whether an undone tap counts is the engine's
+ * decision, and a reader that hides them cannot show a day's history honestly.
+ */
+export async function readEvents(
+  db: SqlDatabase,
+  habitKey: string,
+  from: number,
+  to: number,
+): Promise<StoredEvent[]> {
+  const rows = await db.all<{
+    client_event_id: string;
+    habit_key: string;
+    source: string;
+    occurred_at: number;
+    value: number;
+    voided_at: number | null;
+  }>(
+    `SELECT client_event_id, habit_key, source, occurred_at, value, voided_at
+       FROM ${EVENTS_TABLE}
+      WHERE habit_key = ? AND occurred_at >= ? AND occurred_at < ?
+      ORDER BY occurred_at`,
+    [habitKey, from, to],
+  );
+
+  return rows.map((row) => ({
+    clientEventId: row.client_event_id,
+    habitKey: row.habit_key,
+    source: row.source,
+    occurredAt: row.occurred_at,
+    value: row.value,
+    voidedAt: row.voided_at,
+  }));
+}
+
+async function writeProfile(db: SqlDatabase, profile: ExportResponse['profile']): Promise<void> {
+  const entries: [string, string | null][] = [
+    [PROFILE_KEYS.timezone, profile.timezone],
+    [PROFILE_KEYS.dayStart, profile.day_start],
+    [PROFILE_KEYS.quietFrom, profile.quiet_from],
+    [PROFILE_KEYS.quietTo, profile.quiet_to],
+  ];
+
+  for (const [key, value] of entries) {
+    if (value === null) {
+      await db.run(`DELETE FROM ${SETTINGS_TABLE} WHERE key = ?`, [key]);
+      continue;
+    }
+    await db.run(
+      `INSERT INTO ${SETTINGS_TABLE} (key, value) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      [key, value],
+    );
+  }
+}
+
+async function countEvents(db: SqlDatabase): Promise<number> {
+  const rows = await db.all<{ n: number }>(`SELECT COUNT(*) AS n FROM ${EVENTS_TABLE}`);
+  return rows[0]?.n ?? 0;
+}

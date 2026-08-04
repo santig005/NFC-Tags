@@ -4,6 +4,7 @@ import { authMiddleware } from './auth.js';
 import { systemClock } from './clock.js';
 import type { Clock } from './clock.js';
 import { calendarRoute } from './routes/calendar.js';
+import { exportRoute } from './routes/export.js';
 import { devicesRoute } from './routes/devices.js';
 import { eventsRoute } from './routes/events.js';
 import { habitsRoute } from './routes/habits.js';
@@ -31,6 +32,7 @@ export function createApp(db: Db, options: AppOptions = {}) {
   app.route('/v1/calendar', calendarRoute(db, clock));
   app.route('/v1/devices', devicesRoute(db, clock));
   app.route('/v1/events', eventsRoute(db, clock));
+  app.route('/v1/export', exportRoute(db, clock));
   app.route('/v1/habits', habitsRoute(db, clock));
   app.route('/v1/summary', summaryRoute(db, clock));
   app.route('/v1/tags', tagsRoute(db, clock));

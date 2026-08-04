@@ -14,6 +14,22 @@ export const SETTINGS_TABLE = 'settings';
 export const CACHE_TABLE = 'cache';
 
 /**
+ * The three the engine needs to compute a day without asking anyone.
+ *
+ * `habits` and `events` are the inputs — definitions and the log. `windows` is
+ * derived from them and stored anyway, because generating one needs the habit
+ * config that was in effect on that date, and re-deriving a year of days on
+ * every read would be the one expensive thing in an otherwise cheap model.
+ *
+ * Note what is *not* here: streaks, progress, "behind by". Anything computable
+ * from these three in a single indexed pass is computed on read, so it can never
+ * disagree with the log — see docs/moving-the-engine.md §3.2.
+ */
+export const HABITS_TABLE = 'habits';
+export const EVENTS_TABLE = 'events';
+export const WINDOWS_TABLE = 'windows';
+
+/**
  * Ordered and append-only. Each entry runs once, on a database whose
  * `user_version` is below its index. Never edit one that has shipped — the
  * phones that already ran it will not run it again.
@@ -50,6 +66,56 @@ const MIGRATIONS: string[] = [
      value      TEXT    NOT NULL,
      fetched_at INTEGER NOT NULL
    );`,
+
+  // The engine's own tables. Written by an import from the server today; owned
+  // outright once the day is computed here rather than fetched.
+  `CREATE TABLE IF NOT EXISTS ${HABITS_TABLE} (
+     id          TEXT PRIMARY KEY NOT NULL,
+     key         TEXT    NOT NULL UNIQUE,
+     -- The habit definition verbatim, as the shared schema defines it. Stored
+     -- whole rather than as columns because it is validated by that schema on
+     -- the way in and handed to core untouched on the way out; splitting it
+     -- would mean a migration here every time a schedule gains a field.
+     definition  TEXT    NOT NULL,
+     archived_at INTEGER,
+     created_at  INTEGER NOT NULL
+   );
+
+   CREATE TABLE IF NOT EXISTS ${EVENTS_TABLE} (
+     -- The key generated at the tap. Primary key here for the same reason it is
+     -- one on the server: replaying an import, or draining a queue twice, must
+     -- collapse rather than double-count.
+     client_event_id TEXT PRIMARY KEY NOT NULL,
+     habit_key       TEXT    NOT NULL,
+     source          TEXT    NOT NULL,
+     occurred_at     INTEGER NOT NULL,
+     value           REAL    NOT NULL,
+     voided_at       INTEGER
+   );
+   -- Replaying a day reads one habit over one instant range, in order.
+   CREATE INDEX IF NOT EXISTS idx_events_habit_time
+     ON ${EVENTS_TABLE} (habit_key, occurred_at);
+
+   CREATE TABLE IF NOT EXISTS ${WINDOWS_TABLE} (
+     id             TEXT PRIMARY KEY NOT NULL,
+     habit_key      TEXT    NOT NULL,
+     local_date     TEXT    NOT NULL,
+     idx            INTEGER NOT NULL,
+     opens_at       INTEGER NOT NULL,
+     due_at         INTEGER NOT NULL,
+     expected_value REAL,
+     filled_value   REAL    NOT NULL DEFAULT 0,
+     status         TEXT    NOT NULL,
+     satisfied_at   INTEGER,
+     reminders_sent INTEGER NOT NULL DEFAULT 0
+   );
+   -- One window per habit, date and index: rebuilding a day must replace its
+   -- windows rather than accumulate a second set beside them.
+   CREATE UNIQUE INDEX IF NOT EXISTS idx_windows_identity
+     ON ${WINDOWS_TABLE} (habit_key, local_date, idx);
+   -- The streak walk and the calendar both read a date range for one habit.
+   CREATE INDEX IF NOT EXISTS idx_windows_habit_date
+     ON ${WINDOWS_TABLE} (habit_key, local_date);`,
 ];
 
 /**

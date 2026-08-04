@@ -183,6 +183,23 @@ function Outcome({ outcome }: { outcome: SyncOutcome }) {
         </Text>
       ) : null}
 
+      {/*
+        The local copy of what the engine will run on. Shown because it is the
+        only visible sign that phase 1 of moving-the-engine did anything: nothing
+        on screen reads these tables yet, so without this line a working import
+        and a silently failing one look identical.
+      */}
+      {outcome.snapshot ? (
+        <Text style={styles.hint}>
+          Local copy: {outcome.snapshot.habits} habit
+          {outcome.snapshot.habits === 1 ? '' : 's'}, {outcome.snapshot.events} entr
+          {outcome.snapshot.events === 1 ? 'y' : 'ies'}
+          {outcome.snapshot.localOnly > 0
+            ? ` · ${outcome.snapshot.localOnly} not on the server yet`
+            : ''}
+        </Text>
+      ) : null}
+
       {outcome.ingest.unreadable.length > 0 ? (
         <Text style={styles.warning}>
           Unreadable spool files: {outcome.ingest.unreadable.join(', ')}

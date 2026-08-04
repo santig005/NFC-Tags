@@ -16,6 +16,8 @@ import { ApiClient, EventQueue } from '@nfc-tags/client';
 import type { FetchLike } from '@nfc-tags/client';
 import { fromExpoSqlite } from './sql';
 import type { SqlDatabase } from './sql';
+import { importSnapshot } from './snapshot';
+import type { ImportResult } from './snapshot';
 import { migrate } from './migrations';
 import { SqliteQueueStorage } from './queueStorage';
 import { ingestSpool } from './ingest';
@@ -64,6 +66,12 @@ export interface SyncOutcome {
   messages: string[];
   /** How many stickers the tap can now name. Absent when the refresh failed. */
   labelled?: number;
+  /**
+   * What the local copy of the engine's inputs took on this run. Absent when the
+   * server could not be asked, which is not yet a failure — nothing on screen
+   * reads these tables until the day is computed from them.
+   */
+  snapshot?: ImportResult;
   /** Set when the run could not even start. Never thrown: offline is normal. */
   error?: string;
   /**
@@ -112,6 +120,8 @@ export async function syncNow(): Promise<SyncOutcome> {
   // drain anything either.
   const labelled = await refreshLabels(api, labelSink());
 
+  const snapshot = await traced('sync: import snapshot', () => pullSnapshot(db, api));
+
   return {
     ingest,
     sent: result.sent,
@@ -119,8 +129,29 @@ export async function syncNow(): Promise<SyncOutcome> {
     remaining: result.remaining,
     messages: result.responses.map((response) => response.message),
     ...(labelled === null ? {} : { labelled }),
+    ...(snapshot === undefined ? {} : { snapshot }),
     ...(await stallReason(storage, result.sent)),
   };
+}
+
+/**
+ * Takes a copy of the profile, the habits and the log.
+ *
+ * Last in the run, and swallowing its own failures, because it is the only part
+ * of a sync that nothing on screen depends on *yet*. Once the day is computed
+ * from these tables it stops being optional — but until then a server that
+ * cannot answer this must not turn a successful drain into a failed sync.
+ *
+ * Ordered after the drain deliberately: a snapshot pulled first would not
+ * contain the taps this run is about to deliver, and the import would report
+ * every one of them as local-only for no reason.
+ */
+async function pullSnapshot(db: SqlDatabase, api: ApiClient): Promise<ImportResult | undefined> {
+  try {
+    return await importSnapshot(db, await api.exportSnapshot(), Date.now());
+  } catch {
+    return undefined;
+  }
 }
 
 /** The most recent failure still holding something up, if anything is. */

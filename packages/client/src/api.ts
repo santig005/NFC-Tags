@@ -10,6 +10,7 @@ import type {
   CalendarResponse,
   DeviceView,
   EventListResponse,
+  ExportResponse,
   LogEventRequestInput,
   LogEventResponse,
   TagListResponse,
@@ -104,6 +105,17 @@ export class ApiClient {
 
   today(): Promise<TodayResponse> {
     return this.request<TodayResponse>('GET', '/v1/today');
+  }
+
+  /**
+   * The profile, the habit definitions and the whole event log.
+   *
+   * Everything else on this client asks the server a question. This asks for the
+   * inputs, so the caller can answer its own — which is what lets the engine run
+   * on the phone rather than only here.
+   */
+  exportSnapshot(): Promise<ExportResponse> {
+    return this.request<ExportResponse>('GET', '/v1/export');
   }
 
   summary(week?: string): Promise<WeeklySummaryResponse> {
