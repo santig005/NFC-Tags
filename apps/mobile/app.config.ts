@@ -45,6 +45,9 @@ const config: ExpoConfig = {
     'expo-sqlite',
     'expo-background-task',
     ['./plugins/withTapHarness', { origin: tapOrigin, isolatedProcess: isolatedTapProcess }],
+    // Answers two open architecture questions on real hardware. Remove this line
+    // and `android-src/*Spike*.kt` once they are settled either way.
+    './plugins/withSpikes',
   ],
   extra: { tapOrigin, isolatedTapProcess },
 };
