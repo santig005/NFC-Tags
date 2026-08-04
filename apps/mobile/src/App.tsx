@@ -47,12 +47,23 @@ export function App() {
   // The moment a tap most often needs sending: the sticker was tapped, the
   // browser was never involved, and this is the first time JavaScript has run
   // since. Also the moment the dashboard is most likely to be wrong.
+  //
+  // Two triggers, and the first one was missing. `AppState` fires on a
+  // *transition*, and a cold start has none: the app is already `active` by the
+  // time this listener exists, so nothing was emitted and nothing synced until
+  // the app had been backgrounded and reopened at least once. That is precisely
+  // the tap's own path — tap, spool, open the app — which meant the case this
+  // was written for was the one it did not cover.
   useEffect(() => {
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') return;
+    const sync = () =>
       void syncNow()
         .catch(() => undefined)
         .then(refresh);
+
+    sync();
+
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') sync();
     });
     return () => subscription.remove();
   }, [refresh]);
