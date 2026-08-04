@@ -19,18 +19,25 @@ import { StatusBar } from 'expo-status-bar';
 import { TodayScreen } from './screens/TodayScreen';
 import { HabitScreen } from './screens/HabitScreen';
 import { StickersScreen } from './screens/StickersScreen';
+import { HistoryScreen } from './screens/HistoryScreen';
+import { DayScreen } from './screens/DayScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { DiagnosticsScreen } from './screens/DiagnosticsScreen';
 import { syncNow } from './sync';
 import { colour } from './theme';
 
-type Tab = 'today' | 'stickers' | 'settings';
+type Tab = 'today' | 'history' | 'stickers' | 'settings';
 
 /** A screen pushed over the tabs. `null` means the tab itself is showing. */
-type Stacked = { screen: 'habit'; habitKey: string } | { screen: 'diagnostics' } | null;
+type Stacked =
+  | { screen: 'habit'; habitKey: string }
+  | { screen: 'diagnostics' }
+  | { screen: 'day'; localDate: string }
+  | null;
 
 const TABS: { key: Tab; label: string; glyph: string }[] = [
   { key: 'today', label: 'Today', glyph: '◧' },
+  { key: 'history', label: 'History', glyph: '▤' },
   { key: 'stickers', label: 'Stickers', glyph: '◎' },
   { key: 'settings', label: 'Settings', glyph: '⚙' },
 ];
@@ -129,6 +136,28 @@ export function App() {
 
     if (stacked?.screen === 'diagnostics') {
       return <DiagnosticsScreen onBack={() => setStacked(null)} />;
+    }
+
+    if (stacked?.screen === 'day') {
+      return (
+        <DayScreen
+          key={`day-${stacked.localDate}-${generation}`}
+          localDate={stacked.localDate}
+          onBack={() => {
+            setStacked(null);
+            refresh();
+          }}
+        />
+      );
+    }
+
+    if (tab === 'history') {
+      return (
+        <HistoryScreen
+          key={`history-${generation}`}
+          onOpenDay={(localDate) => setStacked({ screen: 'day', localDate })}
+        />
+      );
     }
 
     if (tab === 'stickers') return <StickersScreen key={`stickers-${generation}`} />;
