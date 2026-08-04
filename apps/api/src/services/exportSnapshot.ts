@@ -66,6 +66,10 @@ export function exportSnapshot(db: Db, user: UserRow, now: number): ExportRespon
       occurred_at: new Date(event.occurredAt).toISOString(),
       value: event.value,
       voided_at: event.voidedAt === null ? null : new Date(event.voidedAt).toISOString(),
+      // Nothing recorded here yet: the contract for a correction exists before
+      // the ingest path that produces one.
+      corrected_for: null,
+      entered_at: null,
     })),
   };
 }

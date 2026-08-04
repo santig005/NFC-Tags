@@ -76,7 +76,9 @@ export const SNAPSHOT: ExportResponse = {
       "source": "api",
       "occurred_at": "2026-07-28T13:10:00.000Z",
       "value": 500,
-      "voided_at": null
+      "voided_at": null,
+      "corrected_for": null,
+      "entered_at": null
     },
     {
       "client_event_id": "test-event-000002",
@@ -84,7 +86,9 @@ export const SNAPSHOT: ExportResponse = {
       "source": "api",
       "occurred_at": "2026-07-28T14:40:00.000Z",
       "value": 500,
-      "voided_at": null
+      "voided_at": null,
+      "corrected_for": null,
+      "entered_at": null
     },
     {
       "client_event_id": "test-event-000003",
@@ -92,7 +96,9 @@ export const SNAPSHOT: ExportResponse = {
       "source": "api",
       "occurred_at": "2026-07-28T17:05:00.000Z",
       "value": 500,
-      "voided_at": null
+      "voided_at": null,
+      "corrected_for": null,
+      "entered_at": null
     },
     {
       "client_event_id": "test-event-000004",
@@ -100,7 +106,9 @@ export const SNAPSHOT: ExportResponse = {
       "source": "api",
       "occurred_at": "2026-07-28T18:00:00.000Z",
       "value": 500,
-      "voided_at": "2026-07-28T21:30:00.000Z"
+      "voided_at": "2026-07-28T21:30:00.000Z",
+      "corrected_for": null,
+      "entered_at": null
     }
   ]
 };

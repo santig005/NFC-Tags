@@ -61,6 +61,8 @@ export function listEvents(
     source: event.source,
     tag_id: event.tagId,
     voided: event.voidedAt !== null,
+    corrected_for: null,
+    entered_at: null,
   }));
 
   return { local_date: localDate, timezone: user.timezone, entries };

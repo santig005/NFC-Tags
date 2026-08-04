@@ -224,6 +224,8 @@ export async function listEntries(
         // Voided entries stay on the list, struck through. Hiding them would
         // make this the only place in the app that erases evidence.
         voided: event.voidedAt !== null,
+        corrected_for: null,
+        entered_at: null,
       }))
       // Most recent first: the entry most likely to be a mistake is the last one.
       .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at))

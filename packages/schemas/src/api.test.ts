@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
+  eventEntrySchema,
+  exportedEventSchema,
   logEventBatchRequestSchema,
   logEventRequestSchema,
   logEventResponseSchema,
@@ -51,6 +53,116 @@ describe('log event request', () => {
     expect(
       logEventRequestSchema.safeParse(request({ occurred_at: '2026-07-28T14:03:11' })).success,
     ).toBe(false);
+  });
+});
+
+describe('correction envelope', () => {
+  const correction = { for_date: '2026-07-28', entered_at: '2026-08-04T10:12:33.000Z' };
+
+  it('rides the ordinary log request', () => {
+    // Same endpoint, same batch, one optional field: a correction made offline
+    // has to drain through the same channel with the same idempotency.
+    const parsed = logEventRequestSchema.parse(
+      request({ source: 'manual', occurred_at: '2026-07-28T19:00:00.000Z', correction }),
+    );
+    expect(parsed.correction).toEqual(correction);
+  });
+
+  it('survives a batch drain', () => {
+    const parsed = logEventBatchRequestSchema.parse({
+      events: [request({ client_event_id: '01J8XAAAAAA0', correction })],
+    });
+    expect(parsed.events[0]?.correction?.for_date).toBe('2026-07-28');
+  });
+
+  it('is absent on an ordinary tap rather than empty', () => {
+    expect(logEventRequestSchema.parse(request()).correction).toBeUndefined();
+  });
+
+  it('demands both halves', () => {
+    // `for_date` alone cannot be cross-checked into an audit trail, and
+    // `entered_at` alone cannot be cross-checked at all.
+    expect(
+      logEventRequestSchema.safeParse(request({ correction: { for_date: '2026-07-28' } as never }))
+        .success,
+    ).toBe(false);
+    expect(
+      logEventRequestSchema.safeParse(
+        request({ correction: { entered_at: '2026-08-04T10:12:33.000Z' } as never }),
+      ).success,
+    ).toBe(false);
+  });
+
+  it('refuses a for_date that is not a local date', () => {
+    // An instant here would defeat the cross-check: the whole point is to
+    // compare the client's *resolved* date against the server's.
+    expect(
+      logEventRequestSchema.safeParse(
+        request({ correction: { ...correction, for_date: '2026-07-28T19:00:00.000Z' } } as never),
+      ).success,
+    ).toBe(false);
+  });
+
+  it('requires an explicit offset on entered_at', () => {
+    expect(
+      logEventRequestSchema.safeParse(
+        request({ correction: { ...correction, entered_at: '2026-08-04T10:12:33' } } as never),
+      ).success,
+    ).toBe(false);
+  });
+});
+
+describe('the marks a correction leaves', () => {
+  const entry = {
+    client_event_id: '01J8XABCDEF0',
+    habit_key: 'hydration',
+    habit_name: 'Hydration',
+    value: 250,
+    unit: 'ml',
+    occurred_at: '2026-07-28T19:00:00.000Z',
+    source: 'manual',
+    tag_id: null,
+    voided: false,
+  };
+
+  it('reads an entry from a build that predates corrections as uncorrected', () => {
+    const parsed = eventEntrySchema.parse(entry);
+    expect(parsed.corrected_for).toBeNull();
+    expect(parsed.entered_at).toBeNull();
+  });
+
+  it('carries the marks when they are there', () => {
+    const parsed = eventEntrySchema.parse({
+      ...entry,
+      corrected_for: '2026-07-28',
+      entered_at: '2026-08-04T10:12:33.000Z',
+    });
+    expect(parsed.corrected_for).toBe('2026-07-28');
+    expect(parsed.entered_at).toBe('2026-08-04T10:12:33.000Z');
+  });
+
+  it('carries them through an export too, so a restore is not a laundering', () => {
+    const parsed = exportedEventSchema.parse({
+      client_event_id: '01J8XABCDEF0',
+      habit_key: 'hydration',
+      source: 'manual',
+      occurred_at: '2026-07-28T19:00:00.000Z',
+      value: 250,
+      voided_at: null,
+      corrected_for: '2026-07-28',
+      entered_at: '2026-08-04T10:12:33.000Z',
+    });
+    expect(parsed.corrected_for).toBe('2026-07-28');
+
+    const older = exportedEventSchema.parse({
+      client_event_id: '01J8XABCDEF1',
+      habit_key: 'hydration',
+      source: 'nfc',
+      occurred_at: '2026-07-28T19:00:00.000Z',
+      value: 250,
+      voided_at: null,
+    });
+    expect(older.entered_at).toBeNull();
   });
 });
 

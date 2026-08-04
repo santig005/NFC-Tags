@@ -21,6 +21,34 @@ import {
   scheduleSchema,
 } from './habit.js';
 
+/**
+ * The envelope that turns an old-dated entry into a deliberate edit.
+ *
+ * Its *presence* is the authorisation: it waives the backfill horizon and
+ * nothing else. That is safe only because no automatic path can build one — the
+ * Android spool contract has three keys, `toQueuedEvent` hardcodes `nfc`, and
+ * `logManual` builds no such field. A machine cannot produce a correction; only
+ * a screen can. See docs/editing-a-past-day.md §1.
+ */
+export const correctionSchema = z.object({
+  /**
+   * The local date being corrected, as the *client* resolved it.
+   *
+   * A cross-check rather than decoration. The server recomputes the date from
+   * `occurred_at` and refuses a disagreement, which turns the one bug class that
+   * would land an edit silently on the wrong day — the two sides disagreeing
+   * about timezone or day start — into a loud refusal.
+   */
+  for_date: localDateSchema,
+  /**
+   * When the assertion was made, which is not when it arrives.
+   *
+   * `received_at` already exists but is the drain time, and a correction made
+   * offline can drain days later. Only the device knows this.
+   */
+  entered_at: isoDateTimeSchema,
+});
+
 export const logEventRequestSchema = z
   .object({
     /** Client-generated idempotency key: retries and double presses collapse. */
@@ -32,6 +60,8 @@ export const logEventRequestSchema = z
     source: eventSourceSchema.default('api'),
     /** Defaults to server receipt time when omitted. */
     occurred_at: isoDateTimeSchema.optional(),
+    /** Present only on a hand-made edit to a past day. */
+    correction: correctionSchema.optional(),
   })
   .refine((body) => Boolean(body.tag_id) !== Boolean(body.habit_key), {
     path: ['tag_id'],
@@ -125,6 +155,17 @@ export const eventEntrySchema = z.object({
   source: eventSourceSchema,
   tag_id: z.string().nullable(),
   voided: z.boolean(),
+  /**
+   * The date this entry was filed against by hand, or null for an ordinary tap.
+   *
+   * Kept apart from `occurred_at` because they answer different questions: the
+   * timestamp says when the thing happened, this says that a person asserted it
+   * afterwards. A list that cannot show the difference is a list that quietly
+   * presents reconstruction as observation.
+   */
+  corrected_for: localDateSchema.nullable().default(null),
+  /** When the correction was made, not when it reached the server. */
+  entered_at: isoDateTimeSchema.nullable().default(null),
 });
 
 export const eventListQuerySchema = z.object({
@@ -302,6 +343,7 @@ export type RegisterDeviceResponse = z.infer<typeof registerDeviceResponseSchema
 export type UpdateDeviceRequest = z.infer<typeof updateDeviceRequestSchema>;
 export type DeviceView = z.infer<typeof deviceViewSchema>;
 
+export type Correction = z.infer<typeof correctionSchema>;
 export type LogEventRequest = z.infer<typeof logEventRequestSchema>;
 export type LogEventRequestInput = z.input<typeof logEventRequestSchema>;
 export type LogEventResponse = z.infer<typeof logEventResponseSchema>;
@@ -457,6 +499,14 @@ export const exportedEventSchema = z.object({
   value: z.number(),
   /** Set when the entry was undone. The row survives; its effect does not. */
   voided_at: isoDateTimeSchema.nullable(),
+  /**
+   * The marks of a deliberate edit, carried so a restore is not a laundering.
+   *
+   * Defaulted rather than required: a snapshot taken by a build from before
+   * corrections existed still parses, and reads as what it is — no corrections.
+   */
+  corrected_for: localDateSchema.nullable().default(null),
+  entered_at: isoDateTimeSchema.nullable().default(null),
 });
 
 export const exportResponseSchema = z.object({
