@@ -279,6 +279,42 @@ describe('backfill', () => {
   });
 });
 
+/**
+ * These two tests are the whole authorisation model for editing a past day.
+ *
+ * The flag waives exactly one rejection. Anything it waived beyond that would be
+ * a second, quieter way to write history, and the first test below would still
+ * pass while the second stopped meaning anything.
+ */
+describe('corrections', () => {
+  it('applies an entry older than the backfill horizon', () => {
+    const habit: Habit = { ...hydration, backfill_hours: 36 };
+    const result = applyEvent({
+      habit,
+      windows: windowsFor(habit),
+      event: tap({ source: 'manual', occurred_at: at('08:00') - 40 * HOUR_MS }),
+      now: at('08:00'),
+      correction: true,
+    });
+
+    expect(result.status).toBe('applied');
+  });
+
+  it('still rejects a future timestamp', () => {
+    // Nothing authorises filling a window that has not opened. A correction is
+    // an assertion about what happened, and tomorrow has not.
+    const result = applyEvent({
+      habit: hydration,
+      windows: windowsFor(hydration),
+      event: tap({ source: 'manual', occurred_at: at('08:10') }),
+      now: at('08:00'),
+      correction: true,
+    });
+
+    expect(result).toMatchObject({ status: 'rejected', reason: 'future_timestamp' });
+  });
+});
+
 describe('rejections', () => {
   it('rejects timestamps beyond the clock-skew tolerance', () => {
     const result = applyEvent({

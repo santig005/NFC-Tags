@@ -38,10 +38,23 @@ export interface ApplyEventOptions {
    * caller wants to enforce.
    */
   recentEvents?: RecentEvent[];
+  /**
+   * A deliberate edit to a past day, asserted by a person on a screen.
+   *
+   * Waives `backfill_too_old` and nothing else. The horizon exists to stop a
+   * *stale queued tap* from reviving a window that was genuinely missed — and a
+   * stale tap and a hand-made correction have identical timestamps, so no
+   * amount of looking at the event can tell them apart. The permission has to
+   * arrive out of band, which is what this is.
+   *
+   * `future_timestamp` still fires, here and for every caller. A window that has
+   * not opened cannot have been filled, whoever is doing the asserting.
+   */
+  correction?: boolean;
 }
 
 export function applyEvent(options: ApplyEventOptions): ApplyResult {
-  const { habit, event, now, recentEvents = [] } = options;
+  const { habit, event, now, correction = false, recentEvents = [] } = options;
 
   if (habit.active === false) {
     return { status: 'rejected', reason: 'inactive_habit' };
@@ -56,9 +69,11 @@ export function applyEvent(options: ApplyEventOptions): ApplyResult {
     return { status: 'rejected', reason: 'future_timestamp' };
   }
 
-  const backfillLimit = (habit.backfill_hours ?? DEFAULT_BACKFILL_HOURS) * HOUR_MS;
-  if (now - event.occurred_at > backfillLimit) {
-    return { status: 'rejected', reason: 'backfill_too_old' };
+  if (!correction) {
+    const backfillLimit = (habit.backfill_hours ?? DEFAULT_BACKFILL_HOURS) * HOUR_MS;
+    if (now - event.occurred_at > backfillLimit) {
+      return { status: 'rejected', reason: 'backfill_too_old' };
+    }
   }
 
   // Idempotency guards against network retries and double-pressed buttons. It
@@ -98,7 +113,8 @@ function allocate(options: ApplyEventOptions, value: number): ApplyResult {
   for (const window of windows) {
     if (remaining <= 0) break;
     // `skipped` and `satisfied` windows are closed. `missed` ones can still be
-    // revived — the backfill horizon was already enforced above.
+    // revived — the backfill horizon was already enforced above, or deliberately
+    // waived there.
     if (window.status !== 'pending' && window.status !== 'missed') continue;
 
     if (isLimit) {
