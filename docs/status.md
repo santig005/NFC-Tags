@@ -10,6 +10,14 @@ Read [research.md](./research.md) for what NFC can and cannot do,
 [architecture.md](./architecture.md) for what runs where and who notifies whom.
 This file is the shortest path back into the work.
 
+**That decision is settled: the phone is the engine.**
+[where-the-engine-runs.md](./where-the-engine-runs.md) asked whether the server
+should stay authoritative or the phone should become the engine, and carries the
+hardware measurements that answered it; it was accepted on 2026-08-03.
+[moving-the-engine.md](./moving-the-engine.md) is how it gets done, in phases.
+What the chip carries is downstream of it, and it is deliberately the last phase,
+so the remaining stickers should still not be written yet.
+
 ---
 
 ## 1. What exists
@@ -228,6 +236,7 @@ These are load-bearing. Change them deliberately, not by accident.
 | **Snooze not built** | `POST /v1/windows/:id/snooze` is designed but needs a `snoozed_until` column and a check in the reminder engine. `skip` covers the escape hatch; snooze is the softer version of it. |
 | **The seed still only creates accounts** | `seedProfile` always mints a new user, so it cannot add to an existing one. That no longer matters for habits, which `POST /v1/habits` covers, but importing a whole profile into a live account is still not a thing. |
 | **Backfill does not honour `occurred_at`** | `design.md` §4.1 says a past entry is assigned to the window where `opens_at <= occurred_at < due_at`. It is not implemented: `allocate` fills windows in index order and reads `occurred_at` only to stamp `satisfied_at`. Indistinguishable for a normal tap, and wrong for "I did this at 3pm". Fixing it changes cascade semantics, so it needs a decision rather than a patch. |
+| **`toInstant` disagrees with its own contract on DST days** | `time.ts` §"Resolves a wall-clock date and time" promises that a nonexistent time shifts *forward* past the spring-forward gap and that an ambiguous time resolves to the *first* occurrence. Measured, it does the opposite of both: `toInstant('2026-03-29','02:30','Europe/Madrid')` returns 01:30 local — an hour earlier, and colliding with the real 01:30 — and the repeated autumn hour resolves to the second occurrence. Harmless in a zone without DST, wrong anywhere else, and identical whether the engine runs on the server or the phone. |
 | **SQLite, not Postgres** | Deliberate, to start without infrastructure. All SQL is in the service layer and instants are integers, so the move is a schema swap. |
 
 ---
