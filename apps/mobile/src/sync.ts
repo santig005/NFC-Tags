@@ -24,6 +24,7 @@ import { readSettings } from './settings';
 import type { Settings } from './settings';
 import { refreshLabels } from './labels';
 import { labelSink, spoolSource } from './spool';
+import { traced } from './trace';
 
 const DATABASE = 'nfc-tags.db';
 
@@ -103,8 +104,8 @@ export async function syncNow(): Promise<SyncOutcome> {
 
   const api = buildApi(settings);
   const queue = buildQueue(api, storage);
-  const result = await queue.drain();
-  await queue.prune(PRUNE_AFTER_MS);
+  const result = await traced('sync: drain queue', () => queue.drain());
+  await traced('sync: prune queue', () => queue.prune(PRUNE_AFTER_MS));
 
   // After the drain, not before: delivering taps is what this is for, and a tag
   // list is never worth delaying one for. It cannot throw, so it cannot cost the
@@ -156,13 +157,26 @@ export function buildQueue(api: ApiClient, storage: SqliteQueueStorage): EventQu
  * queue's error handling where it would look like a network fault.
  */
 const reactNativeFetch: FetchLike = async (input, init) => {
-  const response = await fetch(input, init);
+  // Traced here rather than per call site: this is the one funnel every request
+  // passes through, and the path is what identifies it on the Diagnostics
+  // screen. The query string is dropped — it is noise, and a device token has no
+  // business in a buffer that gets read out loud.
+  const response = await traced(`GET ${pathOf(input)}`, () => fetch(input, init));
   return {
     status: response.status,
     ok: response.ok,
     text: () => response.text(),
   };
 };
+
+/** Just the path, so `/v1/today` and `/v1/today?x=1` read as one thing. */
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return url;
+  }
+}
 
 /**
  * Idempotency keys for entries this app originates — a manual entry, an undo.

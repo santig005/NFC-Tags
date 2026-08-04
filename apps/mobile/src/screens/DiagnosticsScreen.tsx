@@ -18,6 +18,7 @@ import { byMostRecent, medianOf, summarise } from '../marks';
 import type { MetricRecord, Summary } from '../marks';
 import { clearSamples, pendingSpoolCount, readSamples } from '../spool';
 import { EngineSpikePanel } from '../spikes/EngineSpikePanel';
+import { TracePanel } from '../components/TracePanel';
 import { colour, space, tabular } from '../theme';
 
 /** Agreed before measuring, so the number arrives as a verdict and not a debate. */
@@ -56,6 +57,8 @@ export function DiagnosticsScreen({ onBack }: { onBack: () => void }) {
       <Pressable style={styles.back} onPress={onBack}>
         <Text style={styles.backText}>‹ Settings</Text>
       </Pressable>
+
+      <TracePanel />
 
       <EngineSpikePanel />
 
