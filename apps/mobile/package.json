@@ -6,16 +6,17 @@
   "private": true,
   "main": "index.ts",
   "scripts": {
-    "start": "pnpm --filter @nfc-tags/client build && expo start --dev-client",
+    "start": "pnpm --filter @nfc-tags/mobile^... build && expo start --dev-client",
     "prebuild": "expo prebuild --platform android",
-    "android": "pnpm --filter @nfc-tags/client build && expo run:android",
-    "typecheck": "pnpm --filter @nfc-tags/client... build && tsc --noEmit",
+    "android": "pnpm --filter @nfc-tags/mobile^... build && expo run:android",
+    "typecheck": "pnpm --filter @nfc-tags/mobile^... build && tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "bundle:check": "pnpm --filter @nfc-tags/client build && expo export --platform android --output-dir .expo/bundle-check"
+    "bundle:check": "pnpm --filter @nfc-tags/mobile^... build && expo export --platform android --output-dir .expo/bundle-check"
   },
   "dependencies": {
     "@nfc-tags/client": "workspace:*",
+    "@nfc-tags/core": "workspace:*",
     "@nfc-tags/schemas": "workspace:*",
     "expo": "~57.0.9",
     "expo-background-task": "~57.0.7",

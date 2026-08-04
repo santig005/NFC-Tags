@@ -56,6 +56,9 @@ importers:
       '@nfc-tags/client':
         specifier: workspace:*
         version: link:../../packages/client
+      '@nfc-tags/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@nfc-tags/schemas':
         specifier: workspace:*
         version: link:../../packages/schemas
