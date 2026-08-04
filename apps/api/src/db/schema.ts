@@ -171,6 +171,19 @@ export const events = sqliteTable(
      * immutable everywhere else.
      */
     voidedAt: integer('voided_at'),
+    /**
+     * The local date a person filed this entry against by hand, or null for an
+     * ordinary tap.
+     *
+     * Beside `occurred_at` rather than instead of it: the timestamp says when
+     * the thing happened, this says that somebody asserted it afterwards. A
+     * column rather than a flag because it is also the cross-check that was
+     * agreed — the client's own reading of the date, kept so a later timezone
+     * bug can be found rather than inferred.
+     */
+    correctedFor: text('corrected_for'),
+    /** When the correction was made. `received_at` is when it arrived. */
+    enteredAt: integer('entered_at'),
     /** Audit trail of how the value was split, for debugging and undo. */
     allocations: text('allocations', { mode: 'json' }).$type<Allocation[]>(),
   },

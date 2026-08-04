@@ -32,6 +32,27 @@ export type EventSource = 'nfc' | 'widget' | 'manual' | 'notification' | 'shortc
  */
 export const DELIBERATE_SOURCES: readonly EventSource[] = ['manual', 'widget', 'notification'];
 
+/**
+ * Sources that can only reach a server through a device's own durable spool.
+ *
+ * A different axis from `DELIBERATE_SOURCES`, which is about intent. This is
+ * about *who already accepted the event*: for these, the device's engine counted
+ * the tap when it happened, so a server refusing it as too old is a replica
+ * vetoing data its own writer accepted — permanent divergence, with nothing on
+ * screen to say so. The horizon is kept for `api` and `shortcut`, which is what
+ * a browser, an iOS Shortcut or a replayed request can reach, and where it is
+ * still doing the job it was written for.
+ *
+ * Being on this list is not an upgrade to a correction. A stale tap stays a
+ * stale tap: it keeps its own timestamp and is never marked as entered by hand.
+ */
+export const SPOOLED_SOURCES: readonly EventSource[] = [
+  'nfc',
+  'widget',
+  'notification',
+  'manual',
+];
+
 export type Schedule =
   /** Spread `target_value` across the day in `step_value` sized windows. */
   | {

@@ -6,7 +6,7 @@
  */
 
 import { and, eq, gte, isNull, lte } from 'drizzle-orm';
-import { applyEvent, resolveLocalDate } from '@nfc-tags/core';
+import { applyEvent, resolveLocalDate, SPOOLED_SOURCES } from '@nfc-tags/core';
 import type { EventSource, RecentEvent } from '@nfc-tags/core';
 import type { AchievementPayload, LogEventRequest, LogEventResponse } from '@nfc-tags/schemas';
 import type { Db } from '../db/client.js';
@@ -47,6 +47,7 @@ export function logEvent(ctx: LogEventContext, body: LogEventRequest): LogEventR
   }
 
   const { habit } = target;
+  const source = body.source as EventSource;
   const occurredAt = body.occurred_at ? Date.parse(body.occurred_at) : now;
   const localDate = resolveLocalDate(occurredAt, user.timezone, user.dayStart);
 
@@ -62,6 +63,9 @@ export function logEvent(ctx: LogEventContext, body: LogEventRequest): LogEventR
     return respond(ctx, habit, localDate, 'duplicate', 'idempotent');
   }
 
+  const refusal = body.correction && checkCorrection(ctx, habit, body.correction, localDate);
+  if (refusal) return respond(ctx, habit, localDate, 'rejected', refusal);
+
   const windowRows = ensureWindows(db, user, habit, localDate);
   const coreHabit = toCoreHabit(habit);
 
@@ -76,6 +80,15 @@ export function logEvent(ctx: LogEventContext, body: LogEventRequest): LogEventR
     },
     now,
     recentEvents: findRecentEvents(db, habit, occurredAt),
+    // The server stops vetoing what a device already accepted.
+    //
+    // Two ways in, and they are not the same thing. An explicit envelope is a
+    // person saying "I mean this day". A spooled source is a tap the phone's
+    // own engine counted when it happened, arriving late — refusing that is a
+    // replica overruling its writer, which leaves the two permanently apart
+    // with nothing on screen to say so. `api` and `shortcut` keep the horizon:
+    // a browser or a replayed request has no engine behind it.
+    correction: body.correction !== undefined || SPOOLED_SOURCES.includes(source),
   });
 
   if (result.status === 'rejected') {
@@ -111,6 +124,11 @@ export function logEvent(ctx: LogEventContext, body: LogEventRequest): LogEventR
         source: body.source as EventSource,
         clientEventId: body.client_event_id,
         status: 'applied',
+        // Permanent, and deliberately so. The record has to be able to say that
+        // a day was reconstructed rather than observed; an edit that leaves no
+        // trace is indistinguishable from a tap that never needed one.
+        correctedFor: body.correction?.for_date ?? null,
+        enteredAt: body.correction ? Date.parse(body.correction.entered_at) : null,
         allocations: result.allocations,
       })
       .run();
@@ -148,6 +166,45 @@ export function logEvent(ctx: LogEventContext, body: LogEventRequest): LogEventR
   });
 
   return respond(ctx, habit, localDate, 'applied', undefined, result.over_limit, unlocked);
+}
+
+/**
+ * The three limits a deliberate edit still has, or undefined when it has none.
+ *
+ * The envelope waives the backfill horizon. These are what remains, and each is
+ * here for a different reason:
+ *
+ *  - **The date cross-check.** `for_date` is the client's own reading of which
+ *    day it is editing; this recomputes it and refuses a disagreement. The two
+ *    sides disagreeing about timezone or day start is a live open question, and
+ *    without this it lands an edit silently on the wrong day.
+ *  - **Never the future.** A window that has not opened cannot have been filled.
+ *    Checked explicitly rather than left to `future_timestamp`, so the refusal
+ *    can be written as what it is instead of surfacing as a clock-skew error.
+ *  - **Never before the habit existed.** The phone already refuses this. Without
+ *    the same rule here, a pre-creation edit produces a day the server counts
+ *    and the phone does not, which is divergence that never heals.
+ *
+ * There is deliberately no maximum age and no per-day cap — see
+ * docs/editing-a-past-day.md §2 for why both were argued rather than defaulted.
+ */
+function checkCorrection(
+  ctx: LogEventContext,
+  habit: HabitRow,
+  correction: NonNullable<LogEventRequest['correction']>,
+  resolved: string,
+): string | undefined {
+  const { user, now } = ctx;
+
+  if (correction.for_date !== resolved) return 'correction_date_mismatch';
+  if (correction.for_date > resolveLocalDate(now, user.timezone, user.dayStart)) {
+    return 'correction_future_date';
+  }
+  if (correction.for_date < resolveLocalDate(habit.createdAt, user.timezone, user.dayStart)) {
+    return 'correction_before_habit';
+  }
+
+  return undefined;
 }
 
 function resolveTarget(db: Db, user: UserRow, body: LogEventRequest): ResolvedTarget | null {

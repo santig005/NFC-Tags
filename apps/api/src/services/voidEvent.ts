@@ -131,21 +131,37 @@ function respreadWindows(ctx: VoidEventContext, habit: HabitRow, localDate: Loca
 
   if (remaining <= 0) return;
 
+  // The instant the re-spread is dated to, which becomes `satisfied_at` on
+  // anything it refills.
+  //
+  // It used to be `now`, and that was wrong the moment a past day could be
+  // edited at all: correcting a day in July and then undoing something on it in
+  // August would stamp July's windows as satisfied in August — a timestamp
+  // outside the day it belongs to, in the column the calendar and the streak
+  // read. The end of the window set is the honest answer: the value is known to
+  // have landed within the day, and nothing here can say where inside it.
+  //
+  // Capped at `now`, because a day still in progress ends in the future and
+  // `future_timestamp` is the one rejection `correction` does not waive.
+  // Uncapped, undoing one tap this morning would zero the rest of today.
+  const settledAt = Math.min(now, Math.max(...existing.map((window) => window.dueAt)));
+
   const result = applyEvent({
     // The guards belong on a real tap, not on a replay of values the engine has
     // already accepted: an inactive habit, a stale timestamp or a debounce would
     // reject the re-spread and silently zero a day that has genuine entries in
-    // it. `now` as the instant keeps the backfill horizon out of the way for a
-    // quota, whose period spans a week.
+    // it. `correction` is the same waiver for the same reason — these values
+    // were accepted when they arrived, and re-spreading them is not a new claim.
     habit: { ...toCoreHabit(habit), active: true },
     windows: findWindows(db, habit, localDate).map(toCoreWindow),
     event: {
       client_event_id: `void-respread-${newId()}`,
       source: 'api',
-      occurred_at: now,
+      occurred_at: settledAt,
       value: remaining,
     },
     now,
+    correction: true,
   });
 
   if (result.status !== 'applied') return;

@@ -66,7 +66,18 @@ export interface TestHarness {
 }
 
 export function createHarness(
-  options: { now?: number; profile?: ProfileInput } = {},
+  options: {
+    now?: number;
+    profile?: ProfileInput;
+    /**
+     * When the habits came into existence, if that has to be before `now`.
+     *
+     * Defaults to `now`, which is right for anything about today. A test about
+     * editing a past day needs an account that already existed on that day —
+     * otherwise the only thing it can prove is that the habit did not exist yet.
+     */
+    seededAt?: number;
+  } = {},
 ): TestHarness {
   const now = options.now ?? at('08:00');
   const db = createDb(':memory:');
@@ -75,7 +86,7 @@ export function createHarness(
   const profile = profileSchema.parse(options.profile ?? baseProfile);
   // Seeded on the same frozen clock as everything else, so `created_at`
   // ordering is deterministic rather than depending on the real time of day.
-  const seed = seedProfile(db, profile, { now });
+  const seed = seedProfile(db, profile, { now: options.seededAt ?? now });
   const app = createApp(db, { clock: fixedClock(now) });
 
   const authHeaders = { authorization: `Bearer ${seed.deviceToken}` };

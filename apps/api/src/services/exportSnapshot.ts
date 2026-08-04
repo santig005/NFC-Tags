@@ -66,10 +66,11 @@ export function exportSnapshot(db: Db, user: UserRow, now: number): ExportRespon
       occurred_at: new Date(event.occurredAt).toISOString(),
       value: event.value,
       voided_at: event.voidedAt === null ? null : new Date(event.voidedAt).toISOString(),
-      // Nothing recorded here yet: the contract for a correction exists before
-      // the ingest path that produces one.
-      corrected_for: null,
-      entered_at: null,
+      // A restore has to arrive knowing which days were reconstructed. Dropping
+      // these would launder a hand-made entry into an observed one, and the
+      // export is exactly where that would go unnoticed.
+      corrected_for: event.correctedFor,
+      entered_at: event.enteredAt === null ? null : new Date(event.enteredAt).toISOString(),
     })),
   };
 }
