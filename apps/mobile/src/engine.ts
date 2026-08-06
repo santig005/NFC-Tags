@@ -291,7 +291,9 @@ export async function rebuildDay(
           localDate,
           timezone: profile.timezone,
           dayStart: profile.dayStart,
-          ...(await lastCompletedDate(db, stored.key)),
+          // Bounded by the window date, which is the day being generated — the
+          // anchor has to precede what it is anchoring.
+          ...(await lastCompletedDate(db, stored.key, windowDate)),
         });
 
   // An empty plan is a real answer: the habit does not apply on this date.
@@ -588,16 +590,31 @@ export async function computeHistory(
   return rollups;
 }
 
-/** The anchor a `periodic` schedule counts its interval from. */
+/**
+ * The anchor a `periodic` schedule counts its interval from: the last
+ * completion *before* the day being generated.
+ *
+ * The bound is the whole of it. Without `local_date < ?` this returned the
+ * globally latest satisfied date, which for every day but the most recent is a
+ * date in the future — so generating a past day anchored its interval on a
+ * completion that had not happened yet. `generateWindows` now refuses a future
+ * anchor outright, but refusing it only turns the day into "never completed";
+ * the *right* answer needs the completion that actually precedes it, and only
+ * the query knows which one that is.
+ *
+ * Strictly before, never on. A day that was itself completed must still generate
+ * the window that completion lives in, or materialising it would erase it.
+ */
 async function lastCompletedDate(
   db: SqlDatabase,
   habitKey: string,
+  before: LocalDate,
 ): Promise<{ lastCompletedDate?: LocalDate }> {
   const rows = await db.all<{ local_date: string }>(
     `SELECT local_date FROM ${WINDOWS_TABLE}
-      WHERE habit_key = ? AND status = 'satisfied'
+      WHERE habit_key = ? AND status = 'satisfied' AND local_date < ?
       ORDER BY local_date DESC LIMIT 1`,
-    [habitKey],
+    [habitKey, before],
   );
 
   const found = rows[0]?.local_date;

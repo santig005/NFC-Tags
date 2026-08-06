@@ -177,6 +177,39 @@ describe('periodic schedules', () => {
     expect(onTime).toHaveLength(1);
     expect(overdue).toHaveLength(1);
   });
+
+  it('never lets a later completion decide an earlier day', () => {
+    // The shape of goals-that-evolve §5.1. The anchor is meant to be the last
+    // completion *before* the day being generated; a caller that hands over the
+    // globally latest one hands over a future date for every day but the last.
+    //
+    // Silence is what made it invisible: `daysBetween` goes negative, which is
+    // shorter than any interval, so the day reports the habit as not applicable
+    // — indistinguishable from the legitimate "not due yet", and a real event
+    // logged that day has no window to land in.
+    const windows = generateWindows({
+      habit: bedsheets,
+      localDate: DATE,
+      timezone: TZ_NO_DST,
+      lastCompletedDate: '2026-08-04',
+    });
+
+    expect(windows).toHaveLength(1);
+  });
+
+  it('does not erase the window of the day it was completed on', () => {
+    // The same guard's other half, and the one that bites hardest: materialising
+    // a past day that *was* done would otherwise generate no window for it, so
+    // the completion it is named after would have nowhere to live.
+    const windows = generateWindows({
+      habit: bedsheets,
+      localDate: DATE,
+      timezone: TZ_NO_DST,
+      lastCompletedDate: DATE,
+    });
+
+    expect(windows).toHaveLength(1);
+  });
 });
 
 describe('applicability', () => {

@@ -6,7 +6,7 @@
  * the API correct even if the scheduler is down.
  */
 
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, lt } from 'drizzle-orm';
 import { generateWindows, windowDateFor } from '@nfc-tags/core';
 import type { LocalDate } from '@nfc-tags/core';
 import type { Db } from '../db/client.js';
@@ -30,12 +30,28 @@ export function findWindows(db: Db, habit: HabitRow, localDate: LocalDate): Wind
     .all();
 }
 
-/** The anchor a `periodic` schedule counts its interval from. */
-function lastCompletedDate(db: Db, habitId: string): LocalDate | undefined {
+/**
+ * The anchor a `periodic` schedule counts its interval from: the last
+ * completion *before* the day being generated.
+ *
+ * The same bug the phone had, and the same fix — see the note on its twin in
+ * `apps/mobile/src/engine.ts`. Reachable here through a correction, which
+ * materialises whatever past day it is dated to.
+ *
+ * Strictly before, never on: a day that was itself completed must still be able
+ * to generate the window that completion lives in.
+ */
+function lastCompletedDate(db: Db, habitId: string, before: LocalDate): LocalDate | undefined {
   const row = db
     .select({ localDate: windows.localDate })
     .from(windows)
-    .where(and(eq(windows.habitId, habitId), eq(windows.status, 'satisfied')))
+    .where(
+      and(
+        eq(windows.habitId, habitId),
+        eq(windows.status, 'satisfied'),
+        lt(windows.localDate, before),
+      ),
+    )
     .orderBy(desc(windows.localDate))
     .limit(1)
     .get();
@@ -56,7 +72,7 @@ export function ensureWindows(
     localDate,
     timezone: user.timezone,
     dayStart: user.dayStart,
-    lastCompletedDate: lastCompletedDate(db, habit.id),
+    lastCompletedDate: lastCompletedDate(db, habit.id, localDate),
   });
 
   // An empty plan is a real answer: the habit does not apply today.

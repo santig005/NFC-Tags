@@ -237,3 +237,78 @@ describe('history', () => {
     expect(history[2]?.anyLogged).toBe(true);
   });
 });
+
+/**
+ * The anchor a `periodic` schedule counts from.
+ *
+ * goals-that-evolve §5.1, and it is a prerequisite rather than a follow-up: the
+ * fourteen-day list touches few enough past days to hide it, and a month grid
+ * generates enough to make it fire on almost every cell.
+ */
+describe('a periodic habit on a past day', () => {
+  let db: SqlDatabase;
+
+  /** Created early enough that no day under test predates it. */
+  const bedsheets = {
+    ...SNAPSHOT,
+    habits: [
+      {
+        id: 'bedsheets-id',
+        archived_at: null,
+        created_at: '2026-07-01T05:00:00.000Z',
+        definition: {
+          key: 'bedsheets',
+          name: 'Bedsheets',
+          type: 'periodic' as const,
+          unit: null,
+          target_value: null,
+          step_value: null,
+          schedule: { kind: 'periodic' as const, every_days: 7, preferred_time: '10:00' },
+          dedupe_seconds: 60,
+          backfill_hours: 36,
+          active: true,
+        },
+      },
+    ],
+    events: [],
+  };
+
+  beforeEach(async () => {
+    db = inMemory();
+    await migrate(db);
+    await importSnapshot(db, bedsheets, NOW);
+  });
+
+  it('does not let a later completion erase an earlier day', async () => {
+    // Materialise the 26th first and mark it done — the ordinary thing to have
+    // happened. Then look at the 20th, as a calendar scrolling backwards does.
+    await computeDay(db, '2026-07-26', NOW);
+    await db.run("UPDATE windows SET status = 'satisfied' WHERE local_date = '2026-07-26'");
+
+    const earlier = await computeDay(db, '2026-07-20', NOW);
+
+    // Without the date bound the anchor is the 26th, six days *after* the day
+    // being generated. The interval reads as negative, which is shorter than
+    // seven, so the habit silently reports as not applying — on a day it plainly
+    // did, and with nowhere for an entry on it to land.
+    expect(byKey(earlier!, 'bedsheets')?.windows).toHaveLength(1);
+  });
+
+  it('anchors on the last completion before the day, not the last one there is', async () => {
+    // The test the query has to pass on its own. Two completions, one on each
+    // side of the day being asked about.
+    //
+    // Ignoring a future anchor is not enough here: with the 26th discarded and
+    // the 15th never looked at, the habit reads as never completed and the 20th
+    // comes back due — five days after it was done, on a seven-day interval.
+    // Only a query bounded by the day gets the 15th, and only the 15th gives the
+    // right answer.
+    await computeDay(db, '2026-07-15', NOW);
+    await db.run("UPDATE windows SET status = 'satisfied' WHERE local_date = '2026-07-15'");
+    await computeDay(db, '2026-07-26', NOW);
+    await db.run("UPDATE windows SET status = 'satisfied' WHERE local_date = '2026-07-26'");
+
+    const inside = await computeDay(db, '2026-07-20', NOW);
+    expect(byKey(inside!, 'bedsheets')?.windows).toEqual([]);
+  });
+});

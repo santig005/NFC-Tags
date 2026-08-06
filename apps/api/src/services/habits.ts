@@ -293,16 +293,35 @@ export function rebuildWindows(
   // Re-spread what was already logged through the same cascade a real tap uses,
   // so the day reads exactly as if the new goal had been in place all along.
   const rebuilt = findWindows(db, habit, localDate);
+
+  // The instant the re-spread is dated to, which becomes `satisfied_at` on
+  // anything it refills. The same reasoning as the void re-spread in
+  // `voidEvent.ts`, which copied this function and then got the fix this one
+  // did not: `now` stamps a rebuilt day with the moment the goal was edited, so
+  // once a goal can be edited retroactively — goals-that-evolve decision 5 —
+  // changing July's target in August would date July's satisfactions to August.
+  //
+  // The end of the window set, capped at `now` because a day still in progress
+  // ends in the future and `future_timestamp` is not waivable.
+  const settledAt = Math.min(now, Math.max(...rebuilt.map((window) => window.dueAt)));
+
   const result = applyEvent({
-    habit: toCoreHabit(habit),
+    // The guards belong on a real tap, not on a replay of values the engine has
+    // already accepted. They are not optional here: dating the re-spread to a
+    // past day makes it stale, and a rejection returns *after* the reset loop
+    // above has emptied every window — so a day with real entries in it would be
+    // left reading as zero. `active: true` is the same case for a goal edit that
+    // archives the habit in the same request.
+    habit: { ...toCoreHabit(habit), active: true },
     windows: rebuilt.map(toCoreWindow),
     event: {
       client_event_id: `rebuild-${newId()}`,
       source: 'api',
-      occurred_at: now,
+      occurred_at: settledAt,
       value: alreadyLogged,
     },
     now,
+    correction: true,
   });
 
   if (result.status !== 'applied') return;

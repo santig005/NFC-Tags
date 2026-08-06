@@ -252,7 +252,19 @@ function periodicWindows(
 
   // Never completed: it is due today. Otherwise it is due once the interval has
   // fully elapsed, and stays due every day after that until it is done.
-  if (lastCompletedDate && daysBetween(lastCompletedDate, localDate) < every) return [];
+  //
+  // Only a completion *strictly before* this day can decide it. A caller that
+  // hands over a later one — the globally latest, which is what a query with no
+  // date bound returns — would otherwise produce a negative interval, which is
+  // shorter than any `every` and silently answers "not due". That is a wrong
+  // answer wearing the costume of a correct one, and it is why the day being
+  // generated has to bound the anchor rather than trusting it.
+  //
+  // The `=` case is the one that bites hardest: materialising a day that was
+  // completed would generate no window at all, leaving the completion it is
+  // named after with nowhere to live.
+  const anchored = lastCompletedDate !== undefined && lastCompletedDate < localDate;
+  if (anchored && daysBetween(lastCompletedDate, localDate) < every) return [];
 
   const time = schedule.preferred_time ?? '10:00';
   const opensAt = toInstant(localDate, time, timezone);
