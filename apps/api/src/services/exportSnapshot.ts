@@ -21,6 +21,8 @@ import type { ExportResponse, ExportedEvent, ExportedHabit } from '@nfc-tags/sch
 import type { Db } from '../db/client.js';
 import { events, habits } from '../db/schema.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
+import { toDefinition } from '../domain/mappers.js';
+import { versionsOf } from './habitVersions.js';
 
 export function exportSnapshot(db: Db, user: UserRow, now: number): ExportResponse {
   const habitRows = db
@@ -58,7 +60,7 @@ export function exportSnapshot(db: Db, user: UserRow, now: number): ExportRespon
     },
     // Archived habits are included. Their history exists, and a client that
     // dropped them would hold events it could not attribute to anything.
-    habits: habitRows.map(toExportedHabit),
+    habits: habitRows.map((row) => toExportedHabit(db, row)),
     events: eventRows.map(({ event, habitKey }): ExportedEvent => ({
       client_event_id: event.clientEventId,
       habit_key: habitKey,
@@ -75,26 +77,27 @@ export function exportSnapshot(db: Db, user: UserRow, now: number): ExportRespon
   };
 }
 
-function toExportedHabit(row: HabitRow): ExportedHabit {
+function toExportedHabit(db: Db, row: HabitRow): ExportedHabit {
   return {
     id: row.id,
     archived_at: row.archivedAt === null ? null : new Date(row.archivedAt).toISOString(),
     created_at: new Date(row.createdAt).toISOString(),
-    definition: {
-      key: row.key,
-      name: row.name,
-      ...(row.icon ? { icon: row.icon } : {}),
-      ...(row.color ? { color: row.color } : {}),
-      type: row.type,
-      unit: row.unit,
-      target_value: row.targetValue,
-      step_value: row.stepValue,
-      schedule: row.schedule,
-      ...(row.reminders ? { reminders: row.reminders } : {}),
-      dedupe_seconds: row.dedupeSeconds,
-      backfill_hours: row.backfillHours,
-      ...(row.daysOfWeek ? { days_of_week: row.daysOfWeek } : {}),
-      active: row.active,
-    },
+    definition: toDefinition(row),
+    /**
+     * Every plan this habit has had, oldest first.
+     *
+     * The header above says windows are absent because they are derived from
+     * what is here. That stays true only with these: once a window is a cache of
+     * a pure function of (log, versions), a snapshot carrying habits and events
+     * alone hands over half the inputs, and a restore would rebuild every past
+     * day from today's goal — manufacturing a past, through the one path meant
+     * to preserve it.
+     */
+    versions: versionsOf(db, row.id).map((version) => ({
+      effective_from: version.effectiveFrom,
+      plan: version.plan,
+      origin: version.origin,
+      created_at: new Date(version.createdAt).toISOString(),
+    })),
   };
 }

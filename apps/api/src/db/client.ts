@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import * as schema from './schema.js';
+import { backfillVersions } from '../services/habitVersions.js';
 
 export type Db = ReturnType<typeof createDb>;
 
@@ -24,6 +25,17 @@ export function createDb(url: string) {
   return drizzle(sqlite, { schema });
 }
 
-export function runMigrations(db: Db): void {
+export function runMigrations(db: Db, now: number = Date.now()): void {
   migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+
+  // A habit with no plan on record is a habit whose past cannot be drawn
+  // honestly, so minting the first one is not a deploy step somebody has to
+  // remember — it runs here, where the schema it depends on has just landed.
+  //
+  // Not inside the migration file: drizzle-kit regenerates those, so anything
+  // hand-written in one is lost the next time the schema changes. This also
+  // shares the runtime's own `toHabitPlan`, which is the single answer to what
+  // is versioned; a copy of that answer frozen into SQL would go stale the first
+  // time the versioned subset gained a field.
+  backfillVersions(db, now);
 }

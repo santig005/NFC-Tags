@@ -20,6 +20,7 @@ import {
   reminderConfigSchema,
   scheduleSchema,
 } from './habit.js';
+import type { HabitDefinition } from './habit.js';
 
 /**
  * The envelope that turns an old-dated entry into a deliberate edit.
@@ -480,6 +481,44 @@ export type CalendarResponse = z.infer<typeof calendarResponseSchema>;
  * progress attached, which is right for a screen and useless for an engine: it
  * carries no `schedule`, no reminder config, no dedupe window.
  */
+/**
+ * The versioned subset of a habit: what the window generator reads, and nothing
+ * else.
+ *
+ * Split out rather than versioning the whole definition, because the two halves
+ * are facts of different kinds. A rename applies retroactively — it is the same
+ * habit, and a history showing "Water" until July and "Hydration" after it
+ * asserts there were two. A target change does not: asking for 2 L from Tuesday
+ * is a statement about Tuesday onward. See docs/goals-that-evolve.md §1.
+ *
+ * `unit` is the one that looks like presentation and is not: 2500 stored under
+ * `ml` and read back under `L` renders as "2500 L".
+ */
+export const habitPlanSchema = z.object({
+  schedule: scheduleSchema,
+  unit: z.string().max(16).nullish(),
+  target_value: z.number().positive().nullish(),
+  step_value: z.number().positive().nullish(),
+  days_of_week: z.array(weekdaySchema).min(1).max(7).optional(),
+});
+
+/**
+ * One plan, owning every date from `effective_from` until the next version.
+ *
+ * `origin` is the honesty of the record. `asserted` is a plan somebody chose;
+ * `backfilled` is a version minted for a habit that predates versioning at all,
+ * which is a claim that it was always this way — the only claim available, and
+ * therefore one that has to be labelled rather than assumed.
+ */
+export const habitVersionSchema = z.object({
+  /** A local date. A goal is a property of a day, never of an instant. */
+  effective_from: localDateSchema,
+  plan: habitPlanSchema,
+  origin: z.enum(['asserted', 'backfilled']),
+  /** When the assertion was made, which is not what it is about. */
+  created_at: isoDateTimeSchema,
+});
+
 export const exportedHabitSchema = z.object({
   id: z.string(),
   /** Null while the habit is in use. Archived habits are exported too, because
@@ -488,6 +527,20 @@ export const exportedHabitSchema = z.object({
   created_at: isoDateTimeSchema,
   /** The same shape the profile seed and `POST /v1/habits` use, on purpose. */
   definition: habitDefinitionSchema,
+  /**
+   * Every plan this habit has had, oldest first.
+   *
+   * **Optional, deliberately, and never defaulted to `[]`.** Absent means "this
+   * server does not speak versions yet"; empty would mean "it does, and this
+   * habit has none". A client has to be able to tell those apart: the first says
+   * leave what you hold alone, the second would authorise erasing it.
+   *
+   * Once a window is a cache of a pure function of (log, versions), an export
+   * carrying habits and events but not versions hands over half the inputs — a
+   * restore would rebuild every past day from today's goal, which is the exact
+   * fiction versioning exists to stop.
+   */
+  versions: z.array(habitVersionSchema).optional(),
 });
 
 export const exportedEventSchema = z.object({
@@ -528,6 +581,28 @@ export const exportResponseSchema = z.object({
   events: z.array(exportedEventSchema),
 });
 
+export type HabitPlan = z.infer<typeof habitPlanSchema>;
+export type HabitVersion = z.infer<typeof habitVersionSchema>;
 export type ExportedHabit = z.infer<typeof exportedHabitSchema>;
+
+/**
+ * The versioned subset, taken from a whole definition.
+ *
+ * Here rather than in either app because it is the single answer to "what is
+ * versioned", and two copies of that answer is how a field gets versioned on one
+ * side and not the other. `unit` was nearly missed once already.
+ *
+ * Keys are omitted rather than set to null when absent, so a plan built here and
+ * a plan that has been through JSON are the same object.
+ */
+export function toHabitPlan(definition: HabitDefinition): HabitPlan {
+  return {
+    schedule: definition.schedule,
+    ...(definition.unit === undefined ? {} : { unit: definition.unit }),
+    ...(definition.target_value === undefined ? {} : { target_value: definition.target_value }),
+    ...(definition.step_value === undefined ? {} : { step_value: definition.step_value }),
+    ...(definition.days_of_week === undefined ? {} : { days_of_week: definition.days_of_week }),
+  };
+}
 export type ExportedEvent = z.infer<typeof exportedEventSchema>;
 export type ExportResponse = z.infer<typeof exportResponseSchema>;

@@ -30,6 +30,17 @@ export const EVENTS_TABLE = 'events';
 export const WINDOWS_TABLE = 'windows';
 
 /**
+ * What the habit asked for, and from when.
+ *
+ * The comment above `windows` says a window row is stored because generating one
+ * "needs the habit config that was in effect on that date". This table is that
+ * config. Once it exists a window row stops being the only record of the plan
+ * and becomes what it always looked like — a cache of a pure function of the log
+ * and the versions. See docs/goals-that-evolve.md §1.
+ */
+export const VERSIONS_TABLE = 'habit_versions';
+
+/**
  * What a sticker means, kept where the engine can reach it.
  *
  * `labels.json` already caches the tag list, but only as `id → display name` for
@@ -151,6 +162,39 @@ const MIGRATIONS: string[] = [
   // JSON rather than two columns: it is one indivisible assertion, it is never
   // queried by its parts, and it goes to the wire as an object.
   `ALTER TABLE ${QUEUE_TABLE} ADD COLUMN correction TEXT;`,
+
+  // What the habit was asking for, over a run of dates.
+  //
+  // Schema only, and that is a decision rather than an omission. Minting the
+  // first version for habits that predate this table cannot live here: `migrate`
+  // runs at cold start, before any snapshot has been imported, so on a fresh
+  // install this statement would see an empty `habits` table and every habit
+  // arriving later would be version-less forever. The mint is a JS pass in
+  // `versions.ts`, which runs at every point a habit can enter.
+  //
+  // This entry can never be edited once it has shipped, so it deliberately
+  // contains nothing that could ever need editing — no data, no dependence on
+  // the profile, no reading of another table.
+  `CREATE TABLE IF NOT EXISTS ${VERSIONS_TABLE} (
+     habit_key      TEXT    NOT NULL,
+     -- A local date. A goal is a property of a day; an instant would make
+     -- window generation depend on the time of day a goal was edited, and a day
+     -- would have two plans in it.
+     effective_from TEXT    NOT NULL,
+     -- The versioned subset of the definition, as JSON. Stored whole for the
+     -- same reason the definition is: it is validated by the shared schema on
+     -- the way in and handed to core untouched on the way out.
+     plan           TEXT    NOT NULL,
+     -- 'asserted' | 'backfilled'. A claim that it was always this way has to be
+     -- labelled as one.
+     origin         TEXT    NOT NULL,
+     created_at     INTEGER NOT NULL
+   );
+   -- One version per distinct effective date, never one per edit: two versions
+   -- sharing a date means one of them owns zero days, which exists only to be a
+   -- bug in ORDER BY effective_from DESC LIMIT 1. An edit upserts.
+   CREATE UNIQUE INDEX IF NOT EXISTS idx_versions_identity
+     ON ${VERSIONS_TABLE} (habit_key, effective_from);`,
 ];
 
 /**

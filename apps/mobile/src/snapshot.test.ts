@@ -82,7 +82,11 @@ describe('importSnapshot', () => {
   it('lands the profile, the habits and the log', async () => {
     const result = await importSnapshot(db, snapshot(), 5_000);
 
-    expect(result).toEqual({ habits: 1, events: 1, localOnly: 0 });
+    // `backfilled: 1` because this snapshot carries no versions — an export from
+    // a server that predates them. The phone mints one from the definition so
+    // every habit has a plan, and counts it so the number is visible rather than
+    // silent.
+    expect(result).toEqual({ habits: 1, events: 1, localOnly: 0, backfilled: 1 });
     expect(await readProfile(db)).toEqual({
       timezone: 'America/Bogota',
       dayStart: '04:00',

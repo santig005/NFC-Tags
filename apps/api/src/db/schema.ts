@@ -23,6 +23,7 @@ import type {
   Weekday,
   WindowStatus,
 } from '@nfc-tags/core';
+import type { HabitPlan } from '@nfc-tags/schemas';
 
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(),
@@ -111,6 +112,41 @@ export const tagBindings = sqliteTable(
     createdAt: integer('created_at').notNull(),
   },
   (table) => [uniqueIndex('tag_bindings_tag_user_idx').on(table.tagId, table.userId)],
+);
+
+/**
+ * What a habit was asking for, and from when.
+ *
+ * A habit keeps one identity forever; what it asked for is a series of these,
+ * each owning a contiguous run of dates. The version in effect on a date is
+ * `max(effective_from) <= date`. See docs/goals-that-evolve.md §1.
+ *
+ * Keyed by `habit_id` rather than by key, because every foreign key here is on
+ * an id and `habits.key` is only unique per user. The wire format uses the key,
+ * exactly as the event export already does.
+ */
+export const habitVersions = sqliteTable(
+  'habit_versions',
+  {
+    id: text('id').primaryKey(),
+    habitId: text('habit_id')
+      .notNull()
+      .references(() => habits.id),
+    /** A local date, like `windows.local_date`. A goal is a property of a day. */
+    effectiveFrom: text('effective_from').notNull(),
+    /** The versioned subset of the definition. JSON, like `schedule` above it. */
+    plan: text('plan', { mode: 'json' }).$type<HabitPlan>().notNull(),
+    /** `backfilled` is a claim that it was always this way, and says so. */
+    origin: text('origin').$type<'asserted' | 'backfilled'>().notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    // One version per distinct effective date, never one per edit. Two versions
+    // sharing a date means one owns zero days — a row that exists only to be a
+    // bug in `ORDER BY effective_from DESC LIMIT 1`. This index also serves that
+    // lookup.
+    uniqueIndex('habit_versions_identity_idx').on(table.habitId, table.effectiveFrom),
+  ],
 );
 
 export const windows = sqliteTable(
@@ -263,6 +299,7 @@ export const achievements = sqliteTable(
 export type UserRow = typeof users.$inferSelect;
 export type DeviceRow = typeof devices.$inferSelect;
 export type HabitRow = typeof habits.$inferSelect;
+export type HabitVersionRow = typeof habitVersions.$inferSelect;
 export type WindowRow = typeof windows.$inferSelect;
 export type EventRow = typeof events.$inferSelect;
 export type TagBindingRow = typeof tagBindings.$inferSelect;

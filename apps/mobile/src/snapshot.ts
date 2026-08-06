@@ -25,6 +25,7 @@
 import type { ExportResponse } from '@nfc-tags/schemas';
 import type { HabitDefinition } from '@nfc-tags/schemas';
 import { EVENTS_TABLE, HABITS_TABLE, SETTINGS_TABLE } from './migrations';
+import { ensureBackfilled, fromWire, upsertVersion } from './versions';
 import type { SqlDatabase } from './sql';
 
 /** The day's shape, as the engine needs it. Mirrors the server's `users` row. */
@@ -57,6 +58,13 @@ export interface ImportResult {
   events: number;
   /** Entries already on the device that the snapshot did not mention. */
   localOnly: number;
+  /**
+   * Habits that had no plan on record and were given one from their current
+   * definition. Non-zero on the first import after versioning, and on any
+   * import from a server that does not send versions yet. Zero thereafter — a
+   * number that keeps climbing means the two sides are not converging.
+   */
+  backfilled: number;
 }
 
 const PROFILE_KEYS = {
@@ -125,7 +133,27 @@ export async function importSnapshot(
         Date.parse(habit.created_at),
       ],
     );
+
+    // The habit's own versions, immediately after it and before anything else.
+    //
+    // Order is the whole of the correctness here. `ensureBackfilled` below mints
+    // a first version only for a habit that has none, so the snapshot's versions
+    // have to land first — otherwise the phone mints one from the definition it
+    // just overwrote, stamps it with its own clock, and the two databases
+    // disagree about which days are reconstructed.
+    //
+    // `undefined` is not an empty list. A server that predates versions sends no
+    // field at all, and that says "leave what you hold alone"; an empty array
+    // would say "this habit has none", which is a licence to erase.
+    for (const version of habit.versions ?? []) {
+      await upsertVersion(db, fromWire(habit.definition.key, version));
+    }
   }
+
+  // After every habit, and after every version the snapshot carried. Covers the
+  // fresh install, the restore, and the re-seed — none of which the migration
+  // could reach, because it runs before any habit exists.
+  const backfilled = await ensureBackfilled(db, now);
 
   for (const event of snapshot.events) {
     // `occurred_at` and `value` are deliberately not updated on conflict: they
@@ -163,6 +191,7 @@ export async function importSnapshot(
     habits: snapshot.habits.length,
     events: snapshot.events.length,
     localOnly: Math.max(0, localOnly),
+    backfilled,
   };
 }
 

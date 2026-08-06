@@ -7,9 +7,11 @@
  */
 
 import { newDeviceToken, newId, newTagId, hashToken } from '../ids.js';
-import { devices, habits, tagBindings, tags, users } from '../db/schema.js';
+import { devices, habitVersions, habits, tagBindings, tags, users } from '../db/schema.js';
 import type { Db } from '../db/client.js';
+import { toHabitPlan } from '@nfc-tags/schemas';
 import type { Profile } from '@nfc-tags/schemas';
+import { FIRST_EFFECTIVE_FROM } from './habitVersions.js';
 
 export interface SeedOptions {
   deviceLabel?: string;
@@ -82,6 +84,22 @@ export function seedProfile(db: Db, profile: Profile, options: SeedOptions = {})
           daysOfWeek: habit.days_of_week ?? null,
           active: habit.active,
           archivedAt: null,
+          createdAt: now,
+        })
+        .run();
+
+      // The plan, in the same transaction as the habit. A profile file is
+      // somebody stating what they are aiming for, so this is `asserted` — and
+      // it sits on the sentinel date because there is no earlier plan for it to
+      // be wrong about, which is what keeps the lookup total for every date the
+      // engine can be asked about.
+      tx.insert(habitVersions)
+        .values({
+          id: newId(),
+          habitId,
+          effectiveFrom: FIRST_EFFECTIVE_FROM,
+          plan: toHabitPlan(habit),
+          origin: 'asserted',
           createdAt: now,
         })
         .run();

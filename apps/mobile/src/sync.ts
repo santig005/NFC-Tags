@@ -19,6 +19,7 @@ import type { SqlDatabase } from './sql';
 import { importSnapshot } from './snapshot';
 import type { ImportResult } from './snapshot';
 import { migrate } from './migrations';
+import { ensureBackfilled } from './versions';
 import { SqliteQueueStorage } from './queueStorage';
 import { ingestSpool } from './ingest';
 import type { IngestResult } from './ingest';
@@ -60,6 +61,11 @@ export async function database(): Promise<SqlDatabase> {
 
     const db = fromExpoSqlite(opened);
     await traced('db: migrate', () => migrate(db));
+    // Immediately after the schema, and outside it on purpose: the migration
+    // that creates `habit_versions` runs before any habit exists on a fresh
+    // install, so the first version cannot be minted there. This covers the
+    // phone that upgrades holding habits; `importSnapshot` covers the rest.
+    await traced('db: backfill versions', () => ensureBackfilled(db, Date.now()));
 
     handle = db;
     return db;

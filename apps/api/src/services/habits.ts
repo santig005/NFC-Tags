@@ -21,6 +21,7 @@ import { habits, windows } from '../db/schema.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
 import { toCoreHabit, toCoreWindow } from '../domain/mappers.js';
 import { newId } from '../ids.js';
+import { mintInitialVersion } from './habitVersions.js';
 import { localDayRange, loggedTotal, rangeOf } from './logged.js';
 import { findWindows } from './windows.js';
 
@@ -99,6 +100,11 @@ export function createHabit(
 
   const created = db.select().from(habits).where(eq(habits.id, id)).get();
   if (!created) return { status: 'conflict', reason: 'insert did not persist' };
+
+  // The plan, before anything can ask for it. A habit that exists without one is
+  // a habit whose windows cannot be generated, and windows are materialised on
+  // first touch — which can be the very next request.
+  mintInitialVersion(db, created, now);
 
   // Windows are materialised on first touch, so nothing needs generating here:
   // the habit is usable the moment the day is next read.

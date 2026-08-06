@@ -7,8 +7,35 @@
  */
 
 import type { Habit, HabitWindow, Progress } from '@nfc-tags/core';
-import type { ProgressPayload, TodayWindow } from '@nfc-tags/schemas';
+import type { HabitDefinition, ProgressPayload, TodayWindow } from '@nfc-tags/schemas';
 import type { HabitRow, WindowRow } from '../db/schema.js';
+
+/**
+ * A habit row as the shared definition shape — what the seed and
+ * `POST /v1/habits` both speak.
+ *
+ * Here rather than inside the export, because it is also what a version's plan
+ * is derived from, and two places assembling a definition from a row is two
+ * places to forget a column when one is added.
+ */
+export function toDefinition(row: HabitRow): HabitDefinition {
+  return {
+    key: row.key,
+    name: row.name,
+    ...(row.icon ? { icon: row.icon } : {}),
+    ...(row.color ? { color: row.color } : {}),
+    type: row.type,
+    unit: row.unit,
+    target_value: row.targetValue,
+    step_value: row.stepValue,
+    schedule: row.schedule,
+    ...(row.reminders ? { reminders: row.reminders } : {}),
+    dedupe_seconds: row.dedupeSeconds,
+    backfill_hours: row.backfillHours,
+    ...(row.daysOfWeek ? { days_of_week: row.daysOfWeek } : {}),
+    active: row.active,
+  };
+}
 
 export function toCoreHabit(row: HabitRow): Habit {
   return {
