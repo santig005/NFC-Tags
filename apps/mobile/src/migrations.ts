@@ -138,6 +138,19 @@ const MIGRATIONS: string[] = [
      value_override REAL,
      active         INTEGER NOT NULL DEFAULT 1
    );`,
+
+  // The correction envelope, stored beside the entry it authorises.
+  //
+  // It has to be durable rather than rebuilt at send time: the drain can be days
+  // after the assertion, and by then `entered_at` is unrecoverable and `for_date`
+  // could only be re-derived from a profile that may since have changed. Without
+  // it the envelope would survive the first attempt and vanish on the retry —
+  // which is the attempt that matters, since a correction made offline has no
+  // first attempt that lands.
+  //
+  // JSON rather than two columns: it is one indivisible assertion, it is never
+  // queried by its parts, and it goes to the wire as an object.
+  `ALTER TABLE ${QUEUE_TABLE} ADD COLUMN correction TEXT;`,
 ];
 
 /**

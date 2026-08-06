@@ -163,3 +163,62 @@ describe('SqliteQueueStorage', () => {
     expect(found?.tag_id).toBeUndefined();
   });
 });
+
+/**
+ * The correction envelope, across a restart.
+ *
+ * The queue declares it durable; only this file can prove it, because the
+ * in-memory storage the client tests use would keep an object no column exists
+ * for. Losing it here would be silent and would only show on the *retry* — the
+ * attempt that matters, since a correction made offline has no first attempt
+ * that lands.
+ */
+describe('the correction envelope', () => {
+  let db: SqlDatabase;
+  let storage: SqliteQueueStorage;
+
+  const correction = { for_date: '2026-07-28', entered_at: '2026-08-04T10:12:33.000Z' };
+
+  beforeEach(async () => {
+    db = inMemory();
+    await migrate(db);
+    storage = new SqliteQueueStorage(db);
+  });
+
+  it('comes back off disk exactly as it went in', async () => {
+    await storage.append(tap({ client_event_id: 'fix-1', source: 'manual', correction }));
+
+    expect((await storage.find('fix-1'))?.correction).toEqual(correction);
+  });
+
+  it('is still there after the attempt that failed', async () => {
+    await storage.append(tap({ client_event_id: 'fix-1', source: 'manual', correction }));
+    await storage.update('fix-1', { status: 'pending', attempts: 1, last_error: 'offline' });
+
+    const due = await storage.due(2_000, 10);
+    expect(due[0]?.correction).toEqual(correction);
+  });
+
+  it('is absent rather than null on an ordinary tap', async () => {
+    // `undefined`, not `null`: the request builder omits the field on absence,
+    // and a `null` would typecheck and then serialise into the body.
+    await storage.append(tap());
+
+    expect((await storage.find('tap-1'))?.correction).toBeUndefined();
+  });
+
+  it('reads a row written before corrections existed', async () => {
+    await storage.append(tap({ client_event_id: 'old' }));
+    await db.run('UPDATE queue SET correction = NULL WHERE client_event_id = ?', ['old']);
+
+    expect((await storage.find('old'))?.correction).toBeUndefined();
+  });
+
+  it('treats an unreadable envelope as absent rather than failing the drain', async () => {
+    // One row this app cannot parse must not strand every tap behind it.
+    await storage.append(tap({ client_event_id: 'corrupt' }));
+    await db.run('UPDATE queue SET correction = ? WHERE client_event_id = ?', ['{not json', 'corrupt']);
+
+    expect((await storage.find('corrupt'))?.correction).toBeUndefined();
+  });
+});

@@ -19,7 +19,12 @@
  */
 
 import type { EventSource } from '@nfc-tags/core';
-import type { LogEventRequestInput, LogEventResponse, VoidEventResponse } from '@nfc-tags/schemas';
+import type {
+  Correction,
+  LogEventRequestInput,
+  LogEventResponse,
+  VoidEventResponse,
+} from '@nfc-tags/schemas';
 import type { ApiClient } from './api.js';
 import { TransportError } from './outcome.js';
 import { voidEntryId } from './storage.js';
@@ -38,6 +43,16 @@ export interface TapInput {
   source?: EventSource | undefined;
   /** Defaults to `now`. Pass it for a backfilled entry. */
   occurred_at?: number | undefined;
+  /**
+   * The envelope that marks this as a deliberate edit to a past day.
+   *
+   * Never defaulted and never derived: the queue cannot tell a hand-made
+   * correction from a tap that sat in it for two days, because the two have
+   * identical timestamps. Only a caller that knows a person pressed something
+   * may pass this, which is what keeps `docs/editing-a-past-day.md` §1's claim —
+   * that no automatic path can emit one — true on this side of the boundary.
+   */
+  correction?: Correction | undefined;
 }
 
 export type TapResult =
@@ -68,6 +83,14 @@ export type UndoResult =
   | { status: 'rejected'; client_event_id: string; reason: string; http_status?: number }
   /** No such entry on this device — already pruned, or never here. */
   | { status: 'not_found'; client_event_id: string };
+
+/**
+ * What `reverse` can answer.
+ *
+ * `UndoResult` minus the two outcomes that only exist because `undo` looked the
+ * entry up first: there is nothing local to cancel and nothing to fail to find.
+ */
+export type ReverseResult = Extract<UndoResult, { status: 'undone' | 'queued' | 'rejected' }>;
 
 export interface DrainResult {
   sent: number;
@@ -128,6 +151,7 @@ export class EventQueue {
       value: input.value,
       source: input.source ?? 'nfc',
       occurred_at: input.occurred_at ?? at,
+      ...(input.correction === undefined ? {} : { correction: input.correction }),
       status: 'pending',
       attempts: 0,
       next_attempt_at: at,
@@ -185,6 +209,29 @@ export class EventQueue {
       return { status: 'cancelled', client_event_id: clientEventId };
     }
 
+    return this.reverse(clientEventId, entry.source);
+  }
+
+  /**
+   * Reverses an entry this device may know nothing about.
+   *
+   * `undo` can only act on what the queue still holds, and for any day older
+   * than the prune horizon that is nothing — the entry was pruned, or arrived in
+   * a snapshot and was never queued here at all. Those were falling through to a
+   * direct call that needed connectivity, which meant the escape hatch closed
+   * exactly on the days it exists for (docs/editing-a-past-day.md §3).
+   *
+   * So this appends the reversal unconditionally and lets the drain deliver it.
+   * That is safe for the same reason a void needs no correction envelope: **there
+   * is no automatic void.** Nothing emits one but a person pressing undo, so
+   * there is no ambiguity for a check to resolve, and a reversal the server
+   * cannot match is a 404 — permanent, marked, and never retried.
+   *
+   * `source` is the reversed entry's own when the caller knows it. Nothing sends
+   * it; it is stored so the queue row says where the thing being taken back came
+   * from, and `manual` is the truthful default because a person pressed a button.
+   */
+  async reverse(clientEventId: string, source: EventSource = 'manual'): Promise<ReverseResult> {
     const at = this.now();
     const undoId = voidEntryId(clientEventId);
 
@@ -194,7 +241,7 @@ export class EventQueue {
       client_event_id: undoId,
       kind: 'void',
       target_client_event_id: clientEventId,
-      source: entry.source,
+      source,
       occurred_at: at,
       status: 'pending',
       attempts: 0,
@@ -207,10 +254,18 @@ export class EventQueue {
       return { status: 'undone', client_event_id: clientEventId, response };
     } catch (cause) {
       const error = asTransportError(cause);
+      // Read back rather than assumed: an undo pressed twice finds the first
+      // reversal's attempt count here, and resetting it would restart the
+      // backoff on every press.
       const stored = (await this.storage.find(undoId)) ?? {
-        ...entry,
         client_event_id: undoId,
+        kind: 'void' as const,
+        target_client_event_id: clientEventId,
+        source,
+        occurred_at: at,
+        status: 'pending' as const,
         attempts: 0,
+        next_attempt_at: at,
       };
       await this.recordFailure(stored, error, at);
 
@@ -419,6 +474,10 @@ function toRequest(entry: QueuedEvent): LogEventRequestInput {
     // The server defaults this to receipt time, which would date every queued
     // tap to whenever the phone came back online.
     occurred_at: new Date(entry.occurred_at).toISOString(),
+    // Read from the stored entry rather than rebuilt here, so a correction that
+    // drains three days after it was made still carries the moment it was made
+    // and the date the person meant — neither of which survives anywhere else.
+    ...(entry.correction === undefined ? {} : { correction: entry.correction }),
   };
 }
 

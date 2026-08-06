@@ -13,6 +13,7 @@
  */
 
 import type { EventSource } from '@nfc-tags/core';
+import type { Correction } from '@nfc-tags/schemas';
 
 /**
  * `cancelled` is a tap taken back before it ever left the device. It is not a
@@ -50,6 +51,16 @@ export interface QueuedEvent {
   source: EventSource;
   /** When the tap happened, not when it was sent. */
   occurred_at: number;
+  /**
+   * The envelope that makes an old-dated entry a deliberate edit.
+   *
+   * Stored rather than reconstructed at send time, because the drain can be days
+   * after the assertion and there is nothing left by then to reconstruct it
+   * from: `entered_at` is unrecoverable, and `for_date` would have to be
+   * re-derived from a profile that may since have changed. It is also what keeps
+   * the horizon waived on the retry, not just on the first attempt.
+   */
+  correction?: Correction | undefined;
   status: QueuedStatus;
   attempts: number;
   /** Earliest instant a retry should be attempted. */

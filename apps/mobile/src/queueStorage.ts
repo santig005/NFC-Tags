@@ -32,6 +32,7 @@ interface Row {
   value: number | null;
   source: string;
   occurred_at: number;
+  correction: string | null;
   status: string;
   attempts: number;
   next_attempt_at: number;
@@ -41,6 +42,27 @@ interface Row {
 /** SQLite's `NULL` is the absence of a value; `QueuedEvent` spells that `undefined`. */
 function optional<T>(value: T | null): T | undefined {
   return value === null ? undefined : value;
+}
+
+/**
+ * The stored envelope, or nothing.
+ *
+ * Unparseable is treated as absent rather than thrown. A row this app cannot
+ * read is one it wrote in some earlier shape, and losing the mark on one entry
+ * is a smaller failure than a drain that cannot start — which would strand every
+ * tap behind it, including the ones with nothing wrong.
+ */
+function parseCorrection(value: string | null): QueuedEvent['correction'] {
+  if (value === null) return undefined;
+  try {
+    return JSON.parse(value) as QueuedEvent['correction'];
+  } catch {
+    return undefined;
+  }
+}
+
+function serialiseCorrection(value: QueuedEvent['correction']): SqlValue {
+  return value === undefined ? null : JSON.stringify(value);
 }
 
 function toEvent(row: Row): QueuedEvent {
@@ -56,6 +78,7 @@ function toEvent(row: Row): QueuedEvent {
     // for one type is a dependency to keep in step forever.
     source: row.source as QueuedEvent['source'],
     occurred_at: row.occurred_at,
+    correction: parseCorrection(row.correction),
     status: row.status as QueuedStatus,
     attempts: row.attempts,
     next_attempt_at: row.next_attempt_at,
@@ -76,6 +99,7 @@ const PATCHABLE = [
   'value',
   'source',
   'occurred_at',
+  'correction',
   'status',
   'attempts',
   'next_attempt_at',
@@ -90,8 +114,8 @@ export class SqliteQueueStorage implements QueueStorage {
     await this.db.run(
       `INSERT OR IGNORE INTO ${TABLE} (
          client_event_id, kind, target_client_event_id, tag_id, habit_key, value,
-         source, occurred_at, status, attempts, next_attempt_at, last_error
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         source, occurred_at, correction, status, attempts, next_attempt_at, last_error
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         event.client_event_id,
         nullable(event.kind),
@@ -101,6 +125,7 @@ export class SqliteQueueStorage implements QueueStorage {
         nullable(event.value),
         event.source,
         event.occurred_at,
+        serialiseCorrection(event.correction),
         event.status,
         event.attempts,
         event.next_attempt_at,
@@ -135,7 +160,14 @@ export class SqliteQueueStorage implements QueueStorage {
     for (const column of PATCHABLE) {
       if (!(column in patch)) continue;
       assignments.push(`${column} = ?`);
-      params.push(nullable(patch[column] as string | number | undefined));
+      // The one column that is not a scalar. Kept on the allowlist rather than
+      // quietly omitted, so the list stays the complete answer to "what can be
+      // patched" instead of a set of columns with an unwritten exception.
+      params.push(
+        column === 'correction'
+          ? serialiseCorrection(patch.correction)
+          : nullable(patch[column] as string | number | undefined),
+      );
     }
 
     // An empty patch is a caller's no-op, not a reason to emit `SET` with nothing

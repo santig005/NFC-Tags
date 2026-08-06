@@ -15,6 +15,7 @@ import type { Settings } from './settings';
 import { buildApi, buildQueue, database } from './sync';
 import { computeDay, computeHistory, computeToday, listEntries } from './engine';
 import type { DayRollup } from './engine';
+import type { BackfillPolicy } from './day';
 import { traced } from './trace';
 import { readHabits, recordLocalEvent, voidLocalEvent } from './snapshot';
 import { SqliteQueueStorage } from './queueStorage';
@@ -109,6 +110,29 @@ export async function loadDay(localDate: string): Promise<Fetched<TodayResponse>
     return { value: day, fetchedAt: now, stale: false };
   } catch (cause) {
     return { value: null, fetchedAt: null, stale: false, error: describe(cause) };
+  }
+}
+
+/**
+ * The per-habit backfill policy, keyed by habit.
+ *
+ * Separate from `loadDay` rather than folded into it: `TodayResponse` is the
+ * shared wire shape, and `backfill_hours` has no business on it — it is a policy
+ * about *now* rather than a fact about the day being described, which is exactly
+ * why goals-that-evolve §1 leaves it out of what gets versioned. Reading it from
+ * the local `habits` table costs one already-open database.
+ *
+ * Empty is a real answer: a phone with no snapshot yet. Callers fall back to the
+ * engine's own default, which is the same number the engine would apply.
+ */
+export async function loadBackfillPolicies(): Promise<Record<string, BackfillPolicy>> {
+  try {
+    const habits = await readHabits(await database());
+    return Object.fromEntries(
+      habits.map((habit) => [habit.key, { backfill_hours: habit.definition.backfill_hours }]),
+    );
+  } catch {
+    return {};
   }
 }
 
@@ -219,19 +243,25 @@ export async function logManual(habitKey: string, value?: number): Promise<LogOu
  *
  * The queue owns the interesting half: an entry it still holds is dropped
  * rather than sent and reversed, and a reversal of one the server already has is
- * queued so it survives being offline. What the queue cannot answer for is an
- * entry it never saw — logged from the browser landing, or before the app was
- * reinstalled — and those are exactly the ones on this user's server today. For
- * those the reversal goes straight out, which means it needs connectivity, which
- * is the honest limitation rather than a silent no-op.
+ * queued so it survives being offline. What it cannot answer for is an entry it
+ * never saw — pruned after a week, logged from the browser landing, or arrived
+ * in a snapshot after a reinstall. Those are precisely the entries on any day
+ * old enough to want correcting.
+ *
+ * That case used to fall through to a direct call, which needed connectivity —
+ * so the escape hatch closed exactly on the days it exists for, and on a phone
+ * whose server is a sleeping laptop that is most days. `reverse` queues it
+ * instead: same drain, same idempotency, and a reversal the server cannot match
+ * comes back a permanent 404 rather than being retried forever.
  */
 export async function undoEntry(clientEventId: string): Promise<LogOutcome> {
   const db = await database();
   const settings = await readSettings(db);
   if (!settings) return { synced: false, error: NOT_SET_UP };
 
-  const api = buildApi(settings);
-  const result = await buildQueue(api, new SqliteQueueStorage(db)).undo(clientEventId);
+  const queue = buildQueue(buildApi(settings), new SqliteQueueStorage(db));
+  const held = await queue.undo(clientEventId);
+  const result = held.status === 'not_found' ? await queue.reverse(clientEventId) : held;
 
   // Locally first, and for every outcome that means "this no longer counts" —
   // including the queued one, where the server has not been told yet. The day on
@@ -241,15 +271,8 @@ export async function undoEntry(clientEventId: string): Promise<LogOutcome> {
 
   if (result.status === 'undone') return { synced: true, message: result.response.message };
   if (result.status === 'cancelled') return { synced: true };
-  if (result.status === 'queued') return { synced: false };
   if (result.status === 'rejected') return { synced: false, error: result.reason };
-
-  try {
-    const response = await api.voidEvent(clientEventId);
-    return { synced: true, message: response.message };
-  } catch (cause) {
-    return { synced: false, error: describe(cause) };
-  }
+  return { synced: false };
 }
 
 const NOT_SYNCED =

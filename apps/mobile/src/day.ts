@@ -8,7 +8,7 @@
  * would otherwise be buried in a component.
  */
 
-import { resolveLocalDate } from '@nfc-tags/core';
+import { DEFAULT_BACKFILL_HOURS, addDays, resolveLocalDate, toInstant } from '@nfc-tags/core';
 import type { LocalDate } from '@nfc-tags/core';
 import type { TodayHabit, TodayResponse, TodayWindow } from '@nfc-tags/schemas';
 
@@ -263,6 +263,66 @@ export function noticeFor(freshness: Freshness): DayNotice {
   }
 
   return null;
+}
+
+/**
+ * What a write to a past day would be, for one habit.
+ *
+ * Not *whether* it is allowed — since the server stopped vetoing what a device
+ * already accepted (editing-a-past-day §7.1), both sides accept an old-dated
+ * entry from this app either way. What changes at the horizon is what the entry
+ * **is**: inside it, an ordinary late tap that the plan still expected; outside
+ * it, an assertion a person is making about a day that has closed, which has to
+ * carry the correction envelope and be marked as entered by hand.
+ *
+ * That distinction is the whole of §6's first sentence, and it belongs here
+ * rather than in the component for the reason every decision in this file does:
+ * there is no RN component test harness in this repo, so a rule living in a
+ * `.tsx` is a rule nothing can check.
+ */
+export type DayEditability =
+  /** Inside the horizon: the ordinary path still counts an entry on this day. */
+  | 'open'
+  /** Past it: a write is a deliberate edit, and is recorded as one. */
+  | 'correction'
+  /** The day has not happened. A window that never opened cannot have been filled. */
+  | 'not-yet';
+
+/** Only the part of a habit this decision reads. */
+export interface BackfillPolicy {
+  /** Per habit and editable up to 14 days — never the constant it used to be. */
+  backfill_hours?: number | undefined;
+}
+
+/** The zone the *user* keeps, which is not necessarily the one the phone is in. */
+export interface DayZone {
+  timezone: string;
+  dayStart: string;
+}
+
+export function editabilityOf(
+  habit: BackfillPolicy,
+  localDate: LocalDate,
+  zone: DayZone,
+  now: number,
+): DayEditability {
+  if (localDate > resolveLocalDate(now, zone.timezone, zone.dayStart)) return 'not-yet';
+
+  // Measured from the *end* of the day, because that is the latest instant an
+  // entry filed against it could carry, and the engine measures the horizon from
+  // the entry's own timestamp. Taking the end is what makes this answer "is any
+  // entry on this day still ordinary" rather than "is the earliest one".
+  //
+  // Built with `toInstant` in the user's zone. The version this replaces used
+  // `new Date(y, m, d)`, which is the *device's* zone — so carrying the phone
+  // across a border moved the boundary and, in a zone with a DST change in the
+  // day, moved it by an hour at home too.
+  const endOfDay = toInstant(addDays(localDate, 1), zone.dayStart, zone.timezone);
+  const horizon = (habit.backfill_hours ?? DEFAULT_BACKFILL_HOURS) * 60 * 60 * 1000;
+
+  // Strictly greater, matching `applyEvent`: an entry exactly on the boundary is
+  // still accepted there, and two answers to one question is the defect.
+  return now - endOfDay > horizon ? 'correction' : 'open';
 }
 
 function deviceTimeZone(): string {

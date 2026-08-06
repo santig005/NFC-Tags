@@ -53,6 +53,17 @@ export const SPOOLED_SOURCES: readonly EventSource[] = [
   'manual',
 ];
 
+/**
+ * How far back the ordinary logging path still accepts an entry, in hours.
+ *
+ * Here rather than beside the check that reads it, because a screen has to be
+ * able to say *which* path a write to a past day would take before it takes it,
+ * and a second copy of this number in the app is exactly the defect being fixed
+ * (goals-that-evolve §5.4). It is a fallback: every habit built through the
+ * schema carries its own value, and this only answers for one that does not.
+ */
+export const DEFAULT_BACKFILL_HOURS = 36;
+
 export type Schedule =
   /** Spread `target_value` across the day in `step_value` sized windows. */
   | {

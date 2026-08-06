@@ -18,6 +18,14 @@ hardware measurements that answered it; it was accepted on 2026-08-03.
 What the chip carries is downstream of it, and it is deliberately the last phase,
 so the remaining stickers should still not be written yet.
 
+Two designs are accepted and unbuilt, and they are the current work:
+[editing-a-past-day.md](./editing-a-past-day.md) (in flight — core, schemas and
+the API have landed; `packages/client` is mid-change) and
+[goals-that-evolve.md](./goals-that-evolve.md), which supersedes
+moving-the-engine §3.4 and carries a live bug in §0.3: **a goal edit does not
+take effect on the phone at all**, because `rebuildDay` reuses the window rows
+today was already materialised with.
+
 ---
 
 ## 1. What exists
@@ -202,8 +210,14 @@ These are load-bearing. Change them deliberately, not by accident.
    are never swallowed. Idempotency by `client_event_id` applies to everything.
 8. **Windows are materialised, never derived on read**, and lazily on first
    touch so the API is correct even when the scheduler is down.
-9. **Only the current day or period is rebuilt on an edit.** History is
-   immutable; a streak can never be retroactively destroyed or invented.
+9. ~~**Only the current day or period is rebuilt on an edit.** History is
+   immutable; a streak can never be retroactively destroyed or invented.~~
+   **Superseded.** [moving-the-engine.md](./moving-the-engine.md) §3.1 replaced
+   the first half: the *log* is immutable and append-only, and windows, statuses
+   and streaks are pure functions of it. [goals-that-evolve.md](./goals-that-evolve.md)
+   §2.5 replaces the second: a habit's goal is versioned by `effective_from`, so
+   a deliberate retroactive edit **may** change a streak — and states the count
+   it will change before it commits. What is forbidden is surprise, not change.
 10. **A streak is counted in the habit's own unit** — days for everything except
     `quota`, which counts periods. See design §2.7.
 11. **Recognition is real, not gamified.** No XP, levels or currency — the user

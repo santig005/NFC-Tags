@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { TodayHabit, TodayWindow } from '@nfc-tags/schemas';
 import {
   dayAxis,
+  editabilityOf,
   freshnessOf,
   noticeFor,
   stateOf,
@@ -316,5 +317,89 @@ describe('noticeFor', () => {
 
   it('says nothing when nothing has ever been fetched', () => {
     expect(noticeFor(freshness({ cached: true, fetchedAt: null, showing: null }))).toBeNull();
+  });
+});
+
+/**
+ * What a change to a past day would be.
+ *
+ * The two defects being closed here were both invisible from the screen that
+ * held them: the boundary was built in the *device's* zone rather than the
+ * user's, and the horizon was a constant 36 for a value that is per habit and
+ * editable up to fourteen days. Neither can be caught by reading the component,
+ * and there is no RN component harness here — which is the reason the decision
+ * moved into this file at all.
+ */
+describe('editabilityOf', () => {
+  const madrid = { timezone: 'Europe/Madrid', dayStart: '00:00' };
+
+  /** Some instant on the given local day in Madrid, at noon. */
+  const noonIn = (date: string): number => Date.parse(`${date}T12:00:00+02:00`);
+
+  it('calls today ordinary', () => {
+    expect(editabilityOf({}, '2026-07-28', madrid, noonIn('2026-07-28'))).toBe('open');
+  });
+
+  it('calls a day that has not happened not-yet', () => {
+    // Not merely un-editable: a window that has not opened cannot have been
+    // filled, whoever is asserting it.
+    expect(editabilityOf({}, '2026-07-29', madrid, noonIn('2026-07-28'))).toBe('not-yet');
+  });
+
+  it('keeps yesterday ordinary and calls last week a correction', () => {
+    const now = noonIn('2026-07-28');
+    expect(editabilityOf({}, '2026-07-27', madrid, now)).toBe('open');
+    expect(editabilityOf({}, '2026-07-21', madrid, now)).toBe('correction');
+  });
+
+  it('measures the horizon from the end of the day, not its start', () => {
+    // The latest instant an entry filed against the day could carry. Measuring
+    // from the start would call a day a correction a full day early.
+    const endOfJuly27 = Date.parse('2026-07-28T00:00:00+02:00');
+    const hours = (n: number) => endOfJuly27 + n * 3_600_000;
+
+    expect(editabilityOf({ backfill_hours: 36 }, '2026-07-27', madrid, hours(35))).toBe('open');
+    // Exactly on the boundary is still accepted, matching `applyEvent`'s `>`.
+    expect(editabilityOf({ backfill_hours: 36 }, '2026-07-27', madrid, hours(36))).toBe('open');
+    expect(editabilityOf({ backfill_hours: 36 }, '2026-07-27', madrid, hours(37))).toBe(
+      'correction',
+    );
+  });
+
+  it('reads the horizon from the habit rather than assuming 36', () => {
+    // Three days back, under two habits that differ only in their own policy.
+    const now = noonIn('2026-07-28');
+    expect(editabilityOf({ backfill_hours: 24 * 14 }, '2026-07-25', madrid, now)).toBe('open');
+    expect(editabilityOf({ backfill_hours: 36 }, '2026-07-25', madrid, now)).toBe('correction');
+  });
+
+  it('honours a day boundary that is not midnight', () => {
+    // A day that starts at 04:00 ends at 04:00 the next morning, so it stays
+    // ordinary four hours longer than a midnight one.
+    const late = { timezone: 'Europe/Madrid', dayStart: '04:00' };
+    const now = Date.parse('2026-07-29T14:00:00+02:00');
+
+    expect(editabilityOf({ backfill_hours: 36 }, '2026-07-27', late, now)).toBe('open');
+    expect(editabilityOf({ backfill_hours: 36 }, '2026-07-27', madrid, now)).toBe('correction');
+  });
+
+  it('uses the profile’s zone, not whatever zone the arithmetic happens in', () => {
+    // The bug this replaces: `new Date(y, m, d)` builds midnight wherever the
+    // phone is. Carrying it to Tokyo moved the boundary by nine hours, which is
+    // enough to flip a day either way on its own.
+    // Tokyo's 27th ends at 15:00Z, Madrid's at 22:00Z — seven hours of age
+    // apart, which straddles a 36-hour horizon at this instant.
+    const tokyo = { timezone: 'Asia/Tokyo', dayStart: '00:00' };
+    const now = Date.parse('2026-07-29T09:00:00Z');
+
+    expect(editabilityOf({ backfill_hours: 36 }, '2026-07-27', madrid, now)).toBe('open');
+    expect(editabilityOf({ backfill_hours: 36 }, '2026-07-27', tokyo, now)).toBe('correction');
+  });
+
+  it('falls back to the engine’s own default when a habit carries none', () => {
+    const now = noonIn('2026-07-28');
+    expect(editabilityOf({}, '2026-07-26', madrid, now)).toBe(
+      editabilityOf({ backfill_hours: 36 }, '2026-07-26', madrid, now),
+    );
   });
 });

@@ -4,8 +4,10 @@ export { EventQueue } from './queue.js';
 export type {
   DrainResult,
   EventQueueOptions,
+  ReverseResult,
   TapInput,
   TapResult,
+  UndoResult,
 } from './queue.js';
 export { InMemoryQueueStorage } from './storage.js';
 export type { QueueStorage, QueuedEvent, QueuedStatus } from './storage.js';

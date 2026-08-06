@@ -1,32 +1,32 @@
 /**
- * One past day, and what it would take to correct it.
+ * One past day, and what a change to it would mean.
  *
  * Reading a past day is free — the engine rebuilds any date from the log with
- * the same pass that builds today. **Writing** to one is not, and that gap is
- * the honest content of this screen right now.
+ * the same pass that builds today. Writing to one is now *accepted* on both
+ * sides: the server stopped vetoing what a device already counted
+ * (docs/editing-a-past-day.md §7.1), so the backfill horizon no longer decides
+ * whether an entry lands. It decides what the entry is.
  *
- * `backfill_hours` is 36 on every habit. It exists for a good reason: a tap that
- * sat in a queue for two days must not silently revive a window that was missed,
- * because the value of a reminder system is that "missed" means missed. But it
- * cannot tell a stale queued tap from somebody deliberately saying "I did drink
- * that, on Tuesday, and forgot to log it" — and those need opposite treatment.
+ * Inside the horizon, a late entry is an ordinary one — the plan was still
+ * expecting it. Past it, the same entry is a person asserting something about a
+ * day that has closed, and the record has to say so: it carries the correction
+ * envelope and is marked as entered by hand, permanently. That is a difference
+ * worth stating before anything is pressed, which is what the footnotes do.
  *
- * So this screen shows the day and says plainly which parts of it can still be
- * changed, rather than offering a button that fails after the fact. Correcting a
- * day older than the backfill window needs a deliberate-edit path that carries
- * intent, on both sides. That is the next piece of work, and it is named here so
- * the limit reads as a decision rather than as something forgotten.
+ * The controls themselves are not here yet — the entry list this screen would
+ * open still only answers for today. So the screen says which mode a change
+ * would take and that the surface is still missing, rather than offering a
+ * button that fails after the fact.
  */
 
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { TodayResponse } from '@nfc-tags/schemas';
-import { loadDay } from '../dashboard';
+import { loadBackfillPolicies, loadDay } from '../dashboard';
 import type { Fetched } from '../dashboard';
+import { editabilityOf } from '../day';
+import type { BackfillPolicy, DayEditability } from '../day';
 import { colour, space, tabular } from '../theme';
-
-/** The window inside which an entry can still be added by the normal path. */
-const BACKFILL_HOURS = 36;
 
 export function DayScreen({ localDate, onBack }: { localDate: string; onBack: () => void }) {
   const [state, setState] = useState<Fetched<TodayResponse>>({
@@ -34,12 +34,15 @@ export function DayScreen({ localDate, onBack }: { localDate: string; onBack: ()
     fetchedAt: null,
     stale: false,
   });
+  const [policies, setPolicies] = useState<Record<string, BackfillPolicy>>({});
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      setState(await loadDay(localDate));
+      const [day, backfill] = await Promise.all([loadDay(localDate), loadBackfillPolicies()]);
+      setState(day);
+      setPolicies(backfill);
     } finally {
       setLoading(false);
     }
@@ -55,7 +58,21 @@ export function DayScreen({ localDate, onBack }: { localDate: string; onBack: ()
     habit.windows.every((window) => window.status === 'satisfied' || window.status === 'skipped'),
   ).length;
 
-  const editable = withinBackfill(localDate, state.value?.day_start);
+  // The user's own zone and day boundary, taken from the payload that was
+  // computed with them — never the device's, which moves when the phone does.
+  const zone = {
+    timezone: state.value?.timezone ?? 'UTC',
+    dayStart: state.value?.day_start ?? '00:00',
+  };
+  const now = Date.now();
+
+  const modes: Record<string, DayEditability> = Object.fromEntries(
+    applicable.map((habit) => [
+      habit.habit.key,
+      editabilityOf(policies[habit.habit.key] ?? {}, localDate, zone, now),
+    ]),
+  );
+  const present = new Set(Object.values(modes));
 
   return (
     <ScrollView
@@ -90,14 +107,22 @@ export function DayScreen({ localDate, onBack }: { localDate: string; onBack: ()
               />
             ))}
           </View>
+          {/* Decided per card, because the horizon is a property of the habit
+              and is editable up to fourteen days — so a single answer for the
+              whole screen would be wrong for every habit but the first. Said as
+              a label rather than a sentence: eight cards carrying the same
+              paragraph is a screen nobody reads. The sentence is below, once. */}
+          <Text style={styles.note}>{label(modes[habit.habit.key] ?? 'open')}</Text>
         </View>
       ))}
 
       {applicable.length > 0 ? (
         <Text style={styles.footnote}>
-          {editable
-            ? `Entries on this day can still be corrected from the habit screen — it is inside the ${BACKFILL_HOURS}-hour backfill window.`
-            : `This day is older than the ${BACKFILL_HOURS}-hour backfill window, so entries cannot be added or removed yet. Correcting an older day needs a deliberate-edit path that says "I mean this", which is not built.`}
+          {present.has('correction')
+            ? 'Late entries stop counting as ordinary ones once a habit’s backfill window closes, so anything added to this day would be recorded as a correction — dated to this day, and marked as entered by hand, permanently. '
+            : ''}
+          Adding and removing entries on a past day is not on this screen yet — the entry list
+          still only answers for today.
         </Text>
       ) : null}
     </ScrollView>
@@ -105,19 +130,15 @@ export function DayScreen({ localDate, onBack }: { localDate: string; onBack: ()
 }
 
 /**
- * Whether the normal logging path would still accept an entry on this date.
+ * The card's own answer, in as few words as will carry it.
  *
- * Measured from the *end* of the day, which is the latest instant an entry on it
- * could carry — the same bound the engine checks against.
+ * Saying it before there is a button is the point: a correction is permanent in
+ * the record, and somebody who finds that out afterwards has been told too late.
  */
-function withinBackfill(localDate: string, dayStart: string | undefined): boolean {
-  const [year, month, day] = localDate.split('-').map(Number);
-  if (!year || !month || !day) return false;
-
-  const [hour = 0, minute = 0] = (dayStart ?? '00:00').split(':').map(Number);
-  const endOfDay = new Date(year, month - 1, day + 1, hour, minute).getTime();
-
-  return Date.now() - endOfDay < BACKFILL_HOURS * 60 * 60 * 1000;
+function label(mode: DayEditability): string {
+  if (mode === 'not-yet') return 'Not yet — this day has not happened.';
+  if (mode === 'correction') return 'Past its backfill window — a change here would be a correction.';
+  return 'Still inside its backfill window.';
 }
 
 function statusColour(status: string): string {
@@ -156,5 +177,6 @@ const styles = StyleSheet.create({
   message: { color: colour.muted, fontSize: 12, ...tabular },
   pips: { flexDirection: 'row', gap: 4, marginTop: 2 },
   pip: { width: 18, height: 6, borderRadius: 3 },
+  note: { color: colour.dim, fontSize: 11, lineHeight: 16, marginTop: 2 },
   footnote: { color: colour.dim, fontSize: 11, lineHeight: 16, marginTop: space.sm },
 });

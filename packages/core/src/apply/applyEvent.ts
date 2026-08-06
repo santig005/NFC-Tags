@@ -17,14 +17,13 @@ import type {
   Instant,
   RecentEvent,
 } from '../types.js';
-import { DELIBERATE_SOURCES } from '../types.js';
+import { DEFAULT_BACKFILL_HOURS, DELIBERATE_SOURCES } from '../types.js';
 import { HOUR_MS } from '../time.js';
 
 /** Tolerance for client clocks running ahead of the server. */
 const CLOCK_SKEW_TOLERANCE_MS = 2 * 60_000;
 
 const DEFAULT_DEDUPE_SECONDS = 60;
-const DEFAULT_BACKFILL_HOURS = 36;
 
 export interface ApplyEventOptions {
   habit: Habit;
