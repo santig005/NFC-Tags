@@ -53,9 +53,12 @@ import {
 } from '@nfc-tags/core';
 import type { Habit, HabitWindow, LocalDate, WindowPlan } from '@nfc-tags/core';
 import type { EventEntry, TodayHabit, TodayResponse, TodayWindow } from '@nfc-tags/schemas';
+import type { HabitPlan } from '@nfc-tags/schemas';
 import { WINDOWS_TABLE } from './migrations';
 import { readEvents, readHabits, readProfile } from './snapshot';
 import type { Profile, StoredHabit } from './snapshot';
+import { planAt, readVersions } from './versions';
+import type { StoredVersion } from './versions';
 import type { SqlDatabase } from './sql';
 
 /**
@@ -127,8 +130,18 @@ async function describeHabit(
   localDate: LocalDate,
   now: number,
 ): Promise<TodayHabit> {
-  const habit = toCoreHabit(stored);
-  const windows = await rebuildDay(db, profile, stored, localDate, now);
+  // Read once and threaded through everything below. A habit has a handful of
+  // versions and this function fans out into a streak walk of up to four hundred
+  // days; a lookup per date would be hundreds of queries, and the cost is what
+  // would tempt the next person to hoist the resolution back out of the loop.
+  const versions = await readVersions(db, stored.key);
+  const habit = toCoreHabit(stored, planAt(versions, localDate));
+
+  // No plan covering this date. Nothing can be said about the day that would not
+  // be invented, so nothing is said.
+  if (habit === null) return unplanned(stored, localDate);
+
+  const windows = await rebuildDay(db, profile, stored, localDate, now, versions);
 
   const progress = computeProgress({
     habit,
@@ -136,7 +149,7 @@ async function describeHabit(
     now,
     // What was recorded, not what the plan could absorb: a sixth serving against
     // a five-serving goal has nowhere to land in the windows but still happened.
-    loggedTotal: await loggedTotal(db, profile, stored, localDate, windows),
+    loggedTotal: await loggedTotal(db, profile, stored, localDate, windows, versions),
   });
 
   const current = windows.find((window) => isCurrentPeriod(habit, window, localDate));
@@ -174,8 +187,41 @@ async function describeHabit(
     },
     message,
     current_window_id: actionable?.id ?? null,
-    streak_days: await computeStreak(db, stored, localDate),
+    streak_days: await computeStreak(db, stored, localDate, versions),
     windows: windows.map(toPayload),
+  };
+}
+
+/**
+ * A habit with no plan covering the date being asked about.
+ *
+ * Should be unreachable — every habit is given a first version on a sentinel
+ * date that no real date can precede. It is here rather than as a throw because
+ * one unreadable version must not take the whole dashboard down with it, and
+ * because an empty day is legible on screen in a way an exception is not.
+ */
+function unplanned(stored: StoredHabit, localDate: LocalDate): TodayHabit {
+  return {
+    habit: {
+      key: stored.key,
+      name: stored.definition.name,
+      ...(stored.definition.icon ? { icon: stored.definition.icon } : {}),
+      ...(stored.definition.color ? { color: stored.definition.color } : {}),
+    },
+    progress: {
+      done: 0,
+      target: null,
+      unit: null,
+      behind_by: 0,
+      remaining: null,
+      next_due_at: null,
+      windows_satisfied: 0,
+      windows_total: 0,
+    },
+    message: `No plan on record for ${localDate}.`,
+    current_window_id: null,
+    streak_days: 0,
+    windows: [],
   };
 }
 
@@ -206,6 +252,13 @@ export async function listEntries(
   const to = toInstant(addDays(localDate, 1), profile.dayStart, profile.timezone);
 
   const events = await readEvents(db, habitKey, from, to);
+  // The unit of the day being listed, not the current one. It looks like
+  // presentation and is not: 2500 recorded under `ml` and rendered under a later
+  // `L` reads as "2500 L". Right by accident today, because this screen only
+  // answers for today — and wrong the moment it answers for a past day, which is
+  // what phase D opens.
+  const versions = await readVersions(db, habitKey);
+  const unit = planAt(versions, localDate)?.unit ?? null;
 
   return (
     events
@@ -214,7 +267,7 @@ export async function listEntries(
         habit_key: habitKey,
         habit_name: stored.definition.name,
         value: event.value,
-        unit: stored.definition.unit ?? null,
+        unit,
         occurred_at: new Date(event.occurredAt).toISOString(),
         source: event.source as EventEntry['source'],
         // Not kept locally: the spool carries a tag id but the log stores what
@@ -245,8 +298,22 @@ export async function rebuildDay(
   stored: StoredHabit,
   localDate: LocalDate,
   now: number,
+  supplied?: StoredVersion[],
 ): Promise<HabitWindow[]> {
-  const habit = toCoreHabit(stored);
+  const versions = supplied ?? (await readVersions(db, stored.key));
+
+  // Resolved on `localDate`, not on the window date, and that order is forced:
+  // `windowDateFor` needs a schedule to know which date owns the plan, and
+  // picking a schedule needs a date. The day being asked about is the only one
+  // available before the question is answered.
+  //
+  // The case this leaves rough is a version boundary that also moves a quota's
+  // period — then the day and the period could disagree about which version
+  // owns them. Resolving by the day is the choice, because the day is what the
+  // caller asked about and what a screen is titled with.
+  const habit = toCoreHabit(stored, planAt(versions, localDate));
+  if (habit === null) return [];
+
   const windowDate = windowDateFor(habit, localDate);
 
   // The plan for a day is frozen the first time that day is materialised.
@@ -412,8 +479,8 @@ async function computeStreak(
   db: SqlDatabase,
   stored: StoredHabit,
   today: LocalDate,
+  versions: StoredVersion[],
 ): Promise<number> {
-  const habit = toCoreHabit(stored);
   const earliest = addDays(today, -LOOKBACK_DAYS);
 
   const rows = await db.all<{ local_date: string; status: string }>(
@@ -431,16 +498,36 @@ async function computeStreak(
     complete.set(row.local_date, (complete.get(row.local_date) ?? true) && done);
   }
 
-  const applies = (date: LocalDate): boolean =>
+  // Resolved per date, never hoisted, and this is the site that most looks like
+  // it can be. The walk covers up to four hundred days, and one habit lifted out
+  // of the loop would re-read the whole past under today's schedule: narrowing a
+  // habit to Mondays and Wednesdays would silently delete every other day from
+  // the streak it already earned. The version is what each of those days was
+  // actually asked for.
+  const habitOn = (date: LocalDate): Habit | null => toCoreHabit(stored, planAt(versions, date));
+
+  const applies = (habit: Habit, date: LocalDate): boolean =>
     habit.schedule.kind === 'quota' || appliesOnDate(habit, date);
 
-  let running = applies(windowDateFor(habit, today)) && complete.get(windowDateFor(habit, today)) === true ? 1 : 0;
-  let cursor = previousWindowDate(habit, today);
+  const todayHabit = habitOn(today);
+  if (todayHabit === null) return 0;
+
+  const todayWindow = windowDateFor(todayHabit, today);
+  let running =
+    applies(todayHabit, todayWindow) && complete.get(todayWindow) === true ? 1 : 0;
+  let cursor = previousWindowDate(todayHabit, today);
 
   // A unit the habit does not run on is neither a success nor a break, so it is
   // stepped over without ending the run.
-  while (cursor >= earliest && (!applies(cursor) || complete.get(cursor) === true)) {
-    if (applies(cursor)) running += 1;
+  while (cursor >= earliest) {
+    const habit = habitOn(cursor);
+    // Below the earliest plan there is nothing to judge the day against, so the
+    // run ends rather than being extended over dates nobody ever asked for.
+    if (habit === null) break;
+
+    const runs = applies(habit, cursor);
+    if (runs && complete.get(cursor) !== true) break;
+    if (runs) running += 1;
     cursor = previousWindowDate(habit, cursor);
   }
 
@@ -453,8 +540,11 @@ async function loggedTotal(
   stored: StoredHabit,
   localDate: LocalDate,
   windows: HabitWindow[],
+  versions: StoredVersion[],
 ): Promise<number> {
-  const habit = toCoreHabit(stored);
+  const habit = toCoreHabit(stored, planAt(versions, localDate));
+  if (habit === null) return 0;
+
   const windowDate = windowDateFor(habit, localDate);
   const range = instantRange(windows, profile, windowDate);
 
@@ -468,11 +558,17 @@ async function loggedTotal(
   let total = 0;
   for (const event of events) {
     if (event.voidedAt !== null) continue;
-    const key = windowDateFor(
-      habit,
-      resolveLocalDate(event.occurredAt, profile.timezone, profile.dayStart),
-    );
-    if (key === windowDate) total += event.value;
+
+    // Bucketed under the version of the *event's* own date, not of the day being
+    // asked about. The query is deliberately generous — it reaches two days past
+    // either end — so it can return entries governed by a different plan, and a
+    // quota whose period moved between versions files them under a different
+    // date than today's schedule would.
+    const eventDate = resolveLocalDate(event.occurredAt, profile.timezone, profile.dayStart);
+    const eventHabit = toCoreHabit(stored, planAt(versions, eventDate));
+    if (eventHabit === null) continue;
+
+    if (windowDateFor(eventHabit, eventDate) === windowDate) total += event.value;
   }
 
   return Math.round(total * 1e6) / 1e6;
@@ -621,20 +717,40 @@ async function lastCompletedDate(
   return found === undefined ? {} : { lastCompletedDate: found };
 }
 
-function toCoreHabit(stored: StoredHabit): Habit {
+/**
+ * The habit as of a date, which is the definition with that date's plan laid
+ * over it.
+ *
+ * An overlay rather than a replacement, because the two halves answer different
+ * questions. What the habit *asked for* belongs to a date — asking for 2 L from
+ * Tuesday is a statement about Tuesday onward. What the habit *is* does not: a
+ * rename applies retroactively, because it is the same habit, and a history that
+ * shows "Water" until July and "Hydration" after it is asserting there were two.
+ * Same for `dedupe_seconds` and `backfill_hours`, which are policies about now
+ * rather than facts about a day, and for `type`, which cannot change at all.
+ *
+ * A null plan means the habit has no version covering that date, which
+ * `ensureBackfilled` exists to make impossible. Falling back to the definition
+ * would be applying today's goal to the past — the exact fiction versioning
+ * removes — so it is a bug rather than a state to absorb, and it fails visibly:
+ * the day comes back empty rather than confidently wrong.
+ */
+function toCoreHabit(stored: StoredHabit, plan: HabitPlan | null): Habit | null {
+  if (plan === null) return null;
+
   const definition = stored.definition;
   return {
     id: stored.id,
     key: stored.key,
     type: definition.type,
-    schedule: definition.schedule,
-    unit: definition.unit,
-    target_value: definition.target_value,
-    step_value: definition.step_value,
+    schedule: plan.schedule,
+    unit: plan.unit ?? null,
+    target_value: plan.target_value ?? null,
+    step_value: plan.step_value ?? null,
     ...(definition.reminders ? { reminders: definition.reminders } : {}),
     dedupe_seconds: definition.dedupe_seconds,
     backfill_hours: definition.backfill_hours,
-    ...(definition.days_of_week ? { days_of_week: definition.days_of_week } : {}),
+    ...(plan.days_of_week ? { days_of_week: plan.days_of_week } : {}),
     active: definition.active,
   };
 }

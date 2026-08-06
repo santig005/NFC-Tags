@@ -19,6 +19,7 @@ import Database from 'better-sqlite3';
 import { migrate } from './migrations';
 import { computeDay, computeHistory, computeToday } from './engine';
 import { importSnapshot } from './snapshot';
+import { upsertVersion } from './versions';
 import { NOW, SERVER_TODAY, SNAPSHOT } from './__fixtures__/serverDay';
 import type { SqlDatabase, SqlValue } from './sql';
 import type { TodayHabit, TodayResponse } from '@nfc-tags/schemas';
@@ -310,5 +311,104 @@ describe('a periodic habit on a past day', () => {
 
     const inside = await computeDay(db, '2026-07-20', NOW);
     expect(byKey(inside!, 'bedsheets')?.windows).toEqual([]);
+  });
+});
+
+/**
+ * A goal that moved, and a past day that must not move with it.
+ *
+ * This is the point of the whole versions change, and it cannot be proved by the
+ * tests above: with one version minted from the definition, a versioned read and
+ * an unversioned one give identical answers. It takes two versions and a day on
+ * each side of the boundary.
+ */
+describe('two plans, one habit', () => {
+  let db: SqlDatabase;
+
+  const water = {
+    ...SNAPSHOT,
+    habits: [
+      {
+        id: 'water-id',
+        archived_at: null,
+        created_at: '2026-07-01T05:00:00.000Z',
+        definition: {
+          key: 'hydration',
+          name: 'Hydration',
+          type: 'count' as const,
+          unit: 'ml',
+          target_value: 2500,
+          step_value: 500,
+          schedule: {
+            kind: 'distributed' as const,
+            start: '07:00',
+            end: '20:00',
+            carry_over: true,
+          },
+          dedupe_seconds: 60,
+          backfill_hours: 36,
+          active: true,
+        },
+      },
+    ],
+    events: [],
+  };
+
+  const targetOn = async (date: string): Promise<number | null> => {
+    const day = await computeDay(db, date, NOW);
+    return byKey(day!, 'hydration')?.progress.target ?? null;
+  };
+
+  const askedFor = async (date: string): Promise<number> => {
+    const day = await computeDay(db, date, NOW);
+    const windows = byKey(day!, 'hydration')?.windows ?? [];
+    return windows.reduce((sum, window) => sum + (window.expected_value ?? 0), 0);
+  };
+
+  beforeEach(async () => {
+    db = inMemory();
+    await migrate(db);
+    await importSnapshot(db, water, NOW);
+    // From the 3rd of August, ask for less.
+    await upsertVersion(db, {
+      habitKey: 'hydration',
+      effectiveFrom: '2026-08-03',
+      plan: {
+        schedule: { kind: 'distributed', start: '07:00', end: '20:00', carry_over: true },
+        unit: 'ml',
+        target_value: 1000,
+        step_value: 500,
+      },
+      origin: 'asserted',
+      createdAt: NOW,
+    });
+  });
+
+  it('asks a past day for what it was asked for then', async () => {
+    // The day before the new plan takes effect keeps the old one. Without the
+    // version this rebuilds under today's goal, and lowering a target would
+    // retroactively turn a failed day into a met one.
+    expect(await askedFor('2026-08-02')).toBe(2500);
+    expect(await targetOn('2026-08-02')).toBe(2500);
+  });
+
+  it('asks a day inside the new plan for the new amount', async () => {
+    expect(await askedFor('2026-08-04')).toBe(1000);
+    expect(await targetOn('2026-08-04')).toBe(1000);
+  });
+
+  it('changes on the effective date itself, not the day after', async () => {
+    // `effective_from` owns its own date. Off by one here would put the boundary
+    // somewhere nobody asked for, and silently.
+    expect(await askedFor('2026-08-03')).toBe(1000);
+  });
+
+  it('keeps the plan and the target agreeing on every day', async () => {
+    // The live bug in §0.3 is exactly these two disagreeing: windows generated
+    // from one plan and `progress.target` read from another, so a day asked for
+    // 2.5 L while reporting a target of 2 L.
+    for (const date of ['2026-08-01', '2026-08-02', '2026-08-03', '2026-08-04']) {
+      expect(await askedFor(date)).toBe(await targetOn(date));
+    }
   });
 });

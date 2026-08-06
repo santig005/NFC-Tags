@@ -212,6 +212,28 @@ export async function ensureBackfilled(db: SqlDatabase, now: number): Promise<nu
   return minted;
 }
 
+/**
+ * The plan governing a date, chosen from versions already in hand.
+ *
+ * The pure twin of `versionOn`, and it exists for the loops. The streak walk
+ * looks back four hundred days and the calendar draws a month; asking the
+ * database once per date would turn one indexed lookup into hundreds, and — far
+ * worse — it makes "resolve the version per date" expensive enough that the next
+ * person to touch those loops hoists it back out, which is the bug this whole
+ * change is closing.
+ *
+ * Versions must be sorted by `effective_from` ascending, which `readVersions`
+ * guarantees.
+ */
+export function planAt(versions: StoredVersion[], date: string): HabitPlan | null {
+  let found: HabitPlan | null = null;
+  for (const version of versions) {
+    if (version.effectiveFrom > date) break;
+    found = version.plan;
+  }
+  return found;
+}
+
 /** A version as the wire carries it, in the shape this database stores. */
 export function fromWire(habitKey: string, version: HabitVersion): StoredVersion {
   return {

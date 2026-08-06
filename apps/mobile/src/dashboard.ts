@@ -7,6 +7,7 @@
  * the queue rather than through the network.
  */
 
+import { resolveLocalDate } from '@nfc-tags/core';
 import type { EventEntry, TagView, TodayResponse } from '@nfc-tags/schemas';
 import { readCache, writeCache } from './cache';
 import type { Cached } from './cache';
@@ -17,7 +18,8 @@ import { computeDay, computeHistory, computeToday, listEntries } from './engine'
 import type { DayRollup } from './engine';
 import type { BackfillPolicy } from './day';
 import { traced } from './trace';
-import { readHabits, recordLocalEvent, voidLocalEvent } from './snapshot';
+import { readHabits, readProfile, recordLocalEvent, voidLocalEvent } from './snapshot';
+import { versionOn } from './versions';
 import { SqliteQueueStorage } from './queueStorage';
 import type { SqlDatabase } from './sql';
 
@@ -218,14 +220,17 @@ export async function logManual(habitKey: string, value?: number): Promise<LogOu
   // when a sync comes back. `step_value` is resolved by the engine when no value
   // was given, the same way the server resolves it.
   if (result.status !== 'rejected') {
+    // Read back from the queue rather than stamped again here, so the local row
+    // carries the same instant the server will eventually be told about — and so
+    // the step is resolved against the plan in force on *that* day.
+    const occurredAt = (await queuedAt(db, result.client_event_id)) ?? Date.now();
+
     await recordLocalEvent(db, {
       clientEventId: result.client_event_id,
       habitKey,
       source: 'manual',
-      // Read back from the queue rather than stamped again here, so the local
-      // row carries the same instant the server will eventually be told about.
-      occurredAt: (await queuedAt(db, result.client_event_id)) ?? Date.now(),
-      value: value ?? (await stepValueOf(db, habitKey)),
+      occurredAt,
+      value: value ?? (await stepValueOf(db, habitKey, occurredAt)),
     });
   }
 
@@ -333,10 +338,25 @@ async function load<T>(
   }
 }
 
-/** What one entry of this habit is worth when no amount was given. */
-async function stepValueOf(db: SqlDatabase, habitKey: string): Promise<number> {
-  const habit = (await readHabits(db)).find((candidate) => candidate.key === habitKey);
+/**
+ * What one entry of this habit is worth when no amount was given.
+ *
+ * From the plan in force on the day being logged, because the step is versioned.
+ * The local row and the engine's replay of it have to agree about what the tap
+ * was worth, and the engine reads the version — so reading the definition here
+ * would make the two disagree the first time a step changes.
+ */
+async function stepValueOf(db: SqlDatabase, habitKey: string, at: number): Promise<number> {
+  const profile = await readProfile(db);
+  const localDate = profile
+    ? resolveLocalDate(at, profile.timezone, profile.dayStart)
+    : new Date(at).toISOString().slice(0, 10);
+
+  const plan = await versionOn(db, habitKey, localDate);
+  if (plan) return plan.plan.step_value ?? 1;
+
   // The engine's own default for a habit with no step: one of whatever it counts.
+  const habit = (await readHabits(db)).find((candidate) => candidate.key === habitKey);
   return habit?.definition.step_value ?? 1;
 }
 

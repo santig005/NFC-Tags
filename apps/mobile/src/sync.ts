@@ -12,6 +12,7 @@
  */
 
 import * as SQLite from 'expo-sqlite';
+import { resolveLocalDate } from '@nfc-tags/core';
 import { ApiClient, EventQueue } from '@nfc-tags/client';
 import type { FetchLike } from '@nfc-tags/client';
 import { fromExpoSqlite } from './sql';
@@ -19,7 +20,7 @@ import type { SqlDatabase } from './sql';
 import { importSnapshot } from './snapshot';
 import type { ImportResult } from './snapshot';
 import { migrate } from './migrations';
-import { ensureBackfilled } from './versions';
+import { ensureBackfilled, versionOn } from './versions';
 import { SqliteQueueStorage } from './queueStorage';
 import { ingestSpool } from './ingest';
 import type { IngestResult } from './ingest';
@@ -28,7 +29,7 @@ import type { Settings } from './settings';
 import { fetchTags, writeLabels } from './labels';
 import { labelSink, spoolSource } from './spool';
 import { resolveBinding, saveBindings } from './bindings';
-import { recordLocalEvent, readHabits } from './snapshot';
+import { recordLocalEvent, readHabits, readProfile } from './snapshot';
 import type { SpoolEntry, LocalRecorder } from './ingest';
 import { traced } from './trace';
 
@@ -208,6 +209,22 @@ function localRecorder(db: SqlDatabase): LocalRecorder {
 
       const habit = (await readHabits(db)).find((row) => row.key === binding.habitKey);
 
+      // The step in force on the day the tap *happened*, not on today.
+      //
+      // A tap is captured into the spool the instant it lands and can sit there
+      // for days — a phone in a drawer, a spool ingested after a reinstall. This
+      // is the one versioned read that is nowhere near the engine, and taking
+      // today's step for a tap from last Tuesday would record it as worth
+      // something it never was.
+      const profile = await readProfile(db);
+      const plan = profile
+        ? await versionOn(
+            db,
+            binding.habitKey,
+            resolveLocalDate(entry.occurred_at, profile.timezone, profile.dayStart),
+          )
+        : null;
+
       await recordLocalEvent(db, {
         clientEventId: entry.client_event_id,
         habitKey: binding.habitKey,
@@ -217,7 +234,11 @@ function localRecorder(db: SqlDatabase): LocalRecorder {
         occurredAt: entry.occurred_at,
         // The sticker's own amount wins over the habit's step — a small glass by
         // the desk and a bottle in the kitchen are one habit at two amounts.
-        value: binding.valueOverride ?? habit?.definition.step_value ?? 1,
+        value:
+          binding.valueOverride ??
+          plan?.plan.step_value ??
+          habit?.definition.step_value ??
+          1,
       });
 
       return true;
