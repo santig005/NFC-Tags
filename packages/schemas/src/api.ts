@@ -17,6 +17,7 @@ import {
 import {
   eventSourceSchema,
   habitDefinitionSchema,
+  habitTypeSchema,
   reminderConfigSchema,
   scheduleSchema,
 } from './habit.js';
@@ -246,6 +247,34 @@ export const registerDeviceRequestSchema = z.object({
 export const createHabitRequestSchema = habitDefinitionSchema;
 
 /**
+ * What `GET /v1/habits` answers: the current configuration, as of now.
+ *
+ * Deliberately not versioned and deliberately not the whole definition. This is
+ * a listing for a settings screen — what the habit *is* right now — so it says
+ * nothing about what any past day was asked for. That question is answered by
+ * the plan on a version, and mixing the two here would invite a screen to draw
+ * history from a config listing.
+ */
+export const habitListResponseSchema = z.object({
+  habits: z.array(
+    z.object({
+      key: slugSchema,
+      name: z.string(),
+      icon: z.string().nullish(),
+      color: z.string().nullish(),
+      type: habitTypeSchema,
+      unit: z.string().nullish(),
+      target_value: z.number().nullish(),
+      step_value: z.number().nullish(),
+      schedule: scheduleSchema,
+      reminders: reminderConfigSchema.nullish(),
+      days_of_week: z.array(weekdaySchema).nullish(),
+      active: z.boolean(),
+    }),
+  ),
+});
+
+/**
  * Editing a habit. Every field is optional, but the habit's `type` is absent on
  * purpose: changing "hydration, five times a day" into "gym, three times a
  * week" is not an edit, it is a different habit with a different history.
@@ -361,6 +390,8 @@ export type TodayWindow = z.infer<typeof todayWindowSchema>;
 export type RegisterDeviceRequest = z.infer<typeof registerDeviceRequestSchema>;
 export type BindTagRequest = z.infer<typeof bindTagRequestSchema>;
 export type UpdateHabitRequest = z.infer<typeof updateHabitRequestSchema>;
+export type UpdateHabitRequestInput = z.input<typeof updateHabitRequestSchema>;
+export type HabitListResponse = z.infer<typeof habitListResponseSchema>;
 export type CreateHabitRequest = z.infer<typeof createHabitRequestSchema>;
 export type CreateHabitRequestInput = z.input<typeof createHabitRequestSchema>;
 

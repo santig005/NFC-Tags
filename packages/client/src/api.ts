@@ -7,6 +7,9 @@
  */
 
 import type {
+  CreateHabitRequestInput,
+  HabitListResponse,
+  UpdateHabitRequestInput,
   CalendarResponse,
   DeviceView,
   EventListResponse,
@@ -168,6 +171,42 @@ export class ApiClient {
 
   skipWindow(windowId: string): Promise<unknown> {
     return this.request('POST', `/v1/windows/${encodeURIComponent(windowId)}/skip`, {});
+  }
+
+  /**
+   * Habit configuration, pushed up.
+   *
+   * These routes have existed and been tested since before the inversion, and
+   * until now nothing could reach them: this client exposed no habit method at
+   * all, so "there is no way to edit a habit" was accurate however complete the
+   * server was. The replication channel carried only events — the import writes
+   * habits and the export returns them, and nothing pushed one *up*.
+   *
+   * That direction is what these are. A habit created or edited on the phone is
+   * the writer speaking, and the server has to be told before any event that
+   * refers to it: an event for a habit the server does not know is a 422, which
+   * the queue marks `rejected` and never retries. See goals-that-evolve
+   * decision 7 for the ordering rule that follows.
+   */
+  habits(): Promise<HabitListResponse> {
+    return this.request<HabitListResponse>('GET', '/v1/habits');
+  }
+
+  createHabit(definition: CreateHabitRequestInput): Promise<unknown> {
+    return this.request('POST', '/v1/habits', definition);
+  }
+
+  updateHabit(key: string, patch: UpdateHabitRequestInput): Promise<unknown> {
+    return this.request('PATCH', `/v1/habits/${encodeURIComponent(key)}`, patch);
+  }
+
+  /** Archive, never delete: its history is days that happened. */
+  archiveHabit(key: string): Promise<unknown> {
+    return this.request('DELETE', `/v1/habits/${encodeURIComponent(key)}`);
+  }
+
+  restoreHabit(key: string): Promise<unknown> {
+    return this.request('POST', `/v1/habits/${encodeURIComponent(key)}/restore`, {});
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {

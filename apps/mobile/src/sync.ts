@@ -15,11 +15,12 @@ import * as SQLite from 'expo-sqlite';
 import { resolveLocalDate } from '@nfc-tags/core';
 import { ApiClient, EventQueue } from '@nfc-tags/client';
 import type { FetchLike } from '@nfc-tags/client';
+import type { CreateHabitRequestInput } from '@nfc-tags/schemas';
 import { fromExpoSqlite } from './sql';
 import type { SqlDatabase } from './sql';
 import { importSnapshot } from './snapshot';
 import type { ImportResult } from './snapshot';
-import { migrate } from './migrations';
+import { HABITS_TABLE, migrate } from './migrations';
 import { ensureBackfilled, versionOn } from './versions';
 import { SqliteQueueStorage } from './queueStorage';
 import { ingestSpool } from './ingest';
@@ -89,6 +90,8 @@ export interface SyncOutcome {
   messages: string[];
   /** How many stickers the tap can now name. Absent when the refresh failed. */
   labelled?: number;
+  /** Habit writes this run delivered. Absent when there were none to send. */
+  habitsPushed?: number;
   /**
    * What the local copy of the engine's inputs took on this run. Absent when the
    * server could not be asked, which is not yet a failure — nothing on screen
@@ -139,7 +142,21 @@ export async function syncNow(): Promise<SyncOutcome> {
 
   const api = buildApi(settings);
   const queue = buildQueue(api, storage);
-  const result = await traced('sync: drain queue', () => queue.drain());
+
+  // Habits first, always, and the drain holds back whatever did not land.
+  //
+  // Decision 7. An event referring to a habit the server has never heard of
+  // comes back 422, and the queue treats a 422 as permanent — so a habit created
+  // offline would lose every entry logged against it before the habit itself
+  // arrived, silently and for good. Ordering the two is the whole fix; holding
+  // back is what covers the case where the sweep itself could not reach the
+  // server.
+  //
+  // The alternative — only allowing habit edits while online — was rejected in
+  // the design: it makes the phone stop being the writer exactly when the laptop
+  // is asleep, which is this system's normal state.
+  const habits = await traced('sync: push habits', () => pushHabits(db, api));
+  const result = await traced('sync: drain queue', () => queue.drain({ hold: habits.holding }));
   await traced('sync: prune queue', () => queue.prune(PRUNE_AFTER_MS));
 
   // After the drain, not before: delivering taps is what this is for, and a tag
@@ -167,10 +184,68 @@ export async function syncNow(): Promise<SyncOutcome> {
     rejected: result.rejected,
     remaining: result.remaining,
     messages: result.responses.map((response) => response.message),
+    ...(habits.pushed === 0 ? {} : { habitsPushed: habits.pushed }),
     ...(labelled === null ? {} : { labelled }),
     ...(snapshot === undefined ? {} : { snapshot }),
     ...(await stallReason(storage, result.sent)),
   };
+}
+
+export interface HabitPushResult {
+  /** Habits the server now has that it did not before. */
+  pushed: number;
+  /** Keys whose write did not land, so their entries must wait. */
+  holding: ReadonlySet<string>;
+}
+
+/**
+ * Sends every habit this device has written and the server has not seen.
+ *
+ * `PATCH` rather than `POST` when the server already knows the key, and the
+ * distinction is made by asking rather than by remembering: a phone cannot know
+ * whether a habit it holds was created here or arrived in a snapshot, and
+ * guessing wrong turns a rename into a 409.
+ *
+ * Failure is not an error. Being offline is this system's normal state, so a
+ * habit that cannot be pushed keeps its flag, keeps its entries queued behind
+ * it, and goes again on the next sync.
+ */
+async function pushHabits(db: SqlDatabase, api: ApiClient): Promise<HabitPushResult> {
+  const rows = await db.all<{ key: string; definition: string; archived_at: number | null }>(
+    `SELECT key, definition, archived_at FROM ${HABITS_TABLE} WHERE pending_push = 1`,
+  );
+  if (rows.length === 0) return { pushed: 0, holding: new Set() };
+
+  let known: Set<string>;
+  try {
+    known = new Set((await api.habits()).habits.map((habit) => habit.key));
+  } catch {
+    // The server could not even be asked, so nothing can be pushed and
+    // everything waits. Holding every pending key is the point: their entries
+    // must not go out ahead of them.
+    return { pushed: 0, holding: new Set(rows.map((row) => row.key)) };
+  }
+
+  const holding = new Set<string>();
+  let pushed = 0;
+
+  for (const row of rows) {
+    try {
+      const definition = JSON.parse(row.definition) as CreateHabitRequestInput;
+
+      if (known.has(row.key)) await api.updateHabit(row.key, definition);
+      else await api.createHabit(definition);
+
+      if (row.archived_at !== null) await api.archiveHabit(row.key);
+
+      await db.run(`UPDATE ${HABITS_TABLE} SET pending_push = 0 WHERE key = ?`, [row.key]);
+      pushed += 1;
+    } catch {
+      holding.add(row.key);
+    }
+  }
+
+  return { pushed, holding };
 }
 
 /**

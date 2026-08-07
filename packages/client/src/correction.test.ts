@@ -204,3 +204,67 @@ describe('undo still prefers what it knows', () => {
     expect((await h.storage.all()).filter((entry) => entry.kind === 'void')).toHaveLength(0);
   });
 });
+
+describe('holding entries behind a habit the server does not know', () => {
+  it('leaves them queued rather than letting the server refuse them', async () => {
+    // The failure this prevents: a habit created offline, entries logged against
+    // it, and the drain running first. The server answers 422 for an unknown
+    // habit, this queue treats a 422 as permanent, and the entries are gone for
+    // good — silently, since nothing surfaces a rejected row.
+    // Logged with no connectivity, so it is still waiting when the drain runs —
+    // which is the only state a hold can act on.
+    const h = harness({ offline: true });
+    await h.queue.tap({ habit_key: 'stretch', source: 'manual', value: 1 });
+
+    h.server.offline = false;
+    h.advance(60_000);
+    const drained = await h.queue.drain({ hold: new Set(['stretch']) });
+
+    expect(drained.sent).toBe(0);
+    expect(h.server.appliedCount).toBe(0);
+    // Still pending, not rejected. It goes out on the sync after the habit does.
+    expect(await h.queue.pendingCount()).toBe(1);
+  });
+
+  it('sends everything else in the same drain', async () => {
+    // Holding is per habit, not a stop button: one habit waiting must not delay
+    // every other tap on the phone.
+    const h = harness({ offline: true });
+    await h.queue.tap({ habit_key: 'stretch', source: 'manual', value: 1 });
+    await h.queue.tap({ habit_key: 'hydration', source: 'manual', value: 500 });
+
+    h.server.offline = false;
+    h.advance(60_000);
+    const drained = await h.queue.drain({ hold: new Set(['stretch']) });
+
+    expect(drained.sent).toBe(1);
+    expect(await h.queue.pendingCount()).toBe(1);
+  });
+
+  it('does not hold a tap addressed by sticker', async () => {
+    // A tag resolves server-side through a binding it already has, so a tag it
+    // does not know answers `unbound` — a different outcome, already handled,
+    // and one the phone cannot predict from a habit key it never sent.
+    const h = harness({ offline: true });
+    await h.queue.tap({ tag_id: 'k3n9fj2mq7x1' });
+
+    h.server.offline = false;
+    h.advance(60_000);
+    const drained = await h.queue.drain({ hold: new Set(['stretch']) });
+
+    expect(drained.sent).toBe(1);
+  });
+
+  it('sends them once the habit has landed', async () => {
+    const h = harness({ offline: true });
+    await h.queue.tap({ habit_key: 'stretch', source: 'manual', value: 1 });
+
+    h.server.offline = false;
+    h.advance(60_000);
+    await h.queue.drain({ hold: new Set(['stretch']) });
+    const after = await h.queue.drain();
+
+    expect(after.sent).toBe(1);
+    expect(await h.queue.pendingCount()).toBe(0);
+  });
+});

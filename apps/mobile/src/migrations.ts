@@ -195,6 +195,19 @@ const MIGRATIONS: string[] = [
    -- bug in ORDER BY effective_from DESC LIMIT 1. An edit upserts.
    CREATE UNIQUE INDEX IF NOT EXISTS idx_versions_identity
      ON ${VERSIONS_TABLE} (habit_key, effective_from);`,
+
+  // A habit written here that the server has not been told about yet.
+  //
+  // The replication channel used to carry only events, so a habit could only
+  // ever arrive *down*. Now that the phone is the writer it has to go up too,
+  // and the order is not optional: an event referring to a habit the server does
+  // not know comes back 422, which the queue treats as permanent. So the sweep
+  // runs before the drain and the drain holds back anything still flagged here.
+  //
+  // A flag rather than a queue, because a habit has one current state rather
+  // than a history of edits to replay: pushing it twice is pushing the same
+  // thing, and the last write is the one that matters.
+  `ALTER TABLE ${HABITS_TABLE} ADD COLUMN pending_push INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 /**

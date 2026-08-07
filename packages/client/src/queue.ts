@@ -92,6 +92,22 @@ export type UndoResult =
  */
 export type ReverseResult = Extract<UndoResult, { status: 'undone' | 'queued' | 'rejected' }>;
 
+export interface DrainOptions {
+  /**
+   * Habit keys whose entries must not be sent yet.
+   *
+   * The ordering rule from goals-that-evolve decision 7. A habit written on the
+   * device and not yet replicated means the server would answer 422 for any
+   * event referring to it — and this queue treats a 422 as permanent. So the
+   * caller sweeps habits first and names here the ones that did not land.
+   *
+   * Entries addressed by `tag_id` rather than `habit_key` are not held: the
+   * server resolves those through a binding it already has, so a tag it does not
+   * know answers `unbound`, which is a different and already-handled outcome.
+   */
+  hold?: ReadonlySet<string> | undefined;
+}
+
 export interface DrainResult {
   sent: number;
   rejected: number;
@@ -287,7 +303,9 @@ export class EventQueue {
    * `WorkManager` job, app foregrounded — because it is idempotent and
    * self-limiting.
    */
-  async drain(): Promise<DrainResult> {
+  async drain(options: DrainOptions = {}): Promise<DrainResult> {
+    const held = options.hold ?? new Set<string>();
+
     // Two drains racing would send the same entries twice. Harmless thanks to
     // the idempotency key, but it wastes a radio wake-up, which on a phone is
     // the expensive part.
@@ -306,7 +324,18 @@ export class EventQueue {
       // Reversals go one at a time: there is no batch endpoint for them, and
       // there does not need to be — undoing is rare by nature.
       const reversals = queued.filter((entry) => entry.kind === 'void');
-      const due = queued.filter((entry) => entry.kind !== 'void');
+      // Entries for a habit the server has not been told about yet stay put.
+      //
+      // Sending one produces a 422 for an unknown habit, which this queue marks
+      // `rejected` and never retries — so a habit created offline would
+      // permanently lose every entry logged against it before the habit itself
+      // landed. Holding them back costs a drain; not holding them costs the
+      // entries. See goals-that-evolve decision 7.
+      const due = queued.filter(
+        (entry) =>
+          entry.kind !== 'void' &&
+          !(entry.habit_key !== undefined && held.has(entry.habit_key)),
+      );
       const reversed = await this.drainReversals(reversals, at);
 
       if (due.length === 0) {

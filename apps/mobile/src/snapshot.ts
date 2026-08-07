@@ -22,6 +22,7 @@
  * updates; it never deletes an event.
  */
 
+import { toHabitPlan } from '@nfc-tags/schemas';
 import type { ExportResponse } from '@nfc-tags/schemas';
 import type { HabitDefinition } from '@nfc-tags/schemas';
 import { EVENTS_TABLE, HABITS_TABLE, SETTINGS_TABLE } from './migrations';
@@ -118,13 +119,21 @@ export async function importSnapshot(
     // being re-seeded — which is how this database will most often meet a habit
     // it already has under a different id.
     await db.run(
+      // The `WHERE` is the superset rule applied to habits, and it is the same
+      // rule the event upsert follows: a local write the server has not seen yet
+      // must survive an import. Without it, editing a habit offline and then
+      // syncing would push the edit up, and — if the push failed while the export
+      // succeeded — pull the old definition straight back over it. The flag is
+      // cleared only once the server has actually been told, so this is
+      // self-clearing rather than a state to reconcile later.
       `INSERT INTO ${HABITS_TABLE} (id, key, definition, archived_at, created_at)
        VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(key) DO UPDATE SET
          id          = excluded.id,
          definition  = excluded.definition,
          archived_at = excluded.archived_at,
-         created_at  = excluded.created_at`,
+         created_at  = excluded.created_at
+       WHERE ${HABITS_TABLE}.pending_push = 0`,
       [
         habit.id,
         habit.definition.key,
@@ -328,4 +337,57 @@ async function writeProfile(db: SqlDatabase, profile: ExportResponse['profile'])
 async function countEvents(db: SqlDatabase): Promise<number> {
   const rows = await db.all<{ n: number }>(`SELECT COUNT(*) AS n FROM ${EVENTS_TABLE}`);
   return rows[0]?.n ?? 0;
+}
+
+/**
+ * Writes a habit this device is the author of.
+ *
+ * Marked `pending_push`, which is what makes the sweep in `sync.ts` pick it up
+ * before the next drain. The flag is cleared only when the server has actually
+ * been told — being offline leaves it set, and the entries logged against the
+ * habit wait behind it rather than going out to a server that would refuse them.
+ *
+ * The version is written in the same call, because a habit and what it asks for
+ * arrive together or the day cannot be generated at all. `origin: 'asserted'` —
+ * somebody chose this, here, now.
+ */
+export async function writeLocalHabit(
+  db: SqlDatabase,
+  habit: { id: string; key: string; definition: HabitDefinition; createdAt: number },
+  effectiveFrom: string,
+  now: number,
+): Promise<void> {
+  await db.run(
+    `INSERT INTO ${HABITS_TABLE} (id, key, definition, archived_at, created_at, pending_push)
+     VALUES (?, ?, ?, NULL, ?, 1)
+     ON CONFLICT(key) DO UPDATE SET
+       definition   = excluded.definition,
+       pending_push = 1`,
+    [habit.id, habit.key, JSON.stringify(habit.definition), habit.createdAt],
+  );
+
+  await upsertVersion(db, {
+    habitKey: habit.key,
+    effectiveFrom,
+    plan: toHabitPlan(habit.definition),
+    origin: 'asserted',
+    createdAt: now,
+  });
+}
+
+/**
+ * Archives or restores locally, and flags it to replicate.
+ *
+ * Never a delete: the habit's history is days that happened, and the events
+ * referring to it would be left pointing at nothing.
+ */
+export async function setLocalArchived(
+  db: SqlDatabase,
+  habitKey: string,
+  archivedAt: number | null,
+): Promise<void> {
+  await db.run(
+    `UPDATE ${HABITS_TABLE} SET archived_at = ?, pending_push = 1 WHERE key = ?`,
+    [archivedAt, habitKey],
+  );
 }

@@ -2,6 +2,7 @@ export { ApiClient } from './api.js';
 export type { ApiClientOptions, BatchResult, FetchLike } from './api.js';
 export { EventQueue } from './queue.js';
 export type {
+  DrainOptions,
   DrainResult,
   EventQueueOptions,
   ReverseResult,
