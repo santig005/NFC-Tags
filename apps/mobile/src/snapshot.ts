@@ -22,6 +22,7 @@
  * updates; it never deletes an event.
  */
 
+import { isBouncedRead } from '@nfc-tags/core';
 import { toHabitPlan } from '@nfc-tags/schemas';
 import type { ExportResponse } from '@nfc-tags/schemas';
 import type { HabitDefinition } from '@nfc-tags/schemas';
@@ -390,4 +391,81 @@ export async function setLocalArchived(
     `UPDATE ${HABITS_TABLE} SET archived_at = ?, pending_push = 1 WHERE key = ?`,
     [archivedAt, habitKey],
   );
+}
+
+/**
+ * Events for one habit close enough in time to be a bounced read of the same tap.
+ *
+ * The phone's equivalent of the server's `findRecentEvents`. Voided ones are
+ * excluded: an entry the user took back cannot debounce the next one, or undoing
+ * a tap would silently swallow the tap you made to replace it.
+ */
+export async function recentEventsFor(
+  db: SqlDatabase,
+  habitKey: string,
+  occurredAt: number,
+  spanMs: number,
+): Promise<{ occurred_at: number }[]> {
+  const rows = await db.all<{ occurred_at: number }>(
+    `SELECT occurred_at FROM ${EVENTS_TABLE}
+      WHERE habit_key = ? AND voided_at IS NULL
+        AND occurred_at >= ? AND occurred_at <= ?`,
+    [habitKey, occurredAt - spanMs, occurredAt + spanMs],
+  );
+  // Snake case here and nowhere else in this file, because it is what the core
+  // rule takes — translating it per call is how the two drift.
+  return rows.map((row) => ({ occurred_at: row.occurred_at }));
+}
+
+/**
+ * Marks bounced reads already in the log as taken back.
+ *
+ * A repair, and a one-off in spirit even though it is safe to run always: until
+ * the ingest path learned to debounce, every physically repeated read of a
+ * sticker was recorded here and refused by the server, so the two sides
+ * disagreed about those days permanently. On the device this was found on, one
+ * pair seven seconds apart had been counting 500 ml that the server never had.
+ *
+ * `voided_at` rather than a delete, because that is what this system already
+ * means by "this no longer counts": the row stays, the day stops counting it,
+ * and the entry list can still show it struck through. Nothing here erases
+ * evidence.
+ *
+ * Idempotent by construction — an already-voided row is skipped, and the ingest
+ * path now prevents new ones — so it needs no flag to run once.
+ */
+export async function repairBouncedReads(db: SqlDatabase, now: number): Promise<number> {
+  const habits = await readHabits(db);
+  let repaired = 0;
+
+  for (const habit of habits) {
+    const rows = await db.all<{ client_event_id: string; source: string; occurred_at: number }>(
+      `SELECT client_event_id, source, occurred_at FROM ${EVENTS_TABLE}
+        WHERE habit_key = ? AND voided_at IS NULL
+        ORDER BY occurred_at ASC`,
+      [habit.key],
+    );
+
+    // Walked forwards, keeping what survives: the *first* of a bounced pair is
+    // the real read and the later one is the echo, which is the same order the
+    // server resolves them in when they arrive.
+    const kept: { occurred_at: number }[] = [];
+    for (const row of rows) {
+      const bounced = isBouncedRead(
+        { dedupe_seconds: habit.definition.dedupe_seconds },
+        { source: row.source as never, occurred_at: row.occurred_at },
+        kept,
+      );
+
+      if (!bounced) {
+        kept.push({ occurred_at: row.occurred_at });
+        continue;
+      }
+
+      await voidLocalEvent(db, row.client_event_id, now);
+      repaired += 1;
+    }
+  }
+
+  return repaired;
 }

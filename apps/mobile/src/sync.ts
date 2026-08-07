@@ -12,7 +12,7 @@
  */
 
 import * as SQLite from 'expo-sqlite';
-import { resolveLocalDate } from '@nfc-tags/core';
+import { isBouncedRead, resolveLocalDate } from '@nfc-tags/core';
 import { ApiClient, EventQueue } from '@nfc-tags/client';
 import type { FetchLike } from '@nfc-tags/client';
 import type { CreateHabitRequestInput } from '@nfc-tags/schemas';
@@ -30,7 +30,7 @@ import type { Settings } from './settings';
 import { fetchTags, writeLabels } from './labels';
 import { labelSink, spoolSource } from './spool';
 import { resolveBinding, saveBindings } from './bindings';
-import { recordLocalEvent, readHabits, readProfile } from './snapshot';
+import { recordLocalEvent, readHabits, readProfile, recentEventsFor, repairBouncedReads } from './snapshot';
 import type { SpoolEntry, LocalRecorder } from './ingest';
 import { traced } from './trace';
 
@@ -68,6 +68,9 @@ export async function database(): Promise<SqlDatabase> {
     // install, so the first version cannot be minted there. This covers the
     // phone that upgrades holding habits; `importSnapshot` covers the rest.
     await traced('db: backfill versions', () => ensureBackfilled(db, Date.now()));
+    // Bounced reads recorded before the ingest path knew to refuse them. Safe to
+    // run always: an already-voided row is skipped and no new ones can appear.
+    await traced('db: repair bounced reads', () => repairBouncedReads(db, Date.now()));
 
     handle = db;
     return db;
@@ -301,6 +304,26 @@ function localRecorder(db: SqlDatabase): LocalRecorder {
       if (binding === null) return false;
 
       const habit = (await readHabits(db)).find((row) => row.key === binding.habitKey);
+
+      // A physically repeated read of the same sticker, decided here rather than
+      // at replay — which is where the server decides it, and the reason the two
+      // used to disagree. The server never records a bounced tap at all, so a
+      // phone that recorded one counted 500 ml the server did not have, on that
+      // day, permanently: neither side ever revisits the decision.
+      //
+      // Skipping the local row is the whole fix. The tap still goes to the server
+      // through the queue, which answers `duplicate` — success, as far as the
+      // queue is concerned, because the server is in the state it wanted.
+      const dedupeSeconds = habit?.definition.dedupe_seconds ?? 60;
+      if (
+        isBouncedRead(
+          { dedupe_seconds: dedupeSeconds },
+          { source: 'nfc', occurred_at: entry.occurred_at },
+          await recentEventsFor(db, binding.habitKey, entry.occurred_at, dedupeSeconds * 1000),
+        )
+      ) {
+        return true;
+      }
 
       // The step in force on the day the tap *happened*, not on today.
       //

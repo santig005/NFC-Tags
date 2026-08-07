@@ -52,6 +52,31 @@ export interface ApplyEventOptions {
   correction?: boolean;
 }
 
+/**
+ * Whether this is a physically repeated read of the same sticker.
+ *
+ * Exported because two engines have to answer it identically. The server
+ * decides at ingest and simply never records a bounced tap; the phone has to
+ * reach the same verdict at *its* ingest, or the same double-read counts on one
+ * side and not on the other — permanently, since neither ever revisits it.
+ * Getting that from one function rather than two copies is the point.
+ *
+ * It applies only to hardware taps: logging two servings on purpose must go
+ * through, which is what `DELIBERATE_SOURCES` is for.
+ */
+export function isBouncedRead(
+  habit: Pick<Habit, 'dedupe_seconds'>,
+  event: Pick<EventInput, 'source' | 'occurred_at'>,
+  recentEvents: readonly Pick<RecentEvent, 'occurred_at'>[],
+): boolean {
+  if (DELIBERATE_SOURCES.includes(event.source)) return false;
+
+  const dedupeWindow = (habit.dedupe_seconds ?? DEFAULT_DEDUPE_SECONDS) * 1000;
+  return recentEvents.some(
+    (candidate) => Math.abs(event.occurred_at - candidate.occurred_at) < dedupeWindow,
+  );
+}
+
 export function applyEvent(options: ApplyEventOptions): ApplyResult {
   const { habit, event, now, correction = false, recentEvents = [] } = options;
 
@@ -81,16 +106,9 @@ export function applyEvent(options: ApplyEventOptions): ApplyResult {
     return { status: 'duplicate', reason: 'idempotent', client_event_id: event.client_event_id };
   }
 
-  // Debounce guards against NFC bounce — a physically repeated read. It applies
-  // only to hardware taps: logging two servings on purpose must go through.
-  if (!DELIBERATE_SOURCES.includes(event.source)) {
-    const dedupeWindow = (habit.dedupe_seconds ?? DEFAULT_DEDUPE_SECONDS) * 1000;
-    const bounced = recentEvents.some(
-      (candidate) => Math.abs(event.occurred_at - candidate.occurred_at) < dedupeWindow,
-    );
-    if (bounced) {
-      return { status: 'duplicate', reason: 'debounce', client_event_id: event.client_event_id };
-    }
+  // Debounce guards against NFC bounce — a physically repeated read.
+  if (isBouncedRead(habit, event, recentEvents)) {
+    return { status: 'duplicate', reason: 'debounce', client_event_id: event.client_event_id };
   }
 
   return allocate(options, value);
