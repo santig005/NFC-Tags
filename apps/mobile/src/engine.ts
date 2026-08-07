@@ -737,7 +737,7 @@ async function lastCompletedDate(
  * removes — so it is a bug rather than a state to absorb, and it fails visibly:
  * the day comes back empty rather than confidently wrong.
  */
-function toCoreHabit(stored: StoredHabit, plan: HabitPlan | null): Habit | null {
+export function toCoreHabit(stored: StoredHabit, plan: HabitPlan | null): Habit | null {
   if (plan === null) return null;
 
   const definition = stored.definition;
