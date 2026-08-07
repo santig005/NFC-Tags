@@ -17,7 +17,7 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { migrate } from './migrations';
-import { computeDay, computeHistory, computeToday } from './engine';
+import { computeDay, computeHistory, computeToday, schedulableWindows } from './engine';
 import { importSnapshot } from './snapshot';
 import { BACKFILL_EFFECTIVE_FROM, upsertVersion } from './versions';
 import { NOW, SERVER_TODAY, SNAPSHOT } from './__fixtures__/serverDay';
@@ -657,5 +657,68 @@ describe('a quota habit on the days of its period', () => {
 
     expect(history).toHaveLength(7);
     expect(history.every((row) => row.applicable === 1)).toBe(true);
+  });
+});
+
+/**
+ * The one door scheduling is allowed through.
+ *
+ * editing-a-past-day §5's second hazard, and this exists *before* the hazard
+ * can: `rebuildDay` is where the windows are, so scheduling would naturally be
+ * put there — and then correcting an entry on a day in July would schedule
+ * July's reminders, every one already in the past, all firing at once.
+ */
+describe('schedulableWindows', () => {
+  const day = (localDate: string, statuses: string[]): TodayResponse =>
+    ({
+      local_date: localDate,
+      timezone: 'America/Bogota',
+      day_start: '04:00',
+      habits: [
+        {
+          habit: { key: 'hydration', name: 'Agua' },
+          progress: {
+            done: 0,
+            target: 2500,
+            unit: 'ml',
+            behind_by: 0,
+            remaining: 2500,
+            next_due_at: null,
+            windows_satisfied: 0,
+            windows_total: statuses.length,
+          },
+          message: '',
+          current_window_id: null,
+          streak_days: 0,
+          windows: statuses.map((status, index) => ({
+            id: `w-${index}`,
+            index,
+            opens_at: '2026-08-06T12:00:00.000Z',
+            due_at: '2026-08-06T13:00:00.000Z',
+            expected_value: 500,
+            filled_value: 0,
+            status,
+          })),
+        },
+      ],
+    }) as TodayResponse;
+
+  it('offers the windows still owed something today', () => {
+    const windows = schedulableWindows(day('2026-08-06', ['pending', 'satisfied']), '2026-08-06');
+    expect(windows.map((window) => window.id)).toEqual(['w-0']);
+  });
+
+  it('offers nothing at all for any day but the one happening now', () => {
+    // The whole point. A rebuild of a past day reaches this with a full set of
+    // windows and must come away with none.
+    expect(schedulableWindows(day('2026-07-28', ['pending', 'pending']), '2026-08-06')).toEqual([]);
+  });
+
+  it('still offers a window an undo re-opened today', () => {
+    // Keyed on the date rather than on "was this a rebuild", which gets the
+    // legitimate case right for free: voiding a duplicate logged this morning
+    // re-opens a window whose reminder should fire again.
+    const windows = schedulableWindows(day('2026-08-06', ['pending']), '2026-08-06');
+    expect(windows).toHaveLength(1);
   });
 });

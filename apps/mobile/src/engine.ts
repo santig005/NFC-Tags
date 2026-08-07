@@ -768,3 +768,28 @@ function toPayload(window: HabitWindow): TodayWindow {
     status: window.status,
   };
 }
+
+/**
+ * Windows a reminder may attach to. Empty for any day but the one happening now.
+ *
+ * The function editing-a-past-day §5 requires this module to export, and it is
+ * here *before* the hazard it prevents rather than after. The hazard: `rebuildDay`
+ * is where the windows are, so phase 3 would naturally put the scheduling call
+ * inside it — and then correcting an entry on a day in July would schedule
+ * July's reminders, every one of them already in the past, all firing at once.
+ *
+ * So `rebuildDay` never gains a scheduler argument, `persist` stays private, and
+ * anything that wants to schedule has to come through here and be told which day
+ * it is allowed to care about.
+ *
+ * Keyed on the date rather than on "was this a rebuild", which also gets the
+ * legitimate case right for free: voiding a duplicate logged this morning
+ * re-opens a window whose reminder *should* fire again.
+ */
+export function schedulableWindows(day: TodayResponse, today: LocalDate): TodayWindow[] {
+  if (day.local_date !== today) return [];
+
+  return day.habits.flatMap((entry) =>
+    entry.windows.filter((window) => window.status === 'pending'),
+  );
+}

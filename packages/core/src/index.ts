@@ -25,6 +25,8 @@ export type {
   EvaluateAchievementsOptions,
 } from './achievements.js';
 export { evaluateReminders } from './reminders.js';
+export { planReminders } from './schedule.js';
+export type { PlannedReminder, PlanRemindersOptions } from './schedule.js';
 export type { DueReminder, EvaluateRemindersOptions, ReminderReason } from './reminders.js';
 export { summariseWeek } from './summary.js';
 export type {
