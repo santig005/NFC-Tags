@@ -18,7 +18,7 @@
 
 import { toHabitPlan } from '@nfc-tags/schemas';
 import type { HabitDefinition, HabitPlan, HabitVersion } from '@nfc-tags/schemas';
-import { HABITS_TABLE, VERSIONS_TABLE } from './migrations';
+import { HABITS_TABLE, VERSIONS_TABLE, WINDOWS_TABLE } from './migrations';
 import type { SqlDatabase } from './sql';
 
 /**
@@ -75,6 +75,9 @@ export interface StoredVersion {
  * nothing anywhere to say so.
  */
 export async function upsertVersion(db: SqlDatabase, version: StoredVersion): Promise<void> {
+  const before = await readVersionAt(db, version.habitKey, version.effectiveFrom);
+  const plan = JSON.stringify(version.plan);
+
   await db.run(
     `INSERT INTO ${VERSIONS_TABLE} (habit_key, effective_from, plan, origin, created_at)
      VALUES (?, ?, ?, ?, ?)
@@ -82,14 +85,49 @@ export async function upsertVersion(db: SqlDatabase, version: StoredVersion): Pr
        plan       = excluded.plan,
        origin     = excluded.origin,
        created_at = excluded.created_at`,
-    [
+    [version.habitKey, version.effectiveFrom, plan, version.origin, version.createdAt],
+  );
+
+  // A plan that actually changed invalidates the days it governs.
+  //
+  // Decision 4, and *deleting* rather than rewriting is the point: the version
+  // becomes the single record of the plan, and a cached row that survived would
+  // be a second one. Dates before the effective date are untouched, which is the
+  // whole of "consistency towards the past".
+  //
+  // Guarded three ways, and each guard is load-bearing:
+  //
+  //  - **Only when the plan changed.** An import replays every version on every
+  //    sync; deleting unconditionally would drop and regenerate the whole cache
+  //    several times an hour for no reason.
+  //  - **Never for a `backfilled` version.** Its effective date is the sentinel,
+  //    so "from there forward" is *everything* — and on a phone upgrading from
+  //    the frozen-window model those rows are the only surviving record of what
+  //    past days actually asked for. A backfilled version is a claim, not a
+  //    record; deleting real evidence in favour of a claim inverts the standing
+  //    of the two.
+  //  - **Only what the habit owns.** Another habit's days are none of this
+  //    version's business.
+  const changed = before === null || canonical(before.plan) !== canonical(plan);
+  if (changed && version.origin === 'asserted') {
+    await db.run(`DELETE FROM ${WINDOWS_TABLE} WHERE habit_key = ? AND local_date >= ?`, [
       version.habitKey,
       version.effectiveFrom,
-      JSON.stringify(version.plan),
-      version.origin,
-      version.createdAt,
-    ],
+    ]);
+  }
+}
+
+/** The row filed under exactly this effective date, with its plan unparsed. */
+async function readVersionAt(
+  db: SqlDatabase,
+  habitKey: string,
+  effectiveFrom: string,
+): Promise<{ plan: string } | null> {
+  const rows = await db.all<{ plan: string }>(
+    `SELECT plan FROM ${VERSIONS_TABLE} WHERE habit_key = ? AND effective_from = ?`,
+    [habitKey, effectiveFrom],
   );
+  return rows[0] ?? null;
 }
 
 /** Every version of one habit, oldest first. */
@@ -257,6 +295,40 @@ function parsePlan(value: string): HabitPlan | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * A plan as a string that depends only on its content, not on key order.
+ *
+ * Two plans that mean the same thing must compare equal, because the comparison
+ * decides whether to drop the cache. The wire's key order comes from whatever
+ * serialised it and `toHabitPlan`'s comes from this codebase; a raw string
+ * compare would call them different and regenerate every window on every sync.
+ *
+ * Unparseable sorts to itself, which makes it differ from anything — the safe
+ * direction, since a plan this build cannot read is one whose cached days it
+ * cannot vouch for either.
+ */
+function canonical(value: string): string {
+  try {
+    return stableStringify(JSON.parse(value));
+  } catch {
+    return value;
+  }
+}
+
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+
+  const entries = Object.entries(value as Record<string, unknown>)
+    // `undefined` and a missing key mean the same thing here, and JSON has only
+    // the second — so a plan that omits `days_of_week` and one that carries it
+    // as undefined have to canonicalise the same.
+    .filter(([, entry]) => entry !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+
+  return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${stableStringify(entry)}`).join(',')}}`;
 }
 
 function parseDefinition(value: string): HabitDefinition | null {

@@ -19,7 +19,7 @@ import Database from 'better-sqlite3';
 import { migrate } from './migrations';
 import { computeDay, computeHistory, computeToday } from './engine';
 import { importSnapshot } from './snapshot';
-import { upsertVersion } from './versions';
+import { BACKFILL_EFFECTIVE_FROM, upsertVersion } from './versions';
 import { NOW, SERVER_TODAY, SNAPSHOT } from './__fixtures__/serverDay';
 import type { SqlDatabase, SqlValue } from './sql';
 import type { TodayHabit, TodayResponse } from '@nfc-tags/schemas';
@@ -410,5 +410,165 @@ describe('two plans, one habit', () => {
     for (const date of ['2026-08-01', '2026-08-02', '2026-08-03', '2026-08-04']) {
       expect(await askedFor(date)).toBe(await targetOn(date));
     }
+  });
+});
+
+/**
+ * A goal edit taking effect, which it did not before.
+ *
+ * §0.3, and it was live: `rebuildDay` reused whatever window rows it found, so a
+ * changed goal left the old plan standing on screen while `progress.target`
+ * moved — a day asking for 2.5 L and reporting a target of 2 L. Decision 4 is
+ * the fix, and it is a *delete*: the version becomes the single record of the
+ * plan, and a cached row that survived would be a second one.
+ */
+describe('a version landing on a day the cache already holds', () => {
+  let db: SqlDatabase;
+
+  const water = {
+    ...SNAPSHOT,
+    habits: [
+      {
+        id: 'water-id',
+        archived_at: null,
+        created_at: '2026-07-01T05:00:00.000Z',
+        definition: {
+          key: 'hydration',
+          name: 'Hydration',
+          type: 'count' as const,
+          unit: 'ml',
+          target_value: 2500,
+          step_value: 500,
+          schedule: {
+            kind: 'distributed' as const,
+            start: '07:00',
+            end: '20:00',
+            carry_over: true,
+          },
+          dedupe_seconds: 60,
+          backfill_hours: 36,
+          active: true,
+        },
+      },
+    ],
+    events: [],
+  };
+
+  const smaller = {
+    schedule: { kind: 'distributed' as const, start: '07:00', end: '20:00', carry_over: true },
+    unit: 'ml',
+    target_value: 1000,
+    step_value: 500,
+  };
+
+  const rowsOn = async (date: string): Promise<number> => {
+    const rows = await db.all<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM windows WHERE habit_key = ? AND local_date = ?',
+      ['hydration', date],
+    );
+    return rows[0]?.n ?? 0;
+  };
+
+  const askedFor = async (date: string): Promise<number> => {
+    const day = await computeDay(db, date, NOW);
+    return (byKey(day!, 'hydration')?.windows ?? []).reduce(
+      (sum, window) => sum + (window.expected_value ?? 0),
+      0,
+    );
+  };
+
+  beforeEach(async () => {
+    db = inMemory();
+    await migrate(db);
+    await importSnapshot(db, water, NOW);
+    // Materialise the days first, so there is a cache for the version to have
+    // to get past. Without this the test proves nothing about deleting.
+    await computeDay(db, '2026-08-01', NOW);
+    await computeDay(db, '2026-08-04', NOW);
+    expect(await rowsOn('2026-08-04')).toBeGreaterThan(0);
+  });
+
+  it('takes effect on the day it is effective from', async () => {
+    await upsertVersion(db, {
+      habitKey: 'hydration',
+      effectiveFrom: '2026-08-04',
+      plan: smaller,
+      origin: 'asserted',
+      createdAt: NOW,
+    });
+
+    // The cached rows for that day are gone rather than rewritten.
+    expect(await rowsOn('2026-08-04')).toBe(0);
+    // And regenerate under the plan that was just asserted.
+    expect(await askedFor('2026-08-04')).toBe(1000);
+  });
+
+  it('leaves the days before it exactly as they were', async () => {
+    await upsertVersion(db, {
+      habitKey: 'hydration',
+      effectiveFrom: '2026-08-04',
+      plan: smaller,
+      origin: 'asserted',
+      createdAt: NOW,
+    });
+
+    expect(await rowsOn('2026-08-01')).toBeGreaterThan(0);
+    expect(await askedFor('2026-08-01')).toBe(2500);
+  });
+
+  it('does nothing when the plan has not actually changed', async () => {
+    // An import replays every version on every sync. Dropping the cache each
+    // time would regenerate every window several times an hour for nothing.
+    const before = await db.all<{ id: string }>('SELECT id FROM windows ORDER BY id');
+
+    await importSnapshot(db, water, NOW);
+
+    const after = await db.all<{ id: string }>('SELECT id FROM windows ORDER BY id');
+    expect(after).toEqual(before);
+  });
+
+  it('never lets a backfilled version delete anything', async () => {
+    // Its effective date is the sentinel, so "from there forward" is everything
+    // — and on a phone upgrading from the frozen-window model those rows are the
+    // only surviving record of what past days actually asked for. A backfilled
+    // version is a claim, not a record.
+    await upsertVersion(db, {
+      habitKey: 'hydration',
+      effectiveFrom: BACKFILL_EFFECTIVE_FROM,
+      plan: smaller,
+      origin: 'backfilled',
+      createdAt: NOW,
+    });
+
+    expect(await rowsOn('2026-08-01')).toBeGreaterThan(0);
+    expect(await rowsOn('2026-08-04')).toBeGreaterThan(0);
+  });
+
+  it('arrives through an ordinary sync, which is how a goal edit reaches here', async () => {
+    // The path that matters in practice, and the one §5.6 says does not exist:
+    // the phone does not regenerate on a habit edit at all, where the server
+    // does. It edits, the export carries the new version, the import applies it,
+    // and the day it governs regenerates. Nothing else pushes a goal down here.
+    await importSnapshot(
+      db,
+      {
+        ...water,
+        habits: water.habits.map((habit) => ({
+          ...habit,
+          versions: [
+            {
+              effective_from: '2026-08-04',
+              plan: smaller,
+              origin: 'asserted' as const,
+              created_at: new Date(NOW).toISOString(),
+            },
+          ],
+        })),
+      },
+      NOW,
+    );
+
+    expect(await askedFor('2026-08-04')).toBe(1000);
+    expect(await askedFor('2026-08-01')).toBe(2500);
   });
 });
