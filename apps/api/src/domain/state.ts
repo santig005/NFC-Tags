@@ -18,6 +18,7 @@ import type { LocalDate, Progress, QuotaPace } from '@nfc-tags/core';
 import type { Db } from '../db/client.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
 import { toCoreHabit, toCoreWindow } from './mappers.js';
+import { coreHabitOn } from '../services/habitVersions.js';
 import { findWindows } from '../services/windows.js';
 import { localDayRange, loggedTotal, rangeOf } from '../services/logged.js';
 import { computeStreak } from '../services/streak.js';
@@ -38,7 +39,7 @@ export function describeHabit(
   now: number,
   options: { overLimit?: boolean } = {},
 ): HabitState {
-  const coreHabit = toCoreHabit(habit);
+  const coreHabit = coreHabitOn(db, habit, localDate);
   const rows = findWindows(db, habit, localDate);
   const windows = rows.map(toCoreWindow);
 

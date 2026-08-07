@@ -21,7 +21,7 @@ import type { Habit, LocalDate } from '@nfc-tags/core';
 import type { Db } from '../db/client.js';
 import { windows } from '../db/schema.js';
 import type { HabitRow } from '../db/schema.js';
-import { toCoreHabit } from '../domain/mappers.js';
+import { coreHabitFrom, planAt, versionsOf } from './habitVersions.js';
 
 const LOOKBACK_DAYS = 400;
 
@@ -41,15 +41,25 @@ export function summariseStreaks(db: Db, habit: HabitRow, today: LocalDate): Str
   const complete = loadCompletion(db, habit, earliest);
   if (complete.size === 0) return { current: 0, best: 0 };
 
-  const coreHabit = toCoreHabit(habit);
+  // Versions once, plan resolved per date below. This walk covers up to four
+  // hundred days, and one habit lifted out of it would re-read the whole past
+  // under today's schedule — narrowing a habit to Mondays and Wednesdays would
+  // silently delete every other day from a streak already earned.
+  const versions = versionsOf(db, habit.id);
+  const habitOn = (date: LocalDate): Habit => coreHabitFrom(habit, planAt(versions, date));
+
+  const coreHabit = habitOn(today);
 
   return summarise({
     // For a quota this is the period today falls in; for everything else it is
     // today itself.
     current: windowDateFor(coreHabit, today),
     earliest,
-    previous: (date) => previousWindowDate(coreHabit, date),
-    applies: appliesOn(coreHabit),
+    // Both closures take the date they are asked about and resolve the plan for
+    // it. That is the whole of the fix: the walk steps through dates, and each
+    // step has to be judged against what that date was actually asked for.
+    previous: (date) => previousWindowDate(habitOn(date), date),
+    applies: (date) => appliesOn(habitOn(date))(date),
     complete,
   });
 }

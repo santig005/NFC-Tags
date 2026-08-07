@@ -23,6 +23,7 @@ import {
 import type { LocalDate, PeriodTotals } from '@nfc-tags/core';
 import type { CalendarDay, SummaryHabit, WeeklySummaryResponse } from '@nfc-tags/schemas';
 import type { Db } from '../db/client.js';
+import { coreHabitOn } from './habitVersions.js';
 import { events, habits } from '../db/schema.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
 import { toCoreHabit } from '../domain/mappers.js';
@@ -72,7 +73,7 @@ export function getWeeklySummary(
     const current = totalsFor(row, currentDays, eventCounts.current.get(row.id) ?? 0);
     const previous = totalsFor(row, previousDays, eventCounts.previous.get(row.id) ?? 0);
 
-    const verdict = summariseWeek({ habit: toCoreHabit(row), current, previous });
+    const verdict = summariseWeek({ habit: coreHabitOn(db, row, from), current, previous });
 
     summaries.push({
       habit: entry.habit,

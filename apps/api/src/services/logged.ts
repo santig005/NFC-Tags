@@ -20,7 +20,7 @@ import type { LocalDate } from '@nfc-tags/core';
 import type { Db } from '../db/client.js';
 import { events } from '../db/schema.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
-import { toCoreHabit } from '../domain/mappers.js';
+import { coreHabitFrom, coreHabitOn, planAt, versionsOf } from './habitVersions.js';
 
 /**
  * How far either side of a window set to look for the events belonging to it.
@@ -72,18 +72,24 @@ export function loggedTotals(
     )
     .all();
 
-  const cores = new Map(habitRows.map((habit) => [habit.id, toCoreHabit(habit)]));
+  // Versions once per habit, plans resolved per event below. This call buckets
+  // entries spanning a whole range, and each one has to be filed under the plan
+  // in force on *its own* date: a quota whose period moved between versions
+  // belongs to a different key than today's schedule would give it.
+  const byHabit = new Map(
+    habitRows.map((habit) => [habit.id, { row: habit, versions: versionsOf(db, habit.id) }]),
+  );
 
   for (const row of rows) {
-    const core = cores.get(row.habitId);
-    if (!core) continue;
+    const entry = byHabit.get(row.habitId);
+    if (!entry) continue;
+
+    const eventDate = resolveLocalDate(row.occurredAt, user.timezone, user.dayStart);
+    const core = coreHabitFrom(entry.row, planAt(entry.versions, eventDate));
 
     // A quota's window set spans a period and is filed under its first day, so
     // the key is resolved rather than assumed to be the event's own date.
-    const key = windowDateFor(
-      core,
-      resolveLocalDate(row.occurredAt, user.timezone, user.dayStart),
-    );
+    const key = windowDateFor(core, eventDate);
 
     let byDate = totals.get(row.habitId);
     if (!byDate) {
@@ -104,7 +110,7 @@ export function loggedTotal(
   localDate: LocalDate,
   range: InstantRange,
 ): number {
-  const key = windowDateFor(toCoreHabit(habit), localDate);
+  const key = windowDateFor(coreHabitOn(db, habit, localDate), localDate);
   return loggedTotals(db, user, [habit], range).get(habit.id)?.get(key) ?? 0;
 }
 

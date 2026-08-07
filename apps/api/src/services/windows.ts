@@ -13,6 +13,7 @@ import type { Db } from '../db/client.js';
 import { windows } from '../db/schema.js';
 import type { HabitRow, UserRow, WindowRow } from '../db/schema.js';
 import { toCoreHabit } from '../domain/mappers.js';
+import { coreHabitOn } from './habitVersions.js';
 import { newId } from '../ids.js';
 
 /**
@@ -21,7 +22,7 @@ import { newId } from '../ids.js';
  * the key rather than assuming one.
  */
 export function findWindows(db: Db, habit: HabitRow, localDate: LocalDate): WindowRow[] {
-  const key = windowDateFor(toCoreHabit(habit), localDate);
+  const key = windowDateFor(coreHabitOn(db, habit, localDate), localDate);
   return db
     .select()
     .from(windows)
@@ -68,7 +69,7 @@ export function ensureWindows(
   if (existing.length > 0) return existing;
 
   const plans = generateWindows({
-    habit: toCoreHabit(habit),
+    habit: coreHabitOn(db, habit, localDate),
     localDate,
     timezone: user.timezone,
     dayStart: user.dayStart,

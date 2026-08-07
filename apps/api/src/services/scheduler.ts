@@ -22,6 +22,7 @@ import type { HabitRow, UserRow } from '../db/schema.js';
 import { toCoreHabit, toCoreWindow } from '../domain/mappers.js';
 import { describeHabit } from '../domain/state.js';
 import { newId } from '../ids.js';
+import { coreHabitOn } from './habitVersions.js';
 import { ensureWindows } from './windows.js';
 import { buildReminderPayload } from '../notifications/payload.js';
 import { consoleTransport } from '../notifications/delivery.js';
@@ -124,7 +125,10 @@ function evaluateHabit(
   if (windowRows.length === 0) return null;
 
   return evaluateReminders({
-    habit: toCoreHabit(habit),
+    // Reminders are about now, so this is today's plan — but `schedule` is
+    // versioned, and `preferred_time` is read from it, so it still has to be
+    // resolved rather than taken off the row.
+    habit: coreHabitOn(db, habit, localDate),
     windows: windowRows.map(toCoreWindow),
     now,
     timezone: user.timezone,

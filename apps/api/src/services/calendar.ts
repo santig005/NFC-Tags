@@ -16,12 +16,13 @@ import {
   toInstant,
   weekdayOf,
 } from '@nfc-tags/core';
-import type { LocalDate } from '@nfc-tags/core';
+import type { Habit, LocalDate } from '@nfc-tags/core';
 import type { CalendarDay, CalendarQuery, CalendarResponse, DayStatus } from '@nfc-tags/schemas';
 import type { Db } from '../db/client.js';
 import { habits, windows } from '../db/schema.js';
 import type { HabitRow, UserRow, WindowRow } from '../db/schema.js';
-import { toCoreHabit, toCoreWindow } from '../domain/mappers.js';
+import { toCoreWindow } from '../domain/mappers.js';
+import { coreHabitFrom, planAt, versionsOf } from './habitVersions.js';
 import { loggedTotals } from './logged.js';
 import { summariseStreaks } from './streak.js';
 
@@ -81,6 +82,7 @@ export function getCalendar(
       ...shell,
       habits: habitRows.map((habit) => {
         const days = buildDays(
+          db,
           habit,
           windowsByHabit.get(habit.id) ?? new Map(),
           totalsByHabit.get(habit.id) ?? new Map(),
@@ -171,6 +173,7 @@ function loadWindows(
 }
 
 function buildDays(
+  db: Db,
   habit: HabitRow,
   byDate: Map<LocalDate, WindowRow[]>,
   loggedByDate: Map<LocalDate, number>,
@@ -178,11 +181,16 @@ function buildDays(
   span: number,
   now: number,
 ): CalendarDay[] {
-  const coreHabit = toCoreHabit(habit);
+  // Versions once, plan resolved per day inside the loop. This spans up to a
+  // year, and a habit hoisted out of it would compute every historical day's
+  // target from today's goal — which is drawing a calendar of days that were
+  // never asked for what it says they were.
+  const versions = versionsOf(db, habit.id);
   const days: CalendarDay[] = [];
 
   for (let offset = 0; offset < span; offset += 1) {
     const localDate = addDays(from, offset);
+    const coreHabit = coreHabitFrom(habit, planAt(versions, localDate));
     const dayWindows = byDate.get(localDate) ?? [];
     // Progress is computed rather than counted by hand so a calendar day and a
     // dashboard day can never disagree about what "done" means.
@@ -195,7 +203,7 @@ function buildDays(
 
     days.push({
       local_date: localDate,
-      status: appliesOn(habit, localDate) ? classify(dayWindows, now) : 'none',
+      status: appliesOn(coreHabit, localDate) ? classify(dayWindows, now) : 'none',
       done: progress.done,
       target: progress.target,
       windows_total: progress.windows_total,
@@ -206,8 +214,18 @@ function buildDays(
   return days;
 }
 
-function appliesOn(habit: HabitRow, date: LocalDate): boolean {
-  return !habit.daysOfWeek || habit.daysOfWeek.includes(weekdayOf(date));
+/**
+ * Whether the habit ran on a date at all.
+ *
+ * Takes the resolved habit rather than the row, and that is not cosmetic: it
+ * used to read `habit.daysOfWeek` straight off the row while taking a date as
+ * its second argument — the easiest versioned read in the codebase to miss,
+ * because it never went through the mapper. It decides `none` versus a real
+ * verdict, which feeds the completion rate and the whole weekly summary, so
+ * narrowing a habit's days would have rewritten every past week's denominator.
+ */
+function appliesOn(habit: Habit, date: LocalDate): boolean {
+  return !habit.days_of_week || habit.days_of_week.includes(weekdayOf(date));
 }
 
 function classify(dayWindows: WindowRow[], now: number): DayStatus {

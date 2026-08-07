@@ -15,13 +15,14 @@
 import { and, eq } from 'drizzle-orm';
 import { applyEvent, generateWindows, resolveLocalDate } from '@nfc-tags/core';
 import type { LocalDate } from '@nfc-tags/core';
+import { toHabitPlan } from '@nfc-tags/schemas';
 import type { HabitDefinition, UpdateHabitRequest } from '@nfc-tags/schemas';
 import type { Db } from '../db/client.js';
 import { habits, windows } from '../db/schema.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
-import { toCoreHabit, toCoreWindow } from '../domain/mappers.js';
+import { toCoreWindow, toDefinition } from '../domain/mappers.js';
 import { newId } from '../ids.js';
-import { mintInitialVersion } from './habitVersions.js';
+import { coreHabitOn, mintInitialVersion, upsertVersion } from './habitVersions.js';
 import { localDayRange, loggedTotal, rangeOf } from './logged.js';
 import { findWindows } from './windows.js';
 
@@ -209,9 +210,44 @@ export function updateHabit(
   if (!next) return { status: 'not_found' };
 
   const localDate = resolveLocalDate(now, user.timezone, user.dayStart);
+
+  // A change to what the habit *asks for* is a new version, not just a new row.
+  //
+  // The row keeps the current definition — it is what a new version is minted
+  // from, and what the un-versioned half (name, icon, reminders, dedupe) is read
+  // off. But everything that generates windows is now read from the version, so
+  // writing only the row would leave the edit with no effect at all: the day
+  // would rebuild under the plan that was already there.
+  //
+  // `effective_from` is today, per decision 3. The common edit is "from now on";
+  // retroactive is available and has to be chosen, because it is an assertion
+  // about the past and should read as one. Decision 2 makes this an upsert:
+  // editing a target twice in one day leaves one version, not two, and the
+  // second would own zero days.
+  if (touchesPlan(patch)) {
+    upsertVersion(db, {
+      habitId: next.id,
+      effectiveFrom: localDate,
+      plan: toHabitPlan(toDefinition(next)),
+      origin: 'asserted',
+      createdAt: now,
+    });
+  }
+
   rebuildWindows(db, user, next, localDate, now);
 
   return { status: 'updated', habit: next };
+}
+
+/** Whether a patch touches anything the window generator reads. */
+function touchesPlan(patch: UpdateHabitRequest): boolean {
+  return (
+    patch.schedule !== undefined ||
+    patch.unit !== undefined ||
+    patch.target_value !== undefined ||
+    patch.step_value !== undefined ||
+    patch.days_of_week !== undefined
+  );
 }
 
 /**
@@ -243,7 +279,7 @@ export function rebuildWindows(
   );
 
   const plans = generateWindows({
-    habit: toCoreHabit(habit),
+    habit: coreHabitOn(db, habit, localDate),
     localDate,
     timezone: user.timezone,
     dayStart: user.dayStart,
@@ -318,7 +354,7 @@ export function rebuildWindows(
     // above has emptied every window — so a day with real entries in it would be
     // left reading as zero. `active: true` is the same case for a goal edit that
     // archives the habit in the same request.
-    habit: { ...toCoreHabit(habit), active: true },
+    habit: { ...coreHabitOn(db, habit, localDate), active: true },
     windows: rebuilt.map(toCoreWindow),
     event: {
       client_event_id: `rebuild-${newId()}`,

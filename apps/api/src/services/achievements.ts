@@ -14,7 +14,7 @@ import type { AchievementPayload } from '@nfc-tags/schemas';
 import type { Db } from '../db/client.js';
 import { achievements, events } from '../db/schema.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
-import { toCoreHabit } from '../domain/mappers.js';
+import { coreHabitOn } from './habitVersions.js';
 import { summariseStreaks } from './streak.js';
 import { newId } from '../ids.js';
 import { daysBetween } from '@nfc-tags/core';
@@ -42,7 +42,7 @@ export function unlockAchievements(db: Db, options: UnlockOptions): AchievementP
       .get()?.total ?? 0;
 
   const candidates = evaluateAchievements({
-    habit: toCoreHabit(habit),
+    habit: coreHabitOn(db, habit, localDate),
     localDate,
     progress,
     streakDays: streaks.current,

@@ -13,6 +13,7 @@ import { addDays, resolveLocalDate, toInstant } from '@nfc-tags/core';
 import type { LocalDate } from '@nfc-tags/core';
 import type { EventEntry, EventListResponse } from '@nfc-tags/schemas';
 import type { Db } from '../db/client.js';
+import { versionOn } from './habitVersions.js';
 import { events, habits } from '../db/schema.js';
 import type { UserRow } from '../db/schema.js';
 
@@ -56,7 +57,11 @@ export function listEvents(
     habit_key: habit.key,
     habit_name: habit.name,
     value: event.value,
-    unit: habit.unit,
+    // The unit of the day being listed, not the current one. It looks like
+    // presentation and is not: 2500 recorded under `ml` and rendered under a
+    // later `L` reads as "2500 L". This endpoint is scoped to one local date, so
+    // the version for that date is the right one for every row in the answer.
+    unit: versionOn(db, habit.id, localDate)?.plan.unit ?? habit.unit,
     occurred_at: new Date(event.occurredAt).toISOString(),
     source: event.source,
     tag_id: event.tagId,

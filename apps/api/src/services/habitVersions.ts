@@ -14,11 +14,11 @@
 import { and, asc, desc, eq, lte, notInArray } from 'drizzle-orm';
 import { toHabitPlan } from '@nfc-tags/schemas';
 import type { HabitPlan } from '@nfc-tags/schemas';
-import type { LocalDate } from '@nfc-tags/core';
+import type { Habit, LocalDate } from '@nfc-tags/core';
 import type { Db } from '../db/client.js';
 import { habitVersions, habits } from '../db/schema.js';
 import type { HabitRow, HabitVersionRow } from '../db/schema.js';
-import { toDefinition } from '../domain/mappers.js';
+import { toCoreHabit, toDefinition } from '../domain/mappers.js';
 import { newId } from '../ids.js';
 
 /**
@@ -114,6 +114,64 @@ export function versionOn(db: Db, habitId: string, date: LocalDate): HabitVersio
     .orderBy(desc(habitVersions.effectiveFrom))
     .limit(1)
     .get();
+}
+
+/**
+ * The plan governing a date, chosen from versions already in hand.
+ *
+ * The pure twin of `versionOn`, and it exists for the loops. The calendar draws
+ * up to a year and the streak walk goes back four hundred days; a query per date
+ * would turn one indexed lookup into hundreds, and — worse — it would make
+ * resolving per date expensive enough that the next person hoists it back out of
+ * the loop, which is the bug this change closes.
+ *
+ * Versions must be sorted by `effective_from` ascending, as `versionsOf`
+ * returns them.
+ */
+export function planAt(versions: HabitVersionRow[], date: LocalDate): HabitPlan | null {
+  let found: HabitPlan | null = null;
+  for (const version of versions) {
+    if (version.effectiveFrom > date) break;
+    found = version.plan;
+  }
+  return found;
+}
+
+/**
+ * The habit as of a date: the row, with that date's plan laid over it.
+ *
+ * An overlay rather than a replacement. What a habit *asked for* belongs to a
+ * date; what it *is* does not — a rename applies retroactively, because it is
+ * the same habit, and `dedupe_seconds`, `backfill_hours` and `active` are
+ * policies about now rather than facts about a day.
+ */
+export function coreHabitFrom(row: HabitRow, plan: HabitPlan | null): Habit {
+  const base = toCoreHabit(row);
+  if (plan === null) return base;
+
+  return {
+    ...base,
+    schedule: plan.schedule,
+    unit: plan.unit ?? null,
+    target_value: plan.target_value ?? null,
+    step_value: plan.step_value ?? null,
+    days_of_week: plan.days_of_week ?? undefined,
+  };
+}
+
+/**
+ * The habit as of a date, resolved against the database.
+ *
+ * The one place a missing version falls back to the row's own columns, and it is
+ * deliberately the only one. It cannot happen — `backfillVersions` runs at
+ * startup and the first version sits on a date no real date can precede — but if
+ * it ever did, a server that keeps answering with today's plan is a better
+ * failure than one that returns nothing, because its window rows are a private
+ * view that cannot reach the phone. Keeping the fallback in a single auditable
+ * spot is what stops it becoming the quiet default everywhere.
+ */
+export function coreHabitOn(db: Db, row: HabitRow, date: LocalDate): Habit {
+  return coreHabitFrom(row, versionOn(db, row.id, date)?.plan ?? null);
 }
 
 /**

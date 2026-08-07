@@ -7,12 +7,13 @@
  * definition applies today's goal to the past, which is the fiction versioning
  * exists to remove.
  *
- * Nothing reads a version yet; that is the next change. What is proved here is
- * that by the time anything does, there is always one to read.
+ * Two things are proved here: that a habit always has a plan to read, whatever
+ * path brought it into existence; and that editing a goal writes a new one
+ * rather than rewriting the old, so the past is not dragged along with it.
  */
 
 import { describe, it, expect } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import type { ExportResponse } from '@nfc-tags/schemas';
 import { createDb, runMigrations } from '../src/db/client.js';
 import { habitVersions, habits, users } from '../src/db/schema.js';
@@ -23,13 +24,18 @@ import { profileSchema } from '@nfc-tags/schemas';
 
 const NOW = at('08:00');
 
-function versionsOfKey(harness: ReturnType<typeof createHarness>, key: string) {
-  const habit = harness.db.select().from(habits).where(eq(habits.key, key)).get();
+const harness = () => createHarness({ now: NOW });
+
+function versionsOfKey(h: ReturnType<typeof createHarness>, key: string) {
+  const habit = h.db.select().from(habits).where(eq(habits.key, key)).get();
   if (!habit) throw new Error(`no habit ${key}`);
-  return harness.db
+  return h.db
     .select()
     .from(habitVersions)
     .where(eq(habitVersions.habitId, habit.id))
+    // Ordered, because the assertions below index into this by position and an
+    // unordered read would make them pass or fail on insertion luck.
+    .orderBy(asc(habitVersions.effectiveFrom))
     .all();
 }
 
@@ -157,5 +163,79 @@ describe('the export', () => {
     runMigrations(db, NOW);
     expect(db.select().from(users).all()).toHaveLength(0);
     expect(db.select().from(habitVersions).all()).toHaveLength(0);
+  });
+});
+
+/**
+ * Editing a goal, and the past not moving with it.
+ *
+ * The point of the whole change, and it cannot be proved by anything above: with
+ * one version minted from the definition, a versioned read and an unversioned
+ * one give identical answers. It takes an edit and a day on each side.
+ */
+describe('a goal that moved', () => {
+  it('mints a version rather than only rewriting the row', async () => {
+    const h = harness();
+    await h.request('/v1/habits/hydration', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ target_value: 3000 }),
+    });
+
+    const versions = versionsOfKey(h, 'hydration');
+    expect(versions).toHaveLength(2);
+    // Today, per decision 3: the common edit is "from now on".
+    expect(versions[1]?.effectiveFrom).toBe('2026-07-28');
+    expect(versions[1]?.origin).toBe('asserted');
+    expect(versions[1]?.plan.target_value).toBe(3000);
+  });
+
+  it('leaves the plan of a day before the edit alone', async () => {
+    const h = harness();
+    const habit = h.db.select().from(habits).where(eq(habits.key, 'hydration')).get();
+
+    await h.request('/v1/habits/hydration', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ target_value: 3000 }),
+    });
+
+    // Yesterday was asked for 2.5 L and still is. Without versioning this reads
+    // 3000, and lowering a goal would retroactively turn a failed day into a met
+    // one — a streak invented by an edit.
+    expect(versionOn(h.db, habit!.id, '2026-07-27')?.plan.target_value).toBe(2500);
+    expect(versionOn(h.db, habit!.id, '2026-07-28')?.plan.target_value).toBe(3000);
+  });
+
+  it('collapses two edits on one day into one version', async () => {
+    // Decision 2: a version per plan *period*, not per edit. Two versions sharing
+    // an effective date means one owns zero days — a row that exists only to be a
+    // bug in `ORDER BY effective_from DESC LIMIT 1`.
+    const h = harness();
+    for (const target of [3000, 3500]) {
+      await h.request('/v1/habits/hydration', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ target_value: target }),
+      });
+    }
+
+    const versions = versionsOfKey(h, 'hydration');
+    expect(versions).toHaveLength(2);
+    expect(versions[1]?.plan.target_value).toBe(3500);
+  });
+
+  it('does not mint one for a rename, which applies retroactively', async () => {
+    // A rename is the same habit. A history showing "Water" until July and
+    // "Hydration" after it asserts there were two, which is the one thing
+    // identity exists to deny — so it is not versioned, and writes no row.
+    const h = harness();
+    await h.request('/v1/habits/hydration', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Water' }),
+    });
+
+    expect(versionsOfKey(h, 'hydration')).toHaveLength(1);
   });
 });

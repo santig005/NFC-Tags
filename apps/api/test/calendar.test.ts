@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { addDays, toInstant } from '@nfc-tags/core';
-import type { WindowStatus } from '@nfc-tags/core';
+import type { Weekday, WindowStatus } from '@nfc-tags/core';
 import type { CalendarDay, CalendarHabit, CalendarResponse } from '@nfc-tags/schemas';
-import { habits, windows } from '../src/db/schema.js';
+import { habitVersions, habits, windows } from '../src/db/schema.js';
 import { DATE, TZ, at, createHarness, gymProfile } from './helpers.js';
 
 type Harness = ReturnType<typeof createHarness>;
@@ -16,6 +16,36 @@ interface WindowSpec {
   status: WindowStatus;
   filled?: number;
   due?: string;
+}
+
+/**
+ * A habit that has *always* run only on these weekdays.
+ *
+ * Both halves, and the second is the one that matters. History is drawn against
+ * the version, not against the row, so setting `days_of_week` on the habit alone
+ * changes what the habit asks for *from now on* and leaves every past day judged
+ * by the plan it already had. That is the whole point of versioning — a
+ * retroactive change has to be asserted as one — so a test that means "this was
+ * always a weekend habit" has to say so in the plan.
+ */
+function runsOnlyOn(harness: Harness, key: string, days: Weekday[]): void {
+  const habit = harness.db.select().from(habits).where(eq(habits.key, key)).get();
+  if (!habit) throw new Error(`no habit ${key}`);
+
+  harness.db.update(habits).set({ daysOfWeek: days }).where(eq(habits.id, habit.id)).run();
+
+  const version = harness.db
+    .select()
+    .from(habitVersions)
+    .where(eq(habitVersions.habitId, habit.id))
+    .get();
+  if (!version) throw new Error(`no version for ${key}`);
+
+  harness.db
+    .update(habitVersions)
+    .set({ plan: { ...version.plan, days_of_week: days } })
+    .where(eq(habitVersions.id, version.id))
+    .run();
 }
 
 let seq = 0;
@@ -211,11 +241,7 @@ describe('completion rate and streaks', () => {
 
   it('excludes a weekday the habit does not run on', async () => {
     const harness = calendarHarness();
-    harness.db
-      .update(habits)
-      .set({ daysOfWeek: [1, 2, 3, 4, 5] })
-      .where(eq(habits.key, 'hydration'))
-      .run();
+    runsOnlyOn(harness, 'hydration', [1, 2, 3, 4, 5]);
 
     // 2026-07-25 is a Saturday. Its window survives an earlier schedule; the
     // habit no longer runs then, so it is neither a success nor a failure.
@@ -246,7 +272,7 @@ describe('completion rate and streaks', () => {
 
   it('keeps the running streak out of the best one when days are excluded', async () => {
     const harness = calendarHarness();
-    harness.db.update(habits).set({ daysOfWeek: [6, 7] }).where(eq(habits.key, 'hydration')).run();
+    runsOnlyOn(harness, 'hydration', [6, 7]);
 
     // Two consecutive weekends, then nothing before them. The run spans 12 days
     // of calendar but only 4 days the habit runs on, so anchoring "before the

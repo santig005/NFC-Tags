@@ -32,6 +32,7 @@ import type { HabitRow, UserRow } from '../db/schema.js';
 import { toCoreHabit, toCoreWindow, toProgressPayload } from '../domain/mappers.js';
 import { describeHabit } from '../domain/state.js';
 import { newId } from '../ids.js';
+import { coreHabitOn } from './habitVersions.js';
 import { closeExpiredWindows } from './scheduler.js';
 import { localDayRange, loggedTotal, rangeOf } from './logged.js';
 import { findWindows } from './windows.js';
@@ -152,7 +153,7 @@ function respreadWindows(ctx: VoidEventContext, habit: HabitRow, localDate: Loca
     // reject the re-spread and silently zero a day that has genuine entries in
     // it. `correction` is the same waiver for the same reason — these values
     // were accepted when they arrived, and re-spreading them is not a new claim.
-    habit: { ...toCoreHabit(habit), active: true },
+    habit: { ...coreHabitOn(db, habit, localDate), active: true },
     windows: findWindows(db, habit, localDate).map(toCoreWindow),
     event: {
       client_event_id: `void-respread-${newId()}`,

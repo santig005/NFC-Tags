@@ -12,7 +12,8 @@ import type { AchievementPayload, LogEventRequest, LogEventResponse } from '@nfc
 import type { Db } from '../db/client.js';
 import { events, habits, reminders, tagBindings, windows } from '../db/schema.js';
 import type { DeviceRow, HabitRow, UserRow } from '../db/schema.js';
-import { toCoreHabit, toCoreWindow, toProgressPayload } from '../domain/mappers.js';
+import { toCoreWindow, toProgressPayload } from '../domain/mappers.js';
+import { coreHabitOn } from './habitVersions.js';
 import { describeHabit } from '../domain/state.js';
 import { newId } from '../ids.js';
 import { ensureWindows } from './windows.js';
@@ -67,7 +68,22 @@ export function logEvent(ctx: LogEventContext, body: LogEventRequest): LogEventR
   if (refusal) return respond(ctx, habit, localDate, 'rejected', refusal);
 
   const windowRows = ensureWindows(db, user, habit, localDate);
-  const coreHabit = toCoreHabit(habit);
+
+  // Split, not swapped, and this is the one call site where that matters.
+  //
+  // `applyEvent` reads two kinds of thing off a habit and they resolve against
+  // different dates. The plan — schedule, step, unit, target — belongs to the
+  // day the entry is *for*, which on a correction or a drained spool is not
+  // today. The policies — `dedupe_seconds`, `backfill_hours`, `active` — are
+  // about now: whether this arriving request is a bounced read, how late an
+  // ordinary entry may still be, whether the habit is paused. Reading the whole
+  // habit as of the event's date would apply a backfill horizon that was in
+  // force in July to a decision being made in August.
+  //
+  // `coreHabitOn` overlays only the plan fields, so the policies come off the
+  // row untouched. Saying so here because the call looks like the others and is
+  // the one that would break quietly.
+  const coreHabit = coreHabitOn(db, habit, localDate);
 
   const result = applyEvent({
     habit: coreHabit,
