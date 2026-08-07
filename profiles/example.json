@@ -14,7 +14,7 @@
       "step_value": 500,
       "schedule": { "kind": "distributed", "start": "07:00", "end": "20:00", "carry_over": true },
       "reminders": { "offsets_minutes": [15], "max_per_window": 1, "max_per_day": 4 },
-      "dedupe_seconds": 90
+      "dedupe_seconds": 10
     },
     {
       "key": "wind-down",

@@ -126,7 +126,20 @@ export const habitDefinitionSchema = z
     step_value: z.number().positive().nullish(),
     schedule: scheduleSchema,
     reminders: reminderConfigSchema.optional(),
-    dedupe_seconds: z.number().int().min(0).max(3600).default(60),
+    /**
+     * How long after a hardware tap another tap of the same habit is treated as
+     * a bounced read rather than a second entry.
+     *
+     * Ten seconds, and short on purpose. This exists for one thing: a phone
+     * physically registering the same sticker twice, which happens within
+     * milliseconds. Everything above that is the window swallowing entries
+     * somebody meant — two glasses of water in a row at the same bottle is a
+     * completely ordinary thing to do, and a minute-long window records one.
+     *
+     * It applies only to hardware taps. A manual entry is deliberate by
+     * definition and is never debounced, however fast it arrives.
+     */
+    dedupe_seconds: z.number().int().min(0).max(3600).default(10),
     backfill_hours: z
       .number()
       .int()

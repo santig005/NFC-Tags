@@ -42,7 +42,7 @@ describe('defaults', () => {
     const parsed = profileSchema.parse(profile());
     expect(parsed.day_start).toBe('04:00');
     expect(parsed.tags).toEqual([]);
-    expect(parsed.habits[0]?.dedupe_seconds).toBe(60);
+    expect(parsed.habits[0]?.dedupe_seconds).toBe(10);
     expect(parsed.habits[0]?.backfill_hours).toBe(36);
     expect(parsed.habits[0]?.active).toBe(true);
   });
