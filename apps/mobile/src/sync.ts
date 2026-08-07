@@ -92,6 +92,16 @@ export interface SyncOutcome {
   labelled?: number;
   /** Habit writes this run delivered. Absent when there were none to send. */
   habitsPushed?: number;
+  /** Entries this run put back after the device had stopped retrying them. */
+  resumed?: number;
+  /**
+   * Entries this device stopped retrying and has not managed to send.
+   *
+   * Surfaced rather than counted silently: these are real taps that the server
+   * has never heard, and the whole reason they used to be lost is that nothing
+   * said they existed.
+   */
+  stalled: number;
   /**
    * What the local copy of the engine's inputs took on this run. Absent when the
    * server could not be asked, which is not yet a failure — nothing on screen
@@ -136,6 +146,7 @@ export async function syncNow(): Promise<SyncOutcome> {
       rejected: 0,
       remaining: await storage.pendingCount(),
       messages: [],
+      stalled: 0,
       error: 'Not set up yet — enter the server address and a device token.',
     };
   }
@@ -155,6 +166,11 @@ export async function syncNow(): Promise<SyncOutcome> {
   // The alternative — only allowing habit edits while online — was rejected in
   // the design: it makes the phone stop being the writer exactly when the laptop
   // is asleep, which is this system's normal state.
+  // A sync is somebody or something saying "try now", which is exactly the
+  // reason to think a stalled entry's outage is over. Cheap when there are none,
+  // and the only thing that ever moves them.
+  const resumed = await traced('sync: resume stalled', () => queue.resume());
+
   const habits = await traced('sync: push habits', () => pushHabits(db, api));
   const result = await traced('sync: drain queue', () => queue.drain({ hold: habits.holding }));
   await traced('sync: prune queue', () => queue.prune(PRUNE_AFTER_MS));
@@ -185,6 +201,8 @@ export async function syncNow(): Promise<SyncOutcome> {
     remaining: result.remaining,
     messages: result.responses.map((response) => response.message),
     ...(habits.pushed === 0 ? {} : { habitsPushed: habits.pushed }),
+    ...(resumed === 0 ? {} : { resumed }),
+    stalled: await queue.stalledCount(),
     ...(labelled === null ? {} : { labelled }),
     ...(snapshot === undefined ? {} : { snapshot }),
     ...(await stallReason(storage, result.sent)),

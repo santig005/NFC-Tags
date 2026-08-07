@@ -7,7 +7,7 @@
  * the queue rather than through the network.
  */
 
-import { resolveLocalDate } from '@nfc-tags/core';
+import { resolveLocalDate, toInstant } from '@nfc-tags/core';
 import type { EventEntry, HabitDefinition, TagView, TodayResponse } from '@nfc-tags/schemas';
 import { readCache, writeCache } from './cache';
 import type { Cached } from './cache';
@@ -173,11 +173,15 @@ export async function loadTags(): Promise<Fetched<{ tags: TagView[] }>> {
  * The local log is now the real list. It is a superset of the server's: it holds
  * everything the server has, plus whatever is still queued.
  */
-export async function loadEntries(habitKey: string): Promise<Fetched<EventEntry[]>> {
+export async function loadEntries(
+  habitKey: string,
+  /** The day to list. Defaults to today. */
+  on?: string,
+): Promise<Fetched<EventEntry[]>> {
   try {
     const db = await database();
     const now = Date.now();
-    const entries = await traced('engine: list entries', () => listEntries(db, habitKey, now));
+    const entries = await traced('engine: list entries', () => listEntries(db, habitKey, now, on));
     if (entries !== null) return { value: entries, fetchedAt: now, stale: false };
   } catch (cause) {
     return { value: null, fetchedAt: null, stale: false, error: describe(cause) };
@@ -497,4 +501,70 @@ export async function loadMonth(month: string): Promise<Fetched<MonthView>> {
   } catch (cause) {
     return { value: null, fetchedAt: null, stale: false, error: describe(cause) };
   }
+}
+
+/**
+ * Adds an entry to a day that has closed.
+ *
+ * A separate function from `logManual` on purpose, and the separation is the
+ * whole safety argument. `logManual` cannot build a correction envelope and must
+ * never learn how: editing-a-past-day §1 rests on no automatic path being able
+ * to emit one, so the ability lives in exactly one function that only a screen
+ * calls.
+ *
+ * There is a second half to that argument which the design does not state, and
+ * it turned out to matter more. Since the server stopped vetoing what a device
+ * accepted, `manual` already waives the backfill horizon on its own — so an
+ * entry sent *without* the envelope is the permissive path, not the blocked one.
+ * Omitting it would quietly lose the audit mark and skip the `for_date`
+ * cross-check that exists to catch the two sides disagreeing about a timezone.
+ * So this function always builds one; it is not an option a caller can forget.
+ *
+ * The entry is dated to midday of the day being corrected. Nothing here knows
+ * what hour it happened, and pretending to would be inventing a fact — midday is
+ * visibly a placeholder and lands inside the day under every day-start setting.
+ */
+export async function logCorrection(
+  habitKey: string,
+  forDate: string,
+  value?: number,
+): Promise<LogOutcome> {
+  const db = await database();
+  const settings = await readSettings(db);
+  if (!settings) return { synced: false, error: NOT_SET_UP };
+
+  const profile = await readProfile(db);
+  if (!profile) return { synced: false, error: NOT_SYNCED };
+
+  const now = Date.now();
+  const occurredAt = toInstant(forDate, '12:00', profile.timezone);
+
+  // A day that has not happened cannot have been filled, and this is the one
+  // limit the envelope does not waive.
+  if (occurredAt > now) {
+    return { synced: false, error: 'That day has not happened yet.' };
+  }
+
+  const queue = buildQueue(buildApi(settings), new SqliteQueueStorage(db));
+  const result = await queue.tap({
+    habit_key: habitKey,
+    source: 'manual',
+    ...(value === undefined ? {} : { value }),
+    occurred_at: occurredAt,
+    correction: { for_date: forDate, entered_at: new Date(now).toISOString() },
+  });
+
+  if (result.status !== 'rejected') {
+    await recordLocalEvent(db, {
+      clientEventId: result.client_event_id,
+      habitKey,
+      source: 'manual',
+      occurredAt,
+      value: value ?? (await stepValueOf(db, habitKey, occurredAt)),
+    });
+  }
+
+  if (result.status === 'synced') return { synced: true, message: result.response.message };
+  if (result.status === 'rejected') return { synced: false, error: result.reason };
+  return { synced: false };
 }

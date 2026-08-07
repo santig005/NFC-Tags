@@ -15,9 +15,16 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { migrate } from './migrations';
-import { importSnapshot, readHabits, setLocalArchived, writeLocalHabit } from './snapshot';
+import {
+  importSnapshot,
+  readHabits,
+  recordLocalEvent,
+  setLocalArchived,
+  writeLocalHabit,
+} from './snapshot';
+import { listEntries } from './engine';
 import { readVersions } from './versions';
-import { SNAPSHOT } from './__fixtures__/serverDay';
+import { NOW, SNAPSHOT } from './__fixtures__/serverDay';
 import type { SqlDatabase, SqlValue } from './sql';
 import type { HabitDefinition } from '@nfc-tags/schemas';
 
@@ -142,5 +149,47 @@ describe('a habit written on the device', () => {
     expect(await pendingKeys(db)).toEqual(['hydration']);
     const habit = (await readHabits(db)).find((row) => row.key === 'hydration');
     expect(habit?.archivedAt).toBe(9_000);
+  });
+});
+
+/**
+ * Listing a day that is not today.
+ *
+ * The reason a past day had no way to add or remove an entry was never the
+ * plumbing — the correction envelope has ridden the queue since it landed. It
+ * was that the list only ever answered for today, so there was nothing to press.
+ */
+describe('a past day’s entries', () => {
+  let db: SqlDatabase;
+
+  beforeEach(async () => {
+    db = inMemory();
+    await migrate(db);
+    await importSnapshot(db, SNAPSHOT, 5_000);
+  });
+
+  it('answers for the day it is asked about, not for today', async () => {
+    const day = '2026-07-26';
+    await recordLocalEvent(db, {
+      clientEventId: 'past-1',
+      habitKey: 'hydration',
+      source: 'manual',
+      // Midday of that day in the profile's zone, which is what a correction
+      // dates itself to.
+      occurredAt: Date.parse('2026-07-26T17:00:00.000Z'),
+      value: 500,
+    });
+
+    const listed = await listEntries(db, 'hydration', NOW, day);
+    expect(listed?.map((entry) => entry.client_event_id)).toEqual(['past-1']);
+
+    // And today's list is unaffected, which is the half that would break first.
+    const todays = await listEntries(db, 'hydration', NOW);
+    expect(todays?.some((entry) => entry.client_event_id === 'past-1')).toBe(false);
+  });
+
+  it('still defaults to today when no day is given', async () => {
+    const listed = await listEntries(db, 'hydration', NOW);
+    expect(listed).not.toBeNull();
   });
 });

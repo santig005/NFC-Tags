@@ -17,10 +17,25 @@ import type { EventEntry, TodayHabit } from '@nfc-tags/schemas';
 import { DayStrip } from '../components/DayStrip';
 import { clockOf, dayAxis, stripSaysSomething } from '../day';
 import type { Axis } from '../day';
-import { loadEntries, loadToday, logManual, undoEntry } from '../dashboard';
+import { loadDay, loadEntries, loadToday, logCorrection, logManual, undoEntry } from '../dashboard';
 import { colour, space, tabular } from '../theme';
 
-export function HabitScreen({ habitKey, onBack }: { habitKey: string; onBack: () => void }) {
+export function HabitScreen({
+  habitKey,
+  onBack,
+  localDate,
+}: {
+  habitKey: string;
+  onBack: () => void;
+  /**
+   * The day being edited. Absent means today.
+   *
+   * This screen used to answer only for today, which made it the reason a past
+   * day had no way to add or remove an entry: the plumbing for a correction has
+   * existed since the envelope landed, and there was simply no list to press.
+   */
+  localDate?: string;
+}) {
   const [entry, setEntry] = useState<TodayHabit | null>(null);
   // Taken from the whole day rather than from this habit, so the same window
   // sits in the same place here as it did on the card that led here.
@@ -34,7 +49,10 @@ export function HabitScreen({ habitKey, onBack }: { habitKey: string; onBack: ()
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [today, day] = await Promise.all([loadToday(), loadEntries(habitKey)]);
+      const [today, day] = await Promise.all([
+        localDate === undefined ? loadToday() : loadDay(localDate),
+        loadEntries(habitKey, localDate),
+      ]);
       setEntry(today.value?.habits.find((row) => row.habit.key === habitKey) ?? null);
       setAxis(dayAxis(today.value, Date.now()));
       setEntries(day.value ?? []);
@@ -42,7 +60,7 @@ export function HabitScreen({ habitKey, onBack }: { habitKey: string; onBack: ()
     } finally {
       setLoading(false);
     }
-  }, [habitKey]);
+  }, [habitKey, localDate]);
 
   useEffect(() => {
     void refresh();
@@ -95,7 +113,11 @@ export function HabitScreen({ habitKey, onBack }: { habitKey: string; onBack: ()
         <Pressable
           style={[styles.primary, busy ? styles.busy : null]}
           disabled={busy}
-          onPress={() => void act(() => logManual(habitKey))}
+          onPress={() =>
+            void act(() =>
+              localDate === undefined ? logManual(habitKey) : logCorrection(habitKey, localDate),
+            )
+          }
         >
           <Text style={styles.primaryText}>{busy ? '…' : 'Log one'}</Text>
         </Pressable>
@@ -114,7 +136,13 @@ export function HabitScreen({ habitKey, onBack }: { habitKey: string; onBack: ()
           disabled={!customValid || busy}
           onPress={() =>
             void act(async () => {
-              const outcome = await logManual(habitKey, custom);
+              // The same gesture, a different record. On a past day it always
+              // carries the envelope — that is not a caller's choice, because
+              // omitting it is the permissive path and would lose the mark.
+              const outcome =
+                localDate === undefined
+                  ? await logManual(habitKey, custom)
+                  : await logCorrection(habitKey, localDate, custom);
               setAmount('');
               return outcome;
             })

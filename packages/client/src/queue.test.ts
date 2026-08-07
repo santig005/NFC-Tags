@@ -163,7 +163,7 @@ describe('retrying', () => {
     expect(new Set(keys).size).toBe(1);
   });
 
-  it('gives up eventually rather than draining the battery', async () => {
+  it('stops retrying eventually rather than draining the battery', async () => {
     const h = harness({ offline: true });
     const queue = new EventQueue({
       api: new ApiClient({
@@ -182,10 +182,40 @@ describe('retrying', () => {
     await queue.drain();
     await queue.drain();
 
+    // `stalled`, not `rejected`. The distinction is the whole point: the server
+    // never refused this, it was never reachable — so the tap is still true and
+    // has to stay resumable. Writing `rejected` here is what lost five real taps
+    // on the first device this ran on: they counted locally, the drain never
+    // looked at them again, and nothing said so.
     const entry = (await h.storage.all())[0];
-    expect(entry?.status).toBe('rejected');
+    expect(entry?.status).toBe('stalled');
     // Kept on the device, marked, rather than silently dropped.
-    expect(entry?.last_error).toContain('gave up');
+    expect(entry?.last_error).toContain('stopped retrying');
+  });
+
+  it('puts a stalled entry back when there is reason to think the outage ended', async () => {
+    const h = harness({ offline: true });
+    const queue = new EventQueue({
+      api: new ApiClient({ baseUrl: 'https://example.test', token: 't', fetch: h.server.fetch }),
+      storage: h.storage,
+      now: h.at,
+      newId: () => 'evt-fixed',
+      backoff: { baseMs: 0 },
+      maxAttempts: 3,
+    });
+
+    await queue.tap({ tag_id: 'tag-a' });
+    await queue.drain();
+    await queue.drain();
+    expect(await queue.stalledCount()).toBe(1);
+
+    // The laptop woke up.
+    h.server.offline = false;
+    expect(await queue.resume()).toBe(1);
+
+    const drained = await queue.drain();
+    expect(drained.sent).toBe(1);
+    expect(await queue.stalledCount()).toBe(0);
   });
 });
 
@@ -199,6 +229,9 @@ describe('what must not be retried', () => {
     const result = await h.queue.tap({ tag_id: 'tag-a' });
     expect(result.status).toBe('rejected');
 
+    // `rejected` here and nowhere else: the server answered, and answered no.
+    // Sending it again unchanged cannot produce a different reply, which is what
+    // separates this from an entry the server was simply never reachable for.
     const entry = (await h.storage.all())[0];
     expect(entry?.status).toBe('rejected');
 

@@ -19,8 +19,16 @@ import type { Correction } from '@nfc-tags/schemas';
  * `cancelled` is a tap taken back before it ever left the device. It is not a
  * failure and never becomes one: nothing is sent, so the server never learns
  * about an entry that the user decided did not happen.
+ *
+ * `stalled` and `rejected` are both "not being retried", and conflating them
+ * lost real taps. `rejected` is the server having refused it — sending it again
+ * unchanged cannot produce a different answer. `stalled` is *this device*
+ * having stopped trying after enough failures that kept the battery awake for
+ * nothing. The second is a transport verdict, not a verdict on the entry: the
+ * tap is still true, the server has simply never been reachable long enough to
+ * hear it, and it must be resumable rather than buried.
  */
-export type QueuedStatus = 'pending' | 'sent' | 'rejected' | 'cancelled';
+export type QueuedStatus = 'pending' | 'sent' | 'rejected' | 'cancelled' | 'stalled';
 
 /**
  * What a queue entry asks the server to do.

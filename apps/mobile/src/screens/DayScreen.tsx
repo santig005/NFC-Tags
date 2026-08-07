@@ -25,7 +25,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'r
 import type { TodayResponse } from '@nfc-tags/schemas';
 import { loadBackfillPolicies, loadDay } from '../dashboard';
 import type { Fetched } from '../dashboard';
-import { editabilityOf } from '../day';
+import { editabilityOf, noticeShape } from '../day';
 import type { BackfillPolicy, DayEditability } from '../day';
 import { colour, space, tabular } from '../theme';
 
@@ -33,11 +33,14 @@ export function DayScreen({
   localDate,
   onBack,
   onEditGoal,
+  onOpenEntries,
 }: {
   localDate: string;
   onBack: () => void;
   /** Opens the habit form with this day as the effective date. */
   onEditGoal: (habitKey: string, effectiveFrom: string) => void;
+  /** Opens this habit's entries *for this day*, where they can be corrected. */
+  onOpenEntries: (habitKey: string) => void;
 }) {
   const [state, setState] = useState<Fetched<TodayResponse>>({
     value: null,
@@ -82,7 +85,7 @@ export function DayScreen({
       editabilityOf(policies[habit.habit.key] ?? {}, localDate, zone, now),
     ]),
   );
-  const present = new Set(Object.values(modes));
+  const notice = noticeShape(Object.values(modes));
 
   return (
     <ScrollView
@@ -103,7 +106,11 @@ export function DayScreen({
       {state.error ? <Text style={styles.warning}>{state.error}</Text> : null}
 
       {applicable.map((habit) => (
-        <View key={habit.habit.key} style={styles.card}>
+        <Pressable
+          key={habit.habit.key}
+          style={styles.card}
+          onPress={() => onOpenEntries(habit.habit.key)}
+        >
           <Text style={styles.cardTitle}>
             {habit.habit.icon ? `${habit.habit.icon}  ` : ''}
             {habit.habit.name}
@@ -117,12 +124,14 @@ export function DayScreen({
               />
             ))}
           </View>
-          {/* Decided per card, because the horizon is a property of the habit
-              and is editable up to fourteen days — so a single answer for the
-              whole screen would be wrong for every habit but the first. Said as
-              a label rather than a sentence: eight cards carrying the same
-              paragraph is a screen nobody reads. The sentence is below, once. */}
-          <Text style={styles.note}>{label(modes[habit.habit.key] ?? 'open')}</Text>
+          {/* Only when the cards disagree. The decision is per habit — the
+              horizon is a property of the habit and is editable up to fourteen
+              days — but every habit shares the same 36 hours until somebody
+              changes one, and eight cards carrying the identical sentence is a
+              screen nobody reads. When they agree it is said once, below. */}
+          {notice.perCard ? (
+            <Text style={styles.note}>{label(modes[habit.habit.key] ?? 'open')}</Text>
+          ) : null}
 
           {/* §4: editing a past day's goal is the composition of the other two
               pieces and needs no machinery of its own — the same form, with the
@@ -134,16 +143,16 @@ export function DayScreen({
               Change what {habit.habit.name} asked for, from this day onward
             </Text>
           </Pressable>
-        </View>
+        </Pressable>
       ))}
 
       {applicable.length > 0 ? (
         <Text style={styles.footnote}>
-          {present.has('correction')
-            ? 'Late entries stop counting as ordinary ones once a habit’s backfill window closes, so anything added to this day would be recorded as a correction — dated to this day, and marked as entered by hand, permanently. '
+          {notice.shared === null ? '' : `${label(notice.shared)} `}
+          {notice.shared === 'correction' || (notice.perCard && Object.values(modes).includes('correction'))
+            ? 'Anything added is dated to this day and marked as entered by hand, permanently. '
             : ''}
-          Adding and removing entries on a past day is not on this screen yet — the entry list
-          still only answers for today.
+          Tap a habit to add or remove entries on this day.
         </Text>
       ) : null}
     </ScrollView>

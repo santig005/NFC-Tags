@@ -456,6 +456,37 @@ export class EventQueue {
     return this.storage.pendingCount();
   }
 
+  /**
+   * Puts stalled entries back in the queue.
+   *
+   * The counterpart to giving up, and the reason giving up is now safe. Nothing
+   * about a stalled entry is wrong — the server was simply never reachable long
+   * enough to hear it — so the answer is to try again when there is reason to
+   * think that changed: a sync the user asked for, a network that came back.
+   *
+   * Attempts reset, because the backoff they accumulated was measuring an
+   * outage that is over.
+   */
+  async resume(): Promise<number> {
+    const at = this.now();
+    const stalled = (await this.storage.all()).filter((entry) => entry.status === 'stalled');
+
+    for (const entry of stalled) {
+      await this.storage.update(entry.client_event_id, {
+        status: 'pending',
+        attempts: 0,
+        next_attempt_at: at,
+      });
+    }
+
+    return stalled.length;
+  }
+
+  /** Entries this device stopped retrying. Not refusals — see `resume`. */
+  async stalledCount(): Promise<number> {
+    return (await this.storage.all()).filter((entry) => entry.status === 'stalled').length;
+  }
+
   /** Drops entries already safely sent. Rejected ones stay, for diagnosis. */
   prune(olderThanMs: number): Promise<number> {
     return this.storage.prune(this.now() - olderThanMs);
@@ -473,13 +504,21 @@ export class EventQueue {
       return;
     }
 
-    // Giving up eventually is not the same as losing the tap: the entry stays
-    // on the device, marked, rather than being retried until the battery dies.
+    // Giving up on *retrying* is not giving up on the tap, and this used to
+    // write `rejected` for both — which is how five real taps were lost on the
+    // device this was first measured on. They sat in the local log, counted on
+    // screen, and were unreachable to every future drain, because `rejected`
+    // means the server refused it and the drain rightly never looks at those
+    // again. The transport failing is not a verdict on the entry.
+    //
+    // `stalled` is the same "stop burning battery" behaviour with the meaning
+    // kept separate: not retried on its own, resumable on demand, and countable
+    // so a screen can say so instead of the entry vanishing quietly.
     if (attempts >= this.maxAttempts) {
       await this.storage.update(entry.client_event_id, {
-        status: 'rejected',
+        status: 'stalled',
         attempts,
-        last_error: `gave up after ${attempts} attempts: ${error.message}`,
+        last_error: `stopped retrying after ${attempts} attempts: ${error.message}`,
       });
       return;
     }

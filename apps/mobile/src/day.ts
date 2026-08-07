@@ -325,6 +325,28 @@ export function editabilityOf(
   return now - endOfDay > horizon ? 'correction' : 'open';
 }
 
+/**
+ * Whether the day's editability has to be said per card, or once.
+ *
+ * Per-card was the honest answer and the wrong shape. The horizon is a property
+ * of the habit, so the *decision* has to be per card — but every habit shares
+ * the same 36 hours until somebody changes one, which makes the common case
+ * eight cards carrying the identical sentence. That is a screen nobody reads,
+ * and a screen nobody reads is one that cannot warn anybody.
+ *
+ * So: one line when they agree, per card only when they do not. The rule lives
+ * here because "which of these to say" is a decision, and the component it used
+ * to live in cannot be tested.
+ */
+export function noticeShape(modes: readonly DayEditability[]): {
+  perCard: boolean;
+  shared: DayEditability | null;
+} {
+  const distinct = [...new Set(modes)];
+  if (distinct.length === 1) return { perCard: false, shared: distinct[0] ?? null };
+  return { perCard: true, shared: null };
+}
+
 function deviceTimeZone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';

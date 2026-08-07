@@ -208,6 +208,23 @@ const MIGRATIONS: string[] = [
   // than a history of edits to replay: pushing it twice is pushing the same
   // thing, and the last write is the one that matters.
   `ALTER TABLE ${HABITS_TABLE} ADD COLUMN pending_push INTEGER NOT NULL DEFAULT 0;`,
+
+  // Taps this device stopped retrying, filed as if the server had refused them.
+  //
+  // `rejected` used to mean two things: the server answered no, and this phone
+  // gave up after twelve attempts. Only the first is permanent. The second is a
+  // transport verdict — the laptop was asleep — and burying it under the same
+  // status made the entries unreachable to every future drain while they went on
+  // counting in the local log. On the device this was first measured, five real
+  // taps had been sitting there for two days: three glasses of water, one more,
+  // and a wind-down.
+  //
+  // Recoverable because the set is identifiable: the give-up path was the only
+  // writer of that message. Anything the server actually refused carries its own
+  // reason and is left exactly where it is.
+  `UPDATE ${QUEUE_TABLE}
+      SET status = 'stalled'
+    WHERE status = 'rejected' AND last_error LIKE 'gave up after%';`,
 ];
 
 /**

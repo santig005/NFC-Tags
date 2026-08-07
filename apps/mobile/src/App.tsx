@@ -32,7 +32,8 @@ type Tab = 'today' | 'history' | 'stickers' | 'settings';
 
 /** A screen pushed over the tabs. `null` means the tab itself is showing. */
 type Stacked =
-  | { screen: 'habit'; habitKey: string }
+  /** `localDate` absent means today. Present opens that day's entries. */
+  | { screen: 'habit'; habitKey: string; localDate?: string }
   | { screen: 'diagnostics' }
   | { screen: 'day'; localDate: string }
   /** Null `habitKey` means creating rather than editing. */
@@ -129,10 +130,17 @@ export function App() {
     if (stacked?.screen === 'habit') {
       return (
         <HabitScreen
-          key={`habit-${stacked.habitKey}-${generation}`}
+          key={`habit-${stacked.habitKey}-${stacked.localDate ?? 'today'}-${generation}`}
           habitKey={stacked.habitKey}
+          {...(stacked.localDate === undefined ? {} : { localDate: stacked.localDate })}
           onBack={() => {
-            setStacked(null);
+            // Back to the day it was opened from, not out to the tabs — losing
+            // the day you were correcting is the one thing this must not do.
+            setStacked(
+              stacked.localDate === undefined
+                ? null
+                : { screen: 'day', localDate: stacked.localDate },
+            );
             refresh();
           }}
         />
@@ -180,6 +188,9 @@ export function App() {
           }}
           onEditGoal={(habitKey, effectiveFrom) =>
             setStacked({ screen: 'habitForm', habitKey, effectiveFrom, from: 'day' })
+          }
+          onOpenEntries={(habitKey) =>
+            setStacked({ screen: 'habit', habitKey, localDate: stacked.localDate })
           }
         />
       );

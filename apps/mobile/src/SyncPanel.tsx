@@ -46,6 +46,7 @@ export function SyncPanel({ onChanged }: { onChanged?: () => void }) {
         rejected: 0,
         remaining: pending,
         messages: [],
+        stalled: 0,
         error: cause instanceof Error ? cause.message : String(cause),
       });
     } finally {
@@ -214,6 +215,20 @@ function Outcome({ outcome }: { outcome: SyncOutcome }) {
       ) : null}
 
       {outcome.error ? <Text style={styles.warning}>{outcome.error}</Text> : null}
+
+      {outcome.stalled > 0 ? (
+        <Text style={styles.warning}>
+          {outcome.stalled} {outcome.stalled === 1 ? 'entry the server has' : 'entries the server has'}{' '}
+          never heard. This phone stopped retrying them; the next sync tries again.
+        </Text>
+      ) : null}
+
+      {outcome.resumed ? (
+        <Text style={styles.hint}>
+          {outcome.resumed} put back into the queue after this phone had given up on{' '}
+          {outcome.resumed === 1 ? 'it' : 'them'}.
+        </Text>
+      ) : null}
 
       {outcome.stalledBecause ? (
         <Text style={styles.warning}>Not moving: {outcome.stalledBecause}</Text>

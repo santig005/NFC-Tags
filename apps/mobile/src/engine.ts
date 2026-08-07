@@ -240,6 +240,8 @@ export async function listEntries(
   db: SqlDatabase,
   habitKey: string,
   now: number,
+  /** The day to list. Defaults to the one happening now. */
+  on?: LocalDate,
 ): Promise<EventEntry[] | null> {
   const profile = await readProfile(db);
   if (profile === null) return null;
@@ -247,7 +249,7 @@ export async function listEntries(
   const stored = (await readHabits(db)).find((habit) => habit.key === habitKey);
   if (!stored) return [];
 
-  const localDate = resolveLocalDate(now, profile.timezone, profile.dayStart);
+  const localDate = on ?? resolveLocalDate(now, profile.timezone, profile.dayStart);
   const from = toInstant(localDate, profile.dayStart, profile.timezone);
   const to = toInstant(addDays(localDate, 1), profile.dayStart, profile.timezone);
 

@@ -5,6 +5,7 @@ import {
   editabilityOf,
   freshnessOf,
   noticeFor,
+  noticeShape,
   stateOf,
   stripSaysSomething,
   summariseDay,
@@ -401,5 +402,33 @@ describe('editabilityOf', () => {
     expect(editabilityOf({}, '2026-07-26', madrid, now)).toBe(
       editabilityOf({ backfill_hours: 36 }, '2026-07-26', madrid, now),
     );
+  });
+});
+
+/**
+ * How many times the day says the same thing.
+ *
+ * Seen on a real screen rather than reasoned about: seven cards each carrying
+ * "past its backfill window" is a wall nobody reads, and a wall nobody reads
+ * cannot warn anybody. The decision is still per habit — the horizon is a
+ * property of the habit — but saying it is not.
+ */
+describe('noticeShape', () => {
+  it('says it once when every habit agrees', () => {
+    expect(noticeShape(['correction', 'correction', 'correction'])).toEqual({
+      perCard: false,
+      shared: 'correction',
+    });
+  });
+
+  it('falls back to per card the moment one differs', () => {
+    // Which is the case the per-card decision exists for: `backfill_hours` is
+    // editable up to fourteen days, so two habits can genuinely disagree about
+    // the same day.
+    expect(noticeShape(['open', 'correction'])).toEqual({ perCard: true, shared: null });
+  });
+
+  it('has nothing to say about a day with no habits on it', () => {
+    expect(noticeShape([])).toEqual({ perCard: true, shared: null });
   });
 });
