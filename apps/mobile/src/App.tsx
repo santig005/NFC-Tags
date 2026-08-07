@@ -36,7 +36,7 @@ type Stacked =
   | { screen: 'diagnostics' }
   | { screen: 'day'; localDate: string }
   /** Null `habitKey` means creating rather than editing. */
-  | { screen: 'habitForm'; habitKey: string | null }
+  | { screen: 'habitForm'; habitKey: string | null; effectiveFrom?: string; from?: 'habits' | 'day' }
   | { screen: 'habits' }
   | null;
 
@@ -147,8 +147,8 @@ export function App() {
       return (
         <HabitsScreen
           key={`habits-${generation}`}
-          onOpen={(habitKey) => setStacked({ screen: 'habitForm', habitKey })}
-          onCreate={() => setStacked({ screen: 'habitForm', habitKey: null })}
+          onOpen={(habitKey) => setStacked({ screen: 'habitForm', habitKey, from: 'habits' })}
+          onCreate={() => setStacked({ screen: 'habitForm', habitKey: null, from: 'habits' })}
         />
       );
     }
@@ -158,9 +158,11 @@ export function App() {
         <HabitFormScreen
           key={`habit-form-${stacked.habitKey ?? 'new'}-${generation}`}
           habitKey={stacked.habitKey}
-          today={localToday()}
+          today={stacked.effectiveFrom ?? localToday()}
           onBack={() => {
-            setStacked({ screen: 'habits' });
+            // Back to where it was opened from. Editing a goal from a past day
+            // and landing in Settings would lose the day you were looking at.
+            setStacked(stacked.from === 'day' ? null : { screen: 'habits' });
             refresh();
           }}
         />
@@ -176,6 +178,9 @@ export function App() {
             setStacked(null);
             refresh();
           }}
+          onEditGoal={(habitKey, effectiveFrom) =>
+            setStacked({ screen: 'habitForm', habitKey, effectiveFrom, from: 'day' })
+          }
         />
       );
     }

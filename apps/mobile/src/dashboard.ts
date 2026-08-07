@@ -17,6 +17,7 @@ import { buildApi, buildQueue, database } from './sync';
 import { computeDay, computeHistory, computeToday, listEntries } from './engine';
 import type { DayRollup } from './engine';
 import type { BackfillPolicy } from './day';
+import { rangeFor } from './month';
 import { traced } from './trace';
 import {
   readHabits,
@@ -442,5 +443,58 @@ export async function setArchived(habitKey: string, archived: boolean): Promise<
     return { synced: false };
   } catch (cause) {
     return { synced: false, error: describe(cause) };
+  }
+}
+
+/** A month of rollups, plus how far the grid may be walked from here. */
+export interface MonthView {
+  days: DayRollup[];
+  today: string;
+  /** Local dates the habits came into existence on, for the grid's bounds. */
+  createdOn: string[];
+}
+
+/**
+ * One month, rolled up per day.
+ *
+ * The month replaces the fourteen-day list only because a window row is now a
+ * cache of a pure function of (log, versions): materialising a day on read used
+ * to mint a plan that was never the plan, so a grid would have manufactured a
+ * month of them. With a version behind every date that is no longer true, which
+ * is what goals-that-evolve §0 means by the three features being one change.
+ */
+export async function loadMonth(month: string): Promise<Fetched<MonthView>> {
+  try {
+    const db = await database();
+    const now = Date.now();
+    const today = await computeToday(db, now);
+    if (today === null) {
+      return { value: null, fetchedAt: null, stale: false, error: NOT_SYNCED };
+    }
+
+    const profile = await readProfile(db);
+    const habits = await readHabits(db);
+    const range = rangeFor(month, today.local_date);
+
+    // A month entirely ahead of today has nothing to roll up, and asking for it
+    // would run the range backwards.
+    const days =
+      range.from > range.to ? [] : await computeHistory(db, range.from, range.to, now);
+
+    return {
+      value: {
+        days,
+        today: today.local_date,
+        createdOn: habits.map((habit) =>
+          profile
+            ? resolveLocalDate(habit.createdAt, profile.timezone, profile.dayStart)
+            : today.local_date,
+        ),
+      },
+      fetchedAt: now,
+      stale: false,
+    };
+  } catch (cause) {
+    return { value: null, fetchedAt: null, stale: false, error: describe(cause) };
   }
 }

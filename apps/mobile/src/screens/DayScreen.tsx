@@ -13,10 +13,11 @@
  * envelope and is marked as entered by hand, permanently. That is a difference
  * worth stating before anything is pressed, which is what the footnotes do.
  *
- * The controls themselves are not here yet — the entry list this screen would
- * open still only answers for today. So the screen says which mode a change
- * would take and that the surface is still missing, rather than offering a
- * button that fails after the fact.
+ * The entry controls are still missing — the list this screen would open only
+ * answers for today — so the screen says which mode a change would take rather
+ * than offering a button that fails after the fact. What *is* here is the goal:
+ * editing what a habit asked for from this day onward, which needed no
+ * machinery of its own once versions existed (goals-that-evolve §4).
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -28,7 +29,16 @@ import { editabilityOf } from '../day';
 import type { BackfillPolicy, DayEditability } from '../day';
 import { colour, space, tabular } from '../theme';
 
-export function DayScreen({ localDate, onBack }: { localDate: string; onBack: () => void }) {
+export function DayScreen({
+  localDate,
+  onBack,
+  onEditGoal,
+}: {
+  localDate: string;
+  onBack: () => void;
+  /** Opens the habit form with this day as the effective date. */
+  onEditGoal: (habitKey: string, effectiveFrom: string) => void;
+}) {
   const [state, setState] = useState<Fetched<TodayResponse>>({
     value: null,
     fetchedAt: null,
@@ -113,6 +123,17 @@ export function DayScreen({ localDate, onBack }: { localDate: string; onBack: ()
               a label rather than a sentence: eight cards carrying the same
               paragraph is a screen nobody reads. The sentence is below, once. */}
           <Text style={styles.note}>{label(modes[habit.habit.key] ?? 'open')}</Text>
+
+          {/* §4: editing a past day's goal is the composition of the other two
+              pieces and needs no machinery of its own — the same form, with the
+              effective date defaulting to this day rather than to today. The
+              button names the habit and the day so it reads as the assertion it
+              is, rather than as "edit". */}
+          <Pressable style={styles.goal} onPress={() => onEditGoal(habit.habit.key, localDate)}>
+            <Text style={styles.goalText}>
+              Change what {habit.habit.name} asked for, from this day onward
+            </Text>
+          </Pressable>
         </View>
       ))}
 
@@ -178,5 +199,7 @@ const styles = StyleSheet.create({
   pips: { flexDirection: 'row', gap: 4, marginTop: 2 },
   pip: { width: 18, height: 6, borderRadius: 3 },
   note: { color: colour.dim, fontSize: 11, lineHeight: 16, marginTop: 2 },
+  goal: { paddingTop: space.xs },
+  goalText: { color: colour.accent, fontSize: 12 },
   footnote: { color: colour.dim, fontSize: 11, lineHeight: 16, marginTop: space.sm },
 });

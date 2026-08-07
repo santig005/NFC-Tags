@@ -572,3 +572,90 @@ describe('a version landing on a day the cache already holds', () => {
     expect(await askedFor('2026-08-01')).toBe(2500);
   });
 });
+
+/**
+ * A weekly quota across the days of its period.
+ *
+ * goals-that-evolve decision 9. A gym target of three a week filed under one
+ * Monday and blank for the other six reads as a habit that failed six days a
+ * week, which is the opposite of what happened. The period's state belongs to
+ * the whole period.
+ */
+describe('a quota habit on the days of its period', () => {
+  let db: SqlDatabase;
+
+  const gym = {
+    ...SNAPSHOT,
+    habits: [
+      {
+        id: 'gym-id',
+        archived_at: null,
+        created_at: '2026-07-01T05:00:00.000Z',
+        definition: {
+          key: 'gym',
+          name: 'Gym',
+          type: 'quota' as const,
+          unit: 'sessions',
+          target_value: null,
+          step_value: 1,
+          schedule: { kind: 'quota' as const, period: 'week' as const, target_count: 3 },
+          dedupe_seconds: 60,
+          backfill_hours: 36,
+          active: true,
+        },
+      },
+    ],
+    events: [],
+  };
+
+  beforeEach(async () => {
+    db = inMemory();
+    await migrate(db);
+    await importSnapshot(db, gym, NOW);
+  });
+
+  it('applies on every day of the week, not only on the window date', () => {
+    // Nothing to assert about rendering here — what the grid needs is for the
+    // engine to report the habit as applicable across the period, so a day in
+    // the middle of the week is not "nothing was asked of you".
+    return Promise.all(
+      // 2026-07-27 is a Monday; the rest of that week follows.
+      ['2026-07-27', '2026-07-29', '2026-08-01', '2026-08-02'].map(async (date) => {
+        const day = await computeDay(db, date, NOW);
+        expect(byKey(day!, 'gym')?.windows.length, date).toBeGreaterThan(0);
+      }),
+    );
+  });
+
+  it('reports the same period state on each of those days', async () => {
+    // One period, one verdict. A day in the middle showing a different progress
+    // than its Monday would mean the grid could draw the same week two ways.
+    const monday = await computeDay(db, '2026-07-27', NOW);
+    const thursday = await computeDay(db, '2026-07-30', NOW);
+
+    expect(byKey(thursday!, 'gym')?.progress).toEqual(byKey(monday!, 'gym')?.progress);
+    expect(byKey(thursday!, 'gym')?.windows).toEqual(byKey(monday!, 'gym')?.windows);
+  });
+
+  it('still paces its sentence from the day being asked about', () => {
+    // The one thing that legitimately differs across the band, and it should:
+    // "4 days left" is true on Thursday and "7 days left" is not. The state is
+    // the period's; the urgency is the day's.
+    return Promise.all(
+      [
+        ['2026-07-27', '7 days left'],
+        ['2026-07-30', '4 days left'],
+      ].map(async ([date, expected]) => {
+        const day = await computeDay(db, date!, NOW);
+        expect(byKey(day!, 'gym')?.message, date).toContain(expected!);
+      }),
+    );
+  });
+
+  it('rolls the whole week up as applicable rather than as six blanks', async () => {
+    const history = await computeHistory(db, '2026-07-27', '2026-08-02', NOW);
+
+    expect(history).toHaveLength(7);
+    expect(history.every((row) => row.applicable === 1)).toBe(true);
+  });
+});
