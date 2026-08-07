@@ -13,9 +13,11 @@ import { colour, space } from '../theme';
 
 export function SettingsScreen({
   onOpenDiagnostics,
+  onOpenHabits,
   onChanged,
 }: {
   onOpenDiagnostics: () => void;
+  onOpenHabits: () => void;
   onChanged?: () => void;
 }) {
   return (
@@ -23,6 +25,19 @@ export function SettingsScreen({
       <Text style={styles.title}>Settings</Text>
 
       <SyncPanel onChanged={onChanged} />
+
+      <Text style={styles.sectionTitle}>Habits</Text>
+      <Pressable style={styles.rowCard} onPress={onOpenHabits}>
+        <View style={styles.row}>
+          <Text style={styles.rowLabel}>Habits and goals</Text>
+          <View style={styles.spacer} />
+          <Text style={styles.chevron}>›</Text>
+        </View>
+        <Text style={styles.rowHint}>
+          Add one, change what it asks for, or archive it. Changes are saved here first and reach
+          the server on the next sync.
+        </Text>
+      </Pressable>
 
       <Text style={styles.sectionTitle}>Diagnostics</Text>
       <Pressable style={styles.rowCard} onPress={onOpenDiagnostics}>

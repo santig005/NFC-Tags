@@ -8,7 +8,7 @@
  */
 
 import { resolveLocalDate } from '@nfc-tags/core';
-import type { EventEntry, TagView, TodayResponse } from '@nfc-tags/schemas';
+import type { EventEntry, HabitDefinition, TagView, TodayResponse } from '@nfc-tags/schemas';
 import { readCache, writeCache } from './cache';
 import type { Cached } from './cache';
 import { readSettings } from './settings';
@@ -18,7 +18,15 @@ import { computeDay, computeHistory, computeToday, listEntries } from './engine'
 import type { DayRollup } from './engine';
 import type { BackfillPolicy } from './day';
 import { traced } from './trace';
-import { readHabits, readProfile, recordLocalEvent, voidLocalEvent } from './snapshot';
+import {
+  readHabits,
+  readProfile,
+  recordLocalEvent,
+  setLocalArchived,
+  voidLocalEvent,
+  writeLocalHabit,
+} from './snapshot';
+import type { StoredHabit } from './snapshot';
 import { versionOn } from './versions';
 import { SqliteQueueStorage } from './queueStorage';
 import type { SqlDatabase } from './sql';
@@ -376,4 +384,63 @@ async function queuedAt(db: SqlDatabase, clientEventId: string): Promise<number 
 function describe(cause: unknown): string {
   const described = cause instanceof Error ? cause.message : String(cause);
   return described.trim() === '' ? `Unexpected ${typeof cause} with no message` : described;
+}
+
+/** Every habit this device holds, archived ones included, for a settings list. */
+export async function loadHabits(): Promise<Fetched<StoredHabit[]>> {
+  try {
+    const habits = await readHabits(await database());
+    return { value: habits, fetchedAt: Date.now(), stale: false };
+  } catch (cause) {
+    return { value: null, fetchedAt: null, stale: false, error: describe(cause) };
+  }
+}
+
+/**
+ * Saves a habit, here first and to the server afterwards.
+ *
+ * The phone is the writer, so the local write is the one that has to succeed;
+ * replication is the sweep's job on the next sync. Nothing here waits for a
+ * network, which is what makes editing a habit work with the laptop asleep —
+ * the case the whole inversion exists for.
+ *
+ * `effectiveFrom` is the date the new plan starts owning. Today for the ordinary
+ * edit; a past date is an assertion about the past and the caller has to choose
+ * it deliberately.
+ */
+export async function saveHabit(
+  definition: HabitDefinition,
+  effectiveFrom: string,
+): Promise<LogOutcome> {
+  try {
+    const db = await database();
+    const now = Date.now();
+    const existing = (await readHabits(db)).find((habit) => habit.key === definition.key);
+
+    await writeLocalHabit(
+      db,
+      {
+        id: existing?.id ?? `local-${definition.key}-${now.toString(36)}`,
+        key: definition.key,
+        definition,
+        createdAt: existing?.createdAt ?? now,
+      },
+      effectiveFrom,
+      now,
+    );
+
+    return { synced: false };
+  } catch (cause) {
+    return { synced: false, error: describe(cause) };
+  }
+}
+
+/** Archives or brings back. Never a delete: its history is days that happened. */
+export async function setArchived(habitKey: string, archived: boolean): Promise<LogOutcome> {
+  try {
+    await setLocalArchived(await database(), habitKey, archived ? Date.now() : null);
+    return { synced: false };
+  } catch (cause) {
+    return { synced: false, error: describe(cause) };
+  }
 }

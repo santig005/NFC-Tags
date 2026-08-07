@@ -22,6 +22,8 @@ import { StickersScreen } from './screens/StickersScreen';
 import { HistoryScreen } from './screens/HistoryScreen';
 import { DayScreen } from './screens/DayScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
+import { HabitsScreen } from './screens/HabitsScreen';
+import { HabitFormScreen } from './screens/HabitFormScreen';
 import { DiagnosticsScreen } from './screens/DiagnosticsScreen';
 import { syncNow } from './sync';
 import { colour } from './theme';
@@ -33,6 +35,9 @@ type Stacked =
   | { screen: 'habit'; habitKey: string }
   | { screen: 'diagnostics' }
   | { screen: 'day'; localDate: string }
+  /** Null `habitKey` means creating rather than editing. */
+  | { screen: 'habitForm'; habitKey: string | null }
+  | { screen: 'habits' }
   | null;
 
 const TABS: { key: Tab; label: string; glyph: string }[] = [
@@ -138,6 +143,30 @@ export function App() {
       return <DiagnosticsScreen onBack={() => setStacked(null)} />;
     }
 
+    if (stacked?.screen === 'habits') {
+      return (
+        <HabitsScreen
+          key={`habits-${generation}`}
+          onOpen={(habitKey) => setStacked({ screen: 'habitForm', habitKey })}
+          onCreate={() => setStacked({ screen: 'habitForm', habitKey: null })}
+        />
+      );
+    }
+
+    if (stacked?.screen === 'habitForm') {
+      return (
+        <HabitFormScreen
+          key={`habit-form-${stacked.habitKey ?? 'new'}-${generation}`}
+          habitKey={stacked.habitKey}
+          today={localToday()}
+          onBack={() => {
+            setStacked({ screen: 'habits' });
+            refresh();
+          }}
+        />
+      );
+    }
+
     if (stacked?.screen === 'day') {
       return (
         <DayScreen
@@ -165,6 +194,7 @@ export function App() {
       return (
         <SettingsScreen
           onOpenDiagnostics={() => setStacked({ screen: 'diagnostics' })}
+          onOpenHabits={() => setStacked({ screen: 'habits' })}
           onChanged={refresh}
         />
       );
@@ -194,3 +224,16 @@ const styles = StyleSheet.create({
   tabLabel: { color: colour.dim, fontSize: 10.5 },
   tabOn: { color: colour.accent },
 });
+
+/**
+ * Today, as the device reads it.
+ *
+ * Only a default for the form's "from which day" field, so the device's own zone
+ * is the honest source: it is what the person tapping is living in, and the
+ * profile's zone is already applied everywhere a date has to be *computed*.
+ */
+function localToday(): string {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
