@@ -191,11 +191,25 @@ export async function importSnapshot(
     [PROFILE_KEYS.importedAt, String(now)],
   );
 
-  // Every event in the snapshot is now in the table, so whatever the table holds
-  // beyond the snapshot's own count is what the server has never seen. Expected
-  // to be zero on a first import and non-zero whenever taps are waiting in the
-  // queue; a number that keeps growing is the queue failing to drain.
-  const localOnly = (await countEvents(db)) - snapshot.events.length;
+  // What the server does not have, counted rather than subtracted.
+  //
+  // This used to be `countEvents() - snapshot.events.length`, and a difference
+  // of two totals is exactly as honest as its two definitions agreeing — which
+  // they did not. A locally voided entry still occupies a row, so a bounced read
+  // the server rightly refused went on being reported as "not on the server
+  // *yet*" forever, next to a headline saying everything was.
+  //
+  // Voided entries are excluded because they count nowhere: the phone has
+  // stopped counting them and the server never had them, so there is no
+  // divergence left to report. What remains is the real thing worth surfacing —
+  // an entry this device counts and the server does not.
+  const known = new Set(snapshot.events.map((event) => event.client_event_id));
+  const rows = await db.all<{ client_event_id: string; voided_at: number | null }>(
+    `SELECT client_event_id, voided_at FROM ${EVENTS_TABLE}`,
+  );
+  const localOnly = rows.filter(
+    (row) => !known.has(row.client_event_id) && row.voided_at === null,
+  ).length;
 
   return {
     habits: snapshot.habits.length,

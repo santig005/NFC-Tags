@@ -12,7 +12,7 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { migrate } from './migrations';
-import { importSnapshot, recordLocalEvent, repairBouncedReads } from './snapshot';
+import { importSnapshot, recordLocalEvent, repairBouncedReads, voidLocalEvent } from './snapshot';
 import { computeDay } from './engine';
 import { NOW, SNAPSHOT } from './__fixtures__/serverDay';
 import type { SqlDatabase, SqlValue } from './sql';
@@ -129,5 +129,52 @@ describe('repairing bounced reads already in the log', () => {
     // than from the windows, so voiding the echo is what actually moves it —
     // debouncing only the replay would have left this number wrong.
     expect(done).toBe(withEcho + 500);
+  });
+});
+
+/**
+ * What the sync panel is allowed to call pending.
+ *
+ * The count used to be a difference of two totals, and a voided row still
+ * occupies one — so a bounced read the server had rightly refused was reported
+ * as "not on the server *yet*" in perpetuity, directly under a headline saying
+ * everything was on the server. Both true by their own definition, which is what
+ * makes them a bad pair.
+ */
+describe('counting what the server does not have', () => {
+  let db: SqlDatabase;
+
+  beforeEach(async () => {
+    db = inMemory();
+    await migrate(db);
+    await importSnapshot(db, SNAPSHOT, NOW);
+  });
+
+  it('counts an entry this phone holds and the server does not', async () => {
+    await tap(db, 'only-here', BASE);
+
+    const result = await importSnapshot(db, SNAPSHOT, NOW);
+    expect(result.localOnly).toBe(1);
+  });
+
+  it('stops counting it once it has been taken back', async () => {
+    // It counts nowhere now: this phone has stopped counting it and the server
+    // never had it, so there is no divergence left to report.
+    await tap(db, 'only-here', BASE);
+    await voidLocalEvent(db, 'only-here', NOW);
+
+    const result = await importSnapshot(db, SNAPSHOT, NOW);
+    expect(result.localOnly).toBe(0);
+  });
+
+  it('does not count a bounced read the repair has retired', async () => {
+    // The exact shape found on the device: two taps seven seconds apart, the
+    // echo refused by the server and retired here.
+    await tap(db, 'bounce-a', BASE);
+    await tap(db, 'bounce-b', BASE + 7_000);
+    await repairBouncedReads(db, NOW);
+
+    const result = await importSnapshot(db, SNAPSHOT, NOW);
+    expect(result.localOnly).toBe(1);
   });
 });

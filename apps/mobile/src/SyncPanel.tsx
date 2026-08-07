@@ -144,7 +144,7 @@ export function SyncPanel({ onChanged }: { onChanged?: () => void }) {
   return (
     <View style={styles.card}>
       <Text style={styles.cardTitle}>
-        {pending === 0 ? 'Everything is on the server' : `${pending} tap${pending === 1 ? '' : 's'} waiting`}
+        {headline(pending, outcome?.snapshot?.localOnly ?? 0, outcome?.stalled ?? 0)}
       </Text>
       <Text style={styles.hint}>{baseUrl}</Text>
 
@@ -196,7 +196,7 @@ function Outcome({ outcome }: { outcome: SyncOutcome }) {
           {outcome.snapshot.habits === 1 ? '' : 's'}, {outcome.snapshot.events} entr
           {outcome.snapshot.events === 1 ? 'y' : 'ies'}
           {outcome.snapshot.localOnly > 0
-            ? ` · ${outcome.snapshot.localOnly} not on the server yet`
+            ? ` · ${outcome.snapshot.localOnly} the server does not have`
             : ''}
         </Text>
       ) : null}
@@ -235,6 +235,26 @@ function Outcome({ outcome }: { outcome: SyncOutcome }) {
       ) : null}
     </View>
   );
+}
+
+/**
+ * One sentence that cannot contradict the line under it.
+ *
+ * The title used to read the queue and the detail line used to read the log, so
+ * "Everything is on the server" sat directly above "3 not on the server yet" —
+ * both true by their own definition, which is the definition of a bad pair.
+ * They are ordered here instead, worst first, and every one of them is about the
+ * same question: is there anything this device knows that the server does not.
+ */
+function headline(pending: number, localOnly: number, stalled: number): string {
+  if (pending > 0) return `${pending} tap${pending === 1 ? '' : 's'} waiting`;
+  if (stalled > 0) {
+    return `${stalled} ${stalled === 1 ? 'entry' : 'entries'} the server never heard`;
+  }
+  if (localOnly > 0) {
+    return `${localOnly} ${localOnly === 1 ? 'entry' : 'entries'} only on this phone`;
+  }
+  return 'Everything is on the server';
 }
 
 const styles = StyleSheet.create({
