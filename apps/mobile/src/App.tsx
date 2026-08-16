@@ -26,6 +26,8 @@ import { HabitsScreen } from './screens/HabitsScreen';
 import { HabitFormScreen } from './screens/HabitFormScreen';
 import { DiagnosticsScreen } from './screens/DiagnosticsScreen';
 import { syncNow } from './sync';
+import { prepareNotifications } from './notifications';
+import { ensureNotificationPermission } from './permissions';
 import { colour } from './theme';
 
 type Tab = 'today' | 'history' | 'stickers' | 'settings';
@@ -67,6 +69,15 @@ export function App() {
   // the app had been backgrounded and reopened at least once. That is precisely
   // the tap's own path — tap, spool, open the app — which meant the case this
   // was written for was the one it did not cover.
+  // Before the first sync, because that sync registers the day's alarms and an
+  // alarm posted into a channel that was never created is dropped in silence.
+  // Both are guarded: neither is a reason for the app not to open.
+  useEffect(() => {
+    void prepareNotifications()
+      .then(() => ensureNotificationPermission())
+      .catch(() => undefined);
+  }, []);
+
   useEffect(() => {
     const sync = () =>
       void syncNow()

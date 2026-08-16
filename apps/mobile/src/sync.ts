@@ -31,6 +31,8 @@ import { fetchTags, writeLabels } from './labels';
 import { labelSink, spoolSource } from './spool';
 import { resolveBinding, saveBindings } from './bindings';
 import { recordLocalEvent, readHabits, readProfile, recentEventsFor, repairBouncedReads } from './snapshot';
+import { refreshReminders } from './reminders';
+import type { ReminderRefresh } from './reminders';
 import type { SpoolEntry, LocalRecorder } from './ingest';
 import { traced } from './trace';
 
@@ -111,6 +113,13 @@ export interface SyncOutcome {
    * reads these tables until the day is computed from them.
    */
   snapshot?: ImportResult;
+  /**
+   * Alarms registered with the system for the rest of today.
+   *
+   * Present on every run, including one with no server configured — a local
+   * reminder is the one thing here that never needed anybody else.
+   */
+  reminders: ReminderRefresh;
   /** Set when the run could not even start. Never thrown: offline is normal. */
   error?: string;
   /**
@@ -150,6 +159,10 @@ export async function syncNow(): Promise<SyncOutcome> {
       remaining: await storage.pendingCount(),
       messages: [],
       stalled: 0,
+      // Before the early return, deliberately. Reminders are computed from what
+      // this phone already holds, so an unconfigured server is no reason to stop
+      // nudging — and this is the state the app is heading towards permanently.
+      reminders: await planAlarms(db),
       error: 'Not set up yet — enter the server address and a device token.',
     };
   }
@@ -197,8 +210,13 @@ export async function syncNow(): Promise<SyncOutcome> {
 
   const snapshot = await traced('sync: import snapshot', () => pullSnapshot(db, api));
 
+  // Last, because the plan is computed from the day and the day just changed:
+  // an import that filled a window has to be able to retire the nudge about it.
+  const reminders = await planAlarms(db);
+
   return {
     ingest,
+    reminders,
     sent: result.sent,
     rejected: result.rejected,
     remaining: result.remaining,
@@ -210,6 +228,31 @@ export async function syncNow(): Promise<SyncOutcome> {
     ...(snapshot === undefined ? {} : { snapshot }),
     ...(await stallReason(storage, result.sent)),
   };
+}
+
+/**
+ * Registers today's alarms, and never lets that cost a sync.
+ *
+ * Notifications are a permission that can be refused and a platform that can
+ * fail, and neither is a reason for a tap not to reach the server. A refresh
+ * that throws is reported as having done nothing and tried again on the next
+ * run, which happens on every foreground.
+ *
+ * The adapter is reached through a dynamic import, and that is deliberate.
+ * `notifications.ts` pulls in `react-native`, which reads Metro-only globals at
+ * module scope — importing it at the top of this file would mean every test
+ * that so much as loads `sync.ts` needs a bundler to exist. Nothing else here
+ * touches the platform, so nothing else here should have to.
+ */
+async function planAlarms(db: SqlDatabase): Promise<ReminderRefresh> {
+  try {
+    const { expoScheduler } = await import('./notifications');
+    return await traced('sync: plan reminders', () =>
+      refreshReminders(db, expoScheduler(), Date.now()),
+    );
+  } catch {
+    return { scheduled: 0, cancelled: 0, unchanged: 0 };
+  }
 }
 
 export interface HabitPushResult {

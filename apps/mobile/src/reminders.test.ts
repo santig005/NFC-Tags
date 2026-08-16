@@ -10,7 +10,8 @@ import { describe, expect, it, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { migrate } from './migrations';
 import { importSnapshot } from './snapshot';
-import { planToday } from './reminders';
+import { planToday, reconcile } from './reminders';
+import type { ReminderEntry, ReminderPlan, ReminderScheduler } from './reminders';
 import { NOW, SNAPSHOT } from './__fixtures__/serverDay';
 import type { ExportResponse } from '@nfc-tags/schemas';
 import type { SqlDatabase, SqlValue } from './sql';
@@ -147,5 +148,126 @@ describe('planning today', () => {
     );
 
     expect((await planToday(db, NOW)).entries).toHaveLength(1);
+  });
+
+  it('gives every entry an identity that moves when the alarm does', async () => {
+    // Reconciliation is keyed on this, so two alarms sharing an id would make
+    // one of them unregisterable.
+    await importSnapshot(db, nudging({ at: ['20:45', '21:30'] }), NOW);
+    const { entries } = await planToday(db, NOW);
+
+    expect(new Set(entries.map((entry) => entry.id)).size).toBe(entries.length);
+    expect(entries.every((entry) => entry.id.endsWith(String(entry.at)))).toBe(true);
+  });
+});
+
+/** Records what it was asked to do, in the order it was asked. */
+function fakeScheduler(held: { id: string; handle: string }[] = []) {
+  const calls: string[] = [];
+  const registered = [...held];
+
+  const scheduler: ReminderScheduler & { calls: string[]; failOn?: string } = {
+    calls,
+    async scheduled() {
+      return [...registered];
+    },
+    async schedule(entry: ReminderEntry) {
+      if (scheduler.failOn === entry.id) throw new Error('platform said no');
+      calls.push(`schedule:${entry.id}`);
+      registered.push({ id: entry.id, handle: `handle-${entry.id}` });
+    },
+    async cancel(handle: string) {
+      if (scheduler.failOn === handle) throw new Error('platform said no');
+      calls.push(`cancel:${handle}`);
+    },
+  };
+
+  return scheduler;
+}
+
+function planOf(...ids: string[]): ReminderPlan {
+  return {
+    planned_at: NOW,
+    local_date: '2026-07-28',
+    entries: ids.map((id, index) => ({
+      id,
+      at: NOW + (index + 1) * 60_000,
+      habit_key: 'wind-down',
+      title: 'Wind-down routine',
+      body: 'Still open today.',
+    })),
+  };
+}
+
+describe('reconciling a plan with what is already registered', () => {
+  it('registers everything when the system is holding nothing', async () => {
+    const scheduler = fakeScheduler();
+    const result = await reconcile(planOf('a', 'b'), scheduler);
+
+    expect(result).toEqual({ scheduled: 2, cancelled: 0, unchanged: 0 });
+  });
+
+  it('leaves an alarm that is already correct alone', async () => {
+    // A refresh runs on every sync and every log. Re-registering an unchanged
+    // plan would rewrite the system's alarm table a dozen times a day for no
+    // change, and each rewrite is a moment where the alarm does not exist.
+    const scheduler = fakeScheduler([{ id: 'a', handle: 'handle-a' }]);
+    const result = await reconcile(planOf('a'), scheduler);
+
+    expect(result).toEqual({ scheduled: 0, cancelled: 0, unchanged: 1 });
+    expect(scheduler.calls).toEqual([]);
+  });
+
+  it('retires one the day no longer deserves', async () => {
+    const scheduler = fakeScheduler([
+      { id: 'a', handle: 'handle-a' },
+      { id: 'gone', handle: 'handle-gone' },
+    ]);
+    const result = await reconcile(planOf('a'), scheduler);
+
+    expect(result).toEqual({ scheduled: 0, cancelled: 1, unchanged: 1 });
+    expect(scheduler.calls).toEqual(['cancel:handle-gone']);
+  });
+
+  it('cancels before it schedules, so a moved alarm is never live twice', async () => {
+    // The identity carries the instant, so moving a reminder is one retired and
+    // one made. Doing it the other way round leaves a window where a phone that
+    // gets reaped keeps both — and being nudged twice is what makes somebody
+    // turn notifications off for good.
+    const scheduler = fakeScheduler([{ id: 'old', handle: 'handle-old' }]);
+    await reconcile(planOf('new'), scheduler);
+
+    expect(scheduler.calls).toEqual(['cancel:handle-old', 'schedule:new']);
+  });
+
+  it('keeps going when the platform refuses one of them', async () => {
+    // A half-registered plan is recovered by the next refresh; a thrown error
+    // would take the whole sync down with it.
+    const scheduler = fakeScheduler();
+    scheduler.failOn = 'a';
+    const result = await reconcile(planOf('a', 'b'), scheduler);
+
+    expect(result).toEqual({ scheduled: 1, cancelled: 0, unchanged: 0 });
+    expect(scheduler.calls).toEqual(['schedule:b']);
+  });
+
+  it('keeps going when a cancel fails, and does not count it', async () => {
+    const scheduler = fakeScheduler([
+      { id: 'gone', handle: 'handle-gone' },
+      { id: 'also-gone', handle: 'handle-also-gone' },
+    ]);
+    scheduler.failOn = 'handle-gone';
+    const result = await reconcile(planOf(), scheduler);
+
+    expect(result).toEqual({ scheduled: 0, cancelled: 1, unchanged: 0 });
+  });
+
+  it('retires everything when the plan is empty', async () => {
+    // The settled-day case, and the one that has to work: every window filled
+    // means every remaining nudge is now wrong.
+    const scheduler = fakeScheduler([{ id: 'a', handle: 'handle-a' }]);
+    const result = await reconcile(planOf(), scheduler);
+
+    expect(result).toEqual({ scheduled: 0, cancelled: 1, unchanged: 0 });
   });
 });

@@ -47,6 +47,7 @@ export function SyncPanel({ onChanged }: { onChanged?: () => void }) {
         remaining: pending,
         messages: [],
         stalled: 0,
+        reminders: { scheduled: 0, cancelled: 0, unchanged: 0 },
         error: cause instanceof Error ? cause.message : String(cause),
       });
     } finally {
@@ -201,6 +202,23 @@ function Outcome({ outcome }: { outcome: SyncOutcome }) {
         </Text>
       ) : null}
 
+      {/*
+        The only visible sign that a reminder was registered at all.
+
+        An alarm is held by the system and fires hours later with nothing
+        running to watch it, so the difference between "planned nothing today"
+        and "the platform refused every one" is otherwise invisible until an
+        evening passes without a nudge. Says the whole set rather than the
+        change, because "0 scheduled" on an unchanged plan reads as failure.
+      */}
+      <Text style={styles.hint}>
+        {reminderCount(outcome.reminders) === 0
+          ? 'No reminders due for the rest of today.'
+          : `${reminderCount(outcome.reminders)} reminder${
+              reminderCount(outcome.reminders) === 1 ? '' : 's'
+            } set for the rest of today.`}
+      </Text>
+
       {outcome.ingest.unattributed > 0 ? (
         <Text style={styles.warning}>
           {outcome.ingest.unattributed} tap{outcome.ingest.unattributed === 1 ? '' : 's'} from a
@@ -246,6 +264,16 @@ function Outcome({ outcome }: { outcome: SyncOutcome }) {
  * They are ordered here instead, worst first, and every one of them is about the
  * same question: is there anything this device knows that the server does not.
  */
+/**
+ * What is registered now, which is what a person wants to know.
+ *
+ * Not `scheduled`, which counts only what *changed* this run — an unchanged
+ * plan would report zero and read as the feature having stopped working.
+ */
+function reminderCount(refresh: SyncOutcome['reminders']): number {
+  return refresh.scheduled + refresh.unchanged;
+}
+
 function headline(pending: number, localOnly: number, stalled: number): string {
   if (pending > 0) return `${pending} tap${pending === 1 ? '' : 's'} waiting`;
   if (stalled > 0) {

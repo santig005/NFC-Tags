@@ -1,19 +1,18 @@
 /**
- * The day's reminders, written down for something that will still be awake.
- *
- * The other direction of the same arrangement as `labels.json`: JS writes,
- * Kotlin reads, atomic rename, no schema shared between the two languages beyond
- * one flat object. It is the shape this app already uses for the tap's label
- * cache, and it is used again here for the same reason — a native module bridge
- * would have to be initialised in `Application.onCreate`, which is the path the
- * tap is measured against.
+ * The day's reminders, handed to something that will still be awake.
  *
  * What this file is *for* is the part worth stating. An alarm lives in the
  * system's `AlarmManagerService`, not in this process, so it survives the app
  * being reaped — that is the whole reason a phone can promise a reminder at all
  * with the laptop asleep. But the app has to say what to register while it is
  * still alive, and it will not be alive at any of the moments it is describing.
- * So this is a plan, complete, written once, for something else to execute.
+ * So this is a plan, complete, made once, for something else to execute.
+ *
+ * The plan is computed here and registered through a port, so everything in
+ * this module runs in Node under vitest with no device and no platform. The one
+ * implementation of that port lives in [notifications.ts](notifications.ts) and
+ * is the only file that knows the platform exists — the same arrangement as
+ * `LabelSink` and `SpoolSource`.
  */
 
 import { planReminders } from '@nfc-tags/core';
@@ -24,11 +23,22 @@ import { readHabits, readProfile } from './snapshot';
 import { planAt, readVersions } from './versions';
 import type { SqlDatabase } from './sql';
 
-export const REMINDERS_FILE = 'reminders.json';
-
-/** One alarm, in the shape Kotlin reads it. Flat on purpose. */
+/** One alarm. Flat on purpose: the port hands it straight to the platform. */
 export interface ReminderEntry {
-  /** Epoch milliseconds. What `AlarmManager` is given. */
+  /**
+   * What makes two plans comparable.
+   *
+   * A refresh runs on every sync and every log, so the common case is a plan
+   * that is mostly the same as the one already registered. Re-registering all
+   * of it would churn the system's alarm table many times a day for no change;
+   * identity is what lets a refresh cancel and schedule only the difference.
+   *
+   * Built from the window and the instant, so *moving* a reminder — a goal
+   * edit, a window filled early — reads as one alarm retired and another made,
+   * which is exactly what it is.
+   */
+  id: string;
+  /** Epoch milliseconds. What the alarm is set for. */
   at: number;
   /** Names the notification. A reminder saying "Recorded" would be useless. */
   habit_key: string;
@@ -36,17 +46,33 @@ export interface ReminderEntry {
   body: string;
 }
 
-export interface ReminderFile {
+export interface ReminderPlan {
   /** When the plan was made, so a stale one is visible rather than guessed at. */
   planned_at: number;
-  /** The local date it covers. Kotlin does not schedule for any other. */
+  /** The local date it covers. Nothing is ever planned for another. */
   local_date: string;
   entries: ReminderEntry[];
 }
 
-/** Where the plan is written. Mirrors `LabelSink`. */
-export interface ReminderSink {
-  write(file: ReminderFile): Promise<void>;
+/** One alarm the platform is currently holding on this app's behalf. */
+export interface ScheduledReminder {
+  /** The plan's identity, carried through the platform and back. */
+  id: string;
+  /** What the platform calls it, which is what cancelling needs. */
+  handle: string;
+}
+
+/**
+ * Where a plan is registered. Implemented once, in `notifications.ts`.
+ *
+ * `scheduled()` must return only this app's *reminders* — anything else the
+ * app has scheduled is not ours to cancel, and reconciliation cancels
+ * everything it does not recognise.
+ */
+export interface ReminderScheduler {
+  scheduled(): Promise<ScheduledReminder[]>;
+  schedule(entry: ReminderEntry): Promise<void>;
+  cancel(handle: string): Promise<void>;
 }
 
 /**
@@ -57,7 +83,7 @@ export interface ReminderSink {
  * not "no reminders today". Kotlin treats both the same way, because the only
  * safe reading of "I do not know" is to register nothing.
  */
-export async function planToday(db: SqlDatabase, now: number): Promise<ReminderFile> {
+export async function planToday(db: SqlDatabase, now: number): Promise<ReminderPlan> {
   const profile = await readProfile(db);
   const today = await computeToday(db, now);
 
@@ -98,6 +124,7 @@ export async function planToday(db: SqlDatabase, now: number): Promise<ReminderF
 
     for (const entry of planned) {
       entries.push({
+        id: `${entry.window_id}|${entry.at}`,
         at: entry.at,
         habit_key: stored.key,
         title: stored.definition.name,
@@ -110,15 +137,73 @@ export async function planToday(db: SqlDatabase, now: number): Promise<ReminderF
   return { planned_at: now, local_date: today.local_date, entries };
 }
 
-/** Plans and writes in one step, which is how every caller wants it. */
+export interface ReminderRefresh {
+  /** Alarms newly registered. */
+  scheduled: number;
+  /** Alarms retired — either moved, or no longer deserved. */
+  cancelled: number;
+  /** Alarms already correct, and therefore left alone. */
+  unchanged: number;
+}
+
+/**
+ * Makes what is registered match what today deserves.
+ *
+ * Cancels first. Registering the new set before retiring the old one would put
+ * a moment on the clock where both are live, and a phone reaped inside that
+ * moment keeps both — which is the one failure a reminder must not have, since
+ * being nudged twice is what makes people turn notifications off.
+ *
+ * Every failure is swallowed per entry rather than aborting. A refresh runs on
+ * every sync; a plan that is half-registered is recovered by the next one,
+ * whereas a thrown error takes the sync down with it.
+ */
+export async function reconcile(
+  plan: ReminderPlan,
+  scheduler: ReminderScheduler,
+): Promise<ReminderRefresh> {
+  const registered = await scheduler.scheduled();
+  const wanted = new Map(plan.entries.map((entry) => [entry.id, entry]));
+  const held = new Set(registered.map((row) => row.id));
+
+  let cancelled = 0;
+  for (const row of registered) {
+    if (wanted.has(row.id)) continue;
+    try {
+      await scheduler.cancel(row.handle);
+      cancelled += 1;
+    } catch {
+      // Left registered. It fires once more than it should, which is a worse
+      // outcome than not firing but a recoverable one — the next refresh tries
+      // again, and a cancel that failed because it already fired is a no-op.
+    }
+  }
+
+  let scheduled = 0;
+  let unchanged = 0;
+  for (const entry of plan.entries) {
+    if (held.has(entry.id)) {
+      unchanged += 1;
+      continue;
+    }
+    try {
+      await scheduler.schedule(entry);
+      scheduled += 1;
+    } catch {
+      // Nothing to do here but leave it unscheduled and try again next time.
+    }
+  }
+
+  return { scheduled, cancelled, unchanged };
+}
+
+/** Plans and registers in one step, which is how every caller wants it. */
 export async function refreshReminders(
   db: SqlDatabase,
-  sink: ReminderSink,
+  scheduler: ReminderScheduler,
   now: number,
-): Promise<number> {
-  const file = await planToday(db, now);
-  await sink.write(file);
-  return file.entries.length;
+): Promise<ReminderRefresh> {
+  return reconcile(await planToday(db, now), scheduler);
 }
 
 /**
