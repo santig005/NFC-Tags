@@ -450,6 +450,13 @@ export async function saveHabit(
       now,
     );
 
+    // Unguarded, and not for convenience. A version owns every date from its
+    // `effective_from` onward, and one is never dated into the future — so even
+    // a retroactive edit governs today, and today's windows are what the day's
+    // nudges are computed from. Lowering a goal can settle a window that was
+    // about to be nudged about; raising one can re-open it.
+    await replanReminders(db);
+
     return { synced: false };
   } catch (cause) {
     return { synced: false, error: describe(cause) };
@@ -459,7 +466,14 @@ export async function saveHabit(
 /** Archives or brings back. Never a delete: its history is days that happened. */
 export async function setArchived(habitKey: string, archived: boolean): Promise<LogOutcome> {
   try {
-    await setLocalArchived(await database(), habitKey, archived ? Date.now() : null);
+    const db = await database();
+    await setLocalArchived(db, habitKey, archived ? Date.now() : null);
+
+    // `planToday` skips an archived habit entirely, so archiving has to retire
+    // whatever it had already registered. Otherwise the one habit somebody
+    // explicitly stepped away from is the one that keeps nudging them.
+    await replanReminders(db);
+
     return { synced: false };
   } catch (cause) {
     return { synced: false, error: describe(cause) };
