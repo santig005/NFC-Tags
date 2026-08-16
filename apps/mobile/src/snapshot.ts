@@ -261,6 +261,26 @@ export async function voidLocalEvent(
   );
 }
 
+/**
+ * When an entry says it happened, for callers that hold only its id.
+ *
+ * Exists so a write can answer "did this touch today" without the caller having
+ * to carry a date down from whichever screen it came from. `null` when the row
+ * is unknown, which is not an error: an entry pruned after a week, or one that
+ * arrived from the browser landing, is exactly the kind this is asked about.
+ */
+export async function occurredAtOf(
+  db: SqlDatabase,
+  clientEventId: string,
+): Promise<number | null> {
+  const rows = await db.all<{ occurred_at: number }>(
+    `SELECT occurred_at FROM ${EVENTS_TABLE} WHERE client_event_id = ? LIMIT 1`,
+    [clientEventId],
+  );
+
+  return rows[0]?.occurred_at ?? null;
+}
+
 export async function readHabits(db: SqlDatabase): Promise<StoredHabit[]> {
   const rows = await db.all<{
     id: string;

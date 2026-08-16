@@ -31,7 +31,7 @@ import { fetchTags, writeLabels } from './labels';
 import { labelSink, spoolSource } from './spool';
 import { resolveBinding, saveBindings } from './bindings';
 import { recordLocalEvent, readHabits, readProfile, recentEventsFor, repairBouncedReads } from './snapshot';
-import { refreshReminders } from './reminders';
+import { couldChangeToday, refreshReminders } from './reminders';
 import type { ReminderRefresh } from './reminders';
 import type { SpoolEntry, LocalRecorder } from './ingest';
 import { traced } from './trace';
@@ -244,6 +244,40 @@ export async function syncNow(): Promise<SyncOutcome> {
  * that so much as loads `sync.ts` needs a bundler to exist. Nothing else here
  * touches the platform, so nothing else here should have to.
  */
+/**
+ * Re-registers today's alarms after a write, which is the other half of §2.1.
+ *
+ * A plan is only true of the day it was computed from. Refreshing on sync alone
+ * leaves the hours between: drink the water at 15:00, leave the app alone, and
+ * the 16:00 nudge still fires — which is the failure the whole product exists to
+ * avoid, arriving from the feature meant to prevent it.
+ *
+ * `touchedAt` is what keeps this from firing pointlessly. A change to a day that
+ * has already ended cannot move a nudge about today — not because it is cheap or
+ * expensive, but because it is logically impossible. It is the same rule
+ * `schedulableWindows` already enforces, read one step earlier.
+ *
+ * An instant rather than a local date, because both callers that need the guard
+ * already hold one, and resolving it here keeps the day boundary in the single
+ * place that owns it.
+ */
+export async function replanReminders(
+  db: SqlDatabase,
+  touchedAt?: number,
+): Promise<ReminderRefresh> {
+  const idle = { scheduled: 0, cancelled: 0, unchanged: 0 };
+
+  if (touchedAt !== undefined) {
+    const profile = await readProfile(db);
+    // No profile means no day boundary to resolve against, and therefore no
+    // plan to make either — planAlarms would answer empty anyway.
+    if (profile === null) return idle;
+    if (!couldChangeToday(profile, touchedAt, Date.now())) return idle;
+  }
+
+  return planAlarms(db);
+}
+
 async function planAlarms(db: SqlDatabase): Promise<ReminderRefresh> {
   try {
     const { expoScheduler } = await import('./notifications');

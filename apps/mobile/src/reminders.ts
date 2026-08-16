@@ -15,7 +15,7 @@
  * `LabelSink` and `SpoolSource`.
  */
 
-import { planReminders } from '@nfc-tags/core';
+import { planReminders, resolveLocalDate } from '@nfc-tags/core';
 import type { PlannedReminder } from '@nfc-tags/core';
 import type { TodayResponse } from '@nfc-tags/schemas';
 import { computeToday, schedulableWindows, toCoreHabit } from './engine';
@@ -195,6 +195,25 @@ export async function reconcile(
   }
 
   return { scheduled, cancelled, unchanged };
+}
+
+/**
+ * Whether a write at `at` could move any of today's alarms.
+ *
+ * The day boundary is the whole of it, and it is why this takes a profile
+ * rather than comparing calendar dates: someone whose day starts at 04:00 logs
+ * something at 01:00 and it belongs to *yesterday*, whose nudges are all long
+ * past. Comparing `2026-08-16` to `2026-08-17` would replan for a change that
+ * cannot matter, and — worse, on the other side of the boundary — skip one that
+ * can.
+ */
+export function couldChangeToday(
+  profile: { timezone: string; dayStart: string },
+  at: number,
+  now: number,
+): boolean {
+  const on = (instant: number) => resolveLocalDate(instant, profile.timezone, profile.dayStart);
+  return on(at) === on(now);
 }
 
 /** Plans and registers in one step, which is how every caller wants it. */

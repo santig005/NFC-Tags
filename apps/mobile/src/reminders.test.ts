@@ -10,7 +10,7 @@ import { describe, expect, it, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';
 import { migrate } from './migrations';
 import { importSnapshot } from './snapshot';
-import { planToday, reconcile } from './reminders';
+import { couldChangeToday, planToday, reconcile } from './reminders';
 import type { ReminderEntry, ReminderPlan, ReminderScheduler } from './reminders';
 import { NOW, SNAPSHOT } from './__fixtures__/serverDay';
 import type { ExportResponse } from '@nfc-tags/schemas';
@@ -269,5 +269,41 @@ describe('reconciling a plan with what is already registered', () => {
     const result = await reconcile(planOf(), scheduler);
 
     expect(result).toEqual({ scheduled: 0, cancelled: 1, unchanged: 0 });
+  });
+});
+
+describe('deciding whether a write is worth replanning for', () => {
+  const madrid = { timezone: 'Europe/Madrid', dayStart: '00:00' };
+  /** 2026-08-16 14:00 in Madrid. */
+  const now = Date.UTC(2026, 7, 16, 12, 0);
+
+  it('says yes for a write made today', () => {
+    expect(couldChangeToday(madrid, now - 3 * 3600_000, now)).toBe(true);
+  });
+
+  it('says no for a correction to a day that has ended', () => {
+    // The case the guard exists for: correcting March drags a whole day rebuild
+    // behind it and cannot move a nudge about today.
+    expect(couldChangeToday(madrid, Date.UTC(2026, 2, 3, 12, 0), now)).toBe(false);
+  });
+
+  it('reads a late-night write against the day start, not the calendar', () => {
+    // Someone whose day starts at 04:00 logs at 01:30. That belongs to
+    // yesterday, whose nudges are all long past — and the calendar date alone
+    // would have called it tomorrow's business.
+    const owl = { timezone: 'Europe/Madrid', dayStart: '04:00' };
+    const atOneThirty = Date.UTC(2026, 7, 16, 23, 30); // 01:30 on the 17th, local
+
+    expect(couldChangeToday(owl, atOneThirty, atOneThirty)).toBe(true);
+    // And the same instant, seen from an afternoon that is a different day.
+    expect(couldChangeToday(owl, atOneThirty, atOneThirty + 16 * 3600_000)).toBe(false);
+  });
+
+  it('holds across a timezone whose offset is not a whole hour', () => {
+    const kolkata = { timezone: 'Asia/Kolkata', dayStart: '00:00' };
+    const late = Date.UTC(2026, 7, 15, 19, 0); // 00:30 on the 16th, local
+
+    expect(couldChangeToday(kolkata, late, late + 3600_000)).toBe(true);
+    expect(couldChangeToday(kolkata, late - 2 * 3600_000, late)).toBe(false);
   });
 });

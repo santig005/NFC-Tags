@@ -13,13 +13,14 @@ import { readCache, writeCache } from './cache';
 import type { Cached } from './cache';
 import { readSettings } from './settings';
 import type { Settings } from './settings';
-import { buildApi, buildQueue, database } from './sync';
+import { buildApi, buildQueue, database, replanReminders } from './sync';
 import { computeDay, computeHistory, computeToday, listEntries } from './engine';
 import type { DayRollup } from './engine';
 import type { BackfillPolicy } from './day';
 import { rangeFor } from './month';
 import { traced } from './trace';
 import {
+  occurredAtOf,
   readHabits,
   readProfile,
   recordLocalEvent,
@@ -245,6 +246,10 @@ export async function logManual(habitKey: string, value?: number): Promise<LogOu
       occurredAt,
       value: value ?? (await stepValueOf(db, habitKey, occurredAt)),
     });
+
+    // The day just changed, so the nudges about it may have stopped being
+    // deserved. Unguarded: a manual log is stamped now, so it is always today.
+    await replanReminders(db);
   }
 
   if (result.status === 'synced') {
@@ -285,7 +290,18 @@ export async function undoEntry(clientEventId: string): Promise<LogOutcome> {
   // including the queued one, where the server has not been told yet. The day on
   // screen has to stop counting it now, which is the whole point of the engine
   // being here.
-  if (result.status !== 'rejected') await voidLocalEvent(db, clientEventId, Date.now());
+  if (result.status !== 'rejected') {
+    // Read before the void, because voiding does not change when the entry
+    // happened and the row is what says which day this touched.
+    const occurredAt = await occurredAtOf(db, clientEventId);
+    await voidLocalEvent(db, clientEventId, Date.now());
+
+    // Taking back today's water re-opens the window it filled, so the nudge it
+    // retired has to come back. Guarded: undoing something from March cannot.
+    // An entry this phone has no row for replans anyway — a wasted computation
+    // is cheaper than a nudge left standing for something that no longer counts.
+    await replanReminders(db, occurredAt ?? undefined);
+  }
 
   if (result.status === 'undone') return { synced: true, message: result.response.message };
   if (result.status === 'cancelled') return { synced: true };
@@ -562,6 +578,11 @@ export async function logCorrection(
       occurredAt,
       value: value ?? (await stepValueOf(db, habitKey, occurredAt)),
     });
+
+    // Guarded, and this is the case the guard was written for: correcting a
+    // past day drags a whole rebuild behind it and cannot move a nudge about
+    // today. Correcting *today* from the day screen can, and does.
+    await replanReminders(db, occurredAt);
   }
 
   if (result.status === 'synced') return { synced: true, message: result.response.message };
