@@ -193,7 +193,7 @@ async function describeHabit(
     },
     message,
     current_window_id: actionable?.id ?? null,
-    streak_days: await computeStreak(db, stored, localDate, versions),
+    streak_days: await computeStreak(db, profile, stored, localDate, now, versions),
     windows: windows.map(toPayload),
   };
 }
@@ -490,8 +490,10 @@ async function persist(db: SqlDatabase, habitKey: string, windows: HabitWindow[]
  */
 async function computeStreak(
   db: SqlDatabase,
+  profile: Profile,
   stored: StoredHabit,
   today: LocalDate,
+  now: number,
   versions: StoredVersion[],
 ): Promise<number> {
   const earliest = addDays(today, -LOOKBACK_DAYS);
@@ -502,14 +504,62 @@ async function computeStreak(
     [stored.key, earliest],
   );
 
-  // A date is complete only when every one of its windows is done. `skipped`
-  // counts as done: the escape hatch for travel and illness must not paint the
-  // day red.
-  const complete = new Map<LocalDate, boolean>();
+  const recorded = new Map<LocalDate, string[]>();
   for (const row of rows) {
-    const done = row.status === 'satisfied' || row.status === 'skipped';
-    complete.set(row.local_date, (complete.get(row.local_date) ?? true) && done);
+    const statuses = recorded.get(row.local_date);
+    if (statuses) statuses.push(row.status);
+    else recorded.set(row.local_date, [row.status]);
   }
+
+  /**
+   * What the stored rows can say about a date on their own, and `null` when they
+   * cannot say anything.
+   *
+   * A date is finished only when every one of its windows is done, and `skipped`
+   * counts as done: the escape hatch for travel and illness must not paint the
+   * day red. `missed` is the other settled answer. What is left is a day with a
+   * `pending` window and no rows at all, and neither is a verdict — it is a
+   * question nobody has asked yet.
+   */
+  const onRecord = (date: LocalDate): boolean | null => {
+    const statuses = recorded.get(date);
+    if (statuses === undefined) return null;
+    if (statuses.every((status) => status === 'satisfied' || status === 'skipped')) return true;
+    if (statuses.includes('missed')) return false;
+    return null;
+  };
+
+  /**
+   * Whether the habit finished a date, materialising the day when the rows cannot
+   * say.
+   *
+   * This is what stops a streak from being a function of which screens were
+   * opened. Rows are written by computing a day and closed by the same pass, and
+   * only today is ever computed — so yesterday keeps whatever it held when the app
+   * was last open, which for a habit whose window closes in the evening is
+   * `pending`. A fresh install has no rows at all. Both read as "not finished",
+   * and the run broke at the first of them.
+   *
+   * A rebuild is the whole repair: it generates the day from the version that was
+   * in effect, replays the log into it, and closes what expired — which is what
+   * the server's sweep did on a tick, except demand-driven and bounded by the run
+   * itself. It costs one pass per ambiguous date, once, because the rows it leaves
+   * behind are settled and the next walk reads them straight off.
+   */
+  const finished = async (date: LocalDate): Promise<boolean> => {
+    const known = onRecord(date);
+    if (known !== null) return known;
+
+    const windows = await rebuildDay(db, profile, stored, date, now, versions);
+
+    // No windows at all is not a day that was finished. It means the habit had
+    // nothing to do then and the walk has run past the beginning of its history,
+    // so the run ends rather than being extended over dates nobody asked for.
+    return (
+      windows.length > 0 &&
+      windows.every((window) => window.status === 'satisfied' || window.status === 'skipped')
+    );
+  };
 
   // Resolved per date, never hoisted, and this is the site that most looks like
   // it can be. The walk covers up to four hundred days, and one habit lifted out
@@ -525,8 +575,13 @@ async function computeStreak(
   const todayHabit = habitOn(today);
   if (todayHabit === null) return 0;
 
+  // Today is read off the record and never rebuilt for this: it has just been
+  // built by the pass that asked for the streak, and a `pending` window today is
+  // pending rather than stale. The day in progress never counts as a break —
+  // at 08:00 nothing is done yet, and a counter that reads zero every morning
+  // teaches people to ignore it.
   const todayWindow = windowDateFor(todayHabit, today);
-  let running = applies(todayHabit, todayWindow) && complete.get(todayWindow) === true ? 1 : 0;
+  let running = applies(todayHabit, todayWindow) && onRecord(todayWindow) === true ? 1 : 0;
   let cursor = previousWindowDate(todayHabit, today);
 
   // A unit the habit does not run on is neither a success nor a break, so it is
@@ -537,9 +592,11 @@ async function computeStreak(
     // run ends rather than being extended over dates nobody ever asked for.
     if (habit === null) break;
 
-    const runs = applies(habit, cursor);
-    if (runs && complete.get(cursor) !== true) break;
-    if (runs) running += 1;
+    if (applies(habit, cursor)) {
+      if (!(await finished(cursor))) break;
+      running += 1;
+    }
+
     cursor = previousWindowDate(habit, cursor);
   }
 

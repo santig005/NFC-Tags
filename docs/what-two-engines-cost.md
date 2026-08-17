@@ -103,7 +103,8 @@ These are the important ones. Deleting `apps/api` does not fix them; it makes
 each the only behaviour there is. All are recorded in
 [retiring-the-server.md](./retiring-the-server.md) §4.
 
-**3.1 The phone's streak is a function of which screens were opened.**
+**3.1 The phone's streak is a function of which screens were opened. — FIXED
+2026-08-17.**
 `engine.ts:488-492` reads persisted window rows; rows are only closed for the day
 `rebuildDay` ran on (`engine.ts:421-424`); `computeToday` rebuilds today only
 (`engine.ts:87-92`). Yesterday keeps whatever status it held when the app was
@@ -114,6 +115,20 @@ a range and repairs the rows as a side effect. A fresh install is worse:
 `importSnapshot` writes no window rows at all, so the whole past reads as
 incomplete. The server had no such hole — `scheduler.ts:81-115` swept every
 pending row on each tick, and **that sweep now has no owner**.
+
+**The fix is not that sweep.** Porting it would close rows that exist, and half
+of this defect is days that were never materialised at all — a fresh install, or
+any day the app did not run. So the streak walk repairs what it reads instead:
+where the stored rows cannot settle a date, it rebuilds that day, which generates
+it from the version in effect, replays the log into it and closes what expired.
+Demand-driven, bounded by the run itself, and settled afterwards, so the second
+walk reads the rows straight off. `streak.test.ts` states it as the property the
+defect violated — asking about today alone must answer what materialising every
+day answers — over runs of one, two, five and nine days.
+
+One consequence to carry into the backup work: the first computation after a
+restore repairs every day of the run, which for a long streak is a slow first
+open. Materialising history as part of the import is the natural home for it.
 
 **3.2 The phone can never say "over your limit".** `domain/state.ts:71` threads
 `overLimit` into `buildProgressMessage`; `engine.ts:164` calls it with no options,
