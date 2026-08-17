@@ -162,11 +162,25 @@ export async function writeSticker(url: string): Promise<NfcResult<ChipRead>> {
 }
 
 /**
+ * Closes whatever session is open, from outside it.
+ *
+ * `requestTechnology` does not resolve until a chip arrives, so a screen that
+ * gives up waiting cannot simply stop awaiting: the session stays open, goes on
+ * taking chips away from the tag dispatcher, and every sticker tapped afterwards
+ * silently fails to log until the app is restarted. Backing out of the reader has
+ * to actually cancel it, which is what this is for.
+ *
+ * Cancelling makes the pending `requestTechnology` reject, so the operation ends
+ * as `cancelled` — which is exactly what happened.
+ */
+export async function cancelSession(): Promise<void> {
+  await NfcManager.cancelTechnologyRequest().catch(() => undefined);
+}
+
+/**
  * Opens a session, runs one operation, and always closes it.
  *
- * The `finally` is not tidiness. An open reader session keeps taking chips away
- * from the tag dispatcher, so leaking one means every sticker tapped afterwards
- * silently fails to log until the app is restarted.
+ * The `finally` is not tidiness, for the reason above.
  */
 async function inSession<T>(operation: () => Promise<T>): Promise<NfcResult<T>> {
   if (!(await ensureStarted())) return { ok: false, failure: { kind: 'unsupported' } };

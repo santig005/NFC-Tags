@@ -36,12 +36,14 @@ import { readSticker, stickerUrl, stickerVerdict } from '../ndef';
 import type { ChipRead, NfcFailure } from '../nfc';
 import {
   applicationId,
+  cancelSession,
   claimedOrigins,
   nfcState,
   openNfcSettings,
   readChip,
   writeSticker,
 } from '../nfc';
+import { announce, notify } from '../notice';
 import { writeTagOrigin } from '../settings';
 import { database } from '../sync';
 import type { LocalTag } from '../tags';
@@ -137,7 +139,7 @@ export function StickersScreen() {
       if (intent.intent === 'write' && verdict.kind === 'ready' && verdict.tagId === intent.tagId) {
         const outcome = await bindSticker(intent.tagId, intent.habitKey);
         boundTo = outcome.error ? null : intent.habitKey;
-        if (outcome.error) setNotice(outcome.error);
+        if (outcome.error) notify('error', outcome.error);
       }
 
       setFlow({
@@ -153,6 +155,20 @@ export function StickersScreen() {
     if (flow.step === 'hold') void hold(flow);
   }, [flow, hold]);
 
+  /**
+   * Leaving with a chip never presented has to close the reader.
+   *
+   * `requestTechnology` does not resolve until something arrives, so walking
+   * away from this screen — or tapping Cancel — cannot just stop awaiting it.
+   * The session would stay open, keep taking chips away from the tag dispatcher,
+   * and every sticker tapped afterwards would silently fail to log until the app
+   * was restarted. Which is the worst possible failure for this screen to cause,
+   * since it is the one that exists to make stickers work.
+   */
+  useEffect(() => {
+    return () => void cancelSession();
+  }, []);
+
   if (flow.step === 'habit') {
     return (
       <HabitPicker
@@ -163,7 +179,7 @@ export function StickersScreen() {
           // An existing sticker is a rebinding, which never touches the chip.
           if (flow.tagId !== null) {
             const outcome = await bindSticker(flow.tagId, habitKey);
-            if (outcome.error) setNotice(outcome.error);
+            announce(outcome, 'Rebound');
             setFlow({ step: 'list' });
             await refresh();
             return;
@@ -183,7 +199,15 @@ export function StickersScreen() {
   }
 
   if (flow.step === 'hold') {
-    return <Holding intent={flow.intent} onCancel={() => setFlow({ step: 'list' })} />;
+    return (
+      <Holding
+        intent={flow.intent}
+        onCancel={() => {
+          void cancelSession();
+          setFlow({ step: 'list' });
+        }}
+      />
+    );
   }
 
   if (flow.step === 'result') {
