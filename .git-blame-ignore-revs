@@ -1,0 +1,5 @@
+# Commits that changed formatting and nothing else.
+# Use with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# chore: declare the style the tree already had
+a84b8426a680bfbbe53b0926d81b872ea6d2593d
