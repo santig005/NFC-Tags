@@ -12,7 +12,8 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Tappable } from '../components/Tappable';
 import { loadHabits } from '../dashboard';
 import type { StoredHabit } from '../snapshot';
 import { colour, space } from '../theme';
@@ -48,6 +49,7 @@ export function HabitsScreen({
 
   return (
     <ScrollView
+      keyboardShouldPersistTaps="handled"
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
@@ -57,13 +59,13 @@ export function HabitsScreen({
       {error ? <Text style={styles.warning}>{error}</Text> : null}
 
       {live.map((habit) => (
-        <Pressable key={habit.key} style={styles.card} onPress={() => onOpen(habit.key)}>
+        <Tappable key={habit.key} style={styles.card} onPress={() => onOpen(habit.key)}>
           <Text style={styles.cardTitle}>
             {habit.definition.icon ? `${habit.definition.icon}  ` : ''}
             {habit.definition.name}
           </Text>
           <Text style={styles.detail}>{describe(habit)}</Text>
-        </Pressable>
+        </Tappable>
       ))}
 
       {live.length === 0 && !loading ? (
@@ -72,9 +74,9 @@ export function HabitsScreen({
         </Text>
       ) : null}
 
-      <Pressable style={styles.create} onPress={onCreate}>
+      <Tappable style={styles.create} onPress={onCreate}>
         <Text style={styles.createText}>+ New habit</Text>
-      </Pressable>
+      </Tappable>
 
       {archived.length > 0 ? (
         <View style={styles.archived}>
@@ -84,9 +86,9 @@ export function HabitsScreen({
             would have nothing to point at.
           </Text>
           {archived.map((habit) => (
-            <Pressable key={habit.key} style={styles.quiet} onPress={() => onOpen(habit.key)}>
+            <Tappable key={habit.key} style={styles.quiet} onPress={() => onOpen(habit.key)}>
               <Text style={styles.quietTitle}>{habit.definition.name}</Text>
-            </Pressable>
+            </Tappable>
           ))}
         </View>
       ) : null}

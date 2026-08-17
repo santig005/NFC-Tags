@@ -139,6 +139,86 @@ export interface Axis {
 }
 
 /**
+ * The instant a day should be drawn against, which is not always now.
+ *
+ * §1.10. `dayAxis` folds `now` into the span so the marker is always somewhere
+ * on the ruler — right for today, and ruinous for any other day: 3 March viewed
+ * in August produced an axis five months wide, so every window rendered at about
+ * 0.6% of the width pinned to the left edge. What the person saw was an empty
+ * rail, and what they concluded was that nothing had been recorded.
+ *
+ * Clamping rather than substituting, so today still passes through untouched and
+ * there is one rule instead of a branch.
+ */
+export function axisReference(today: TodayResponse | null, now: number): number {
+  const spans = (today?.habits ?? []).flatMap((entry) => entry.windows);
+  if (spans.length === 0) return now;
+
+  const opens = Math.min(...spans.map((window) => Date.parse(window.opens_at)));
+  const due = Math.max(...spans.map((window) => Date.parse(window.due_at)));
+
+  return Math.min(Math.max(now, opens), due);
+}
+
+/**
+ * What the plan expected by now, against what is actually in.
+ *
+ * The strip drew the windows and a now-line and left the arithmetic between them
+ * to the reader — which is the question actually being asked several times a
+ * day. This is the answer, and it is taken from the engine rather than
+ * recomputed: `behind_by` is already the sum of what expired windows are still
+ * owed, and it is the number reminders fire on. Deriving a second, prettier
+ * version here would produce a strip that says "behind" on a day the engine
+ * calls on-track, and there is no worse defect available in this app than two
+ * answers to the one question it exists to answer.
+ *
+ * That is also why the shortfall is not interpolated inside an open window. A
+ * window open from noon until six expects its amount *by six*; treating it as
+ * accruing hourly would make the marker disagree with the engine every
+ * afternoon, and being ahead of a deadline is not being behind.
+ */
+export interface Pace {
+  /** What closed windows are still owed. Zero means on pace, or ahead. */
+  behindBy: number;
+  /**
+   * Since when — the deadline of the earliest closed window still owed
+   * something. Null when nothing is owed.
+   *
+   * An instant rather than an amount, because the strip's axis is time: the gap
+   * between this and the now-line *is* how long the day has been slipping, drawn
+   * in the one unit the picture already speaks.
+   */
+  since: number | null;
+  unit: string | null;
+}
+
+/**
+ * Null for a habit with nothing to be behind by.
+ *
+ * A deadline is done or it is not; there is no pace in it, and a marker that
+ * appeared the instant a deadline passed would say the same thing the window's
+ * own colour already says, in a second visual language.
+ */
+export function paceOf(entry: TodayHabit, now: number): Pace | null {
+  const measurable = entry.windows.some((window) => window.expected_value !== null);
+  if (!measurable) return null;
+
+  const behindBy = entry.progress.behind_by;
+  if (behindBy <= 0) return { behindBy: 0, since: null, unit: entry.progress.unit };
+
+  const owed = entry.windows
+    .filter((window) => {
+      const due = Date.parse(window.due_at);
+      const open = window.status === 'pending' || window.status === 'missed';
+      return due <= now && open && window.expected_value !== null;
+    })
+    .map((window) => Date.parse(window.due_at))
+    .sort((a, b) => a - b);
+
+  return { behindBy, since: owed[0] ?? null, unit: entry.progress.unit };
+}
+
+/**
  * Whether drawing the day is worth the space it takes.
  *
  * "Read for five minutes, any time before midnight" is one window covering the

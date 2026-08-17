@@ -8,9 +8,10 @@
  */
 
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { colour, space, tabular } from '../theme';
 import { clearSpans, recentSpans, slowestByTotal } from '../trace';
+import { Tappable } from './Tappable';
 
 /** Anything slower than this is worth looking at rather than scrolling past. */
 const NOTABLE_MS = 400;
@@ -64,10 +65,10 @@ export function TracePanel() {
       )}
 
       <View style={styles.actions}>
-        <Pressable style={styles.button} onPress={refresh}>
+        <Tappable style={styles.button} onPress={refresh}>
           <Text style={styles.buttonText}>Refresh</Text>
-        </Pressable>
-        <Pressable
+        </Tappable>
+        <Tappable
           style={styles.button}
           onPress={() => {
             clearSpans();
@@ -75,7 +76,7 @@ export function TracePanel() {
           }}
         >
           <Text style={styles.buttonText}>Clear</Text>
-        </Pressable>
+        </Tappable>
       </View>
     </View>
   );

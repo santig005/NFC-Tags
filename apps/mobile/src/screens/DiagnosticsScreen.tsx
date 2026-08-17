@@ -15,13 +15,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import { Tappable } from '../components/Tappable';
 import { TracePanel } from '../components/TracePanel';
 import type { MetricRecord, Summary } from '../marks';
 import { byMostRecent, medianOf, summarise } from '../marks';
@@ -59,12 +59,13 @@ export function DiagnosticsScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <ScrollView
+      keyboardShouldPersistTaps="handled"
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
     >
-      <Pressable style={styles.back} onPress={onBack}>
+      <Tappable style={styles.back} onPress={onBack}>
         <Text style={styles.backText}>‹ Settings</Text>
-      </Pressable>
+      </Tappable>
 
       <TracePanel />
 
@@ -107,7 +108,7 @@ export function DiagnosticsScreen({ onBack }: { onBack: () => void }) {
         can see. Budget: {PERCEIVED_BUDGET_MS} ms perceived, cold.
       </Text>
 
-      <Pressable
+      <Tappable
         style={styles.button}
         onPress={() => {
           clearSamples();
@@ -115,7 +116,7 @@ export function DiagnosticsScreen({ onBack }: { onBack: () => void }) {
         }}
       >
         <Text style={styles.buttonText}>Clear samples</Text>
-      </Pressable>
+      </Tappable>
 
       {loading ? <ActivityIndicator color={colour.accent} /> : null}
     </ScrollView>

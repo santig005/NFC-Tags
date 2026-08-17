@@ -9,8 +9,9 @@
  */
 
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { colour, space } from '../theme';
+import { Tappable } from './Tappable';
 
 export function TagOriginField({
   value,
@@ -48,7 +49,7 @@ export function TagOriginField({
       </Text>
 
       {draft !== value ? (
-        <Pressable
+        <Tappable
           style={styles.save}
           onPress={() => {
             setEditing(false);
@@ -56,7 +57,7 @@ export function TagOriginField({
           }}
         >
           <Text style={styles.saveText}>Save origin</Text>
-        </Pressable>
+        </Tappable>
       ) : null}
     </View>
   );

@@ -9,6 +9,7 @@ export type {
   DrainResult,
   EventQueueOptions,
   ReverseResult,
+  StoredEntry,
   TapInput,
   TapResult,
   UndoResult,

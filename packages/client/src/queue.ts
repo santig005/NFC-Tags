@@ -55,6 +55,12 @@ export interface TapInput {
   correction?: Correction | undefined;
 }
 
+/** What `store` stamped an entry with, so a local copy can match it exactly. */
+export interface StoredEntry {
+  client_event_id: string;
+  occurred_at: number;
+}
+
 export type TapResult =
   /** Reached the server. `response` is displayable as-is. */
   | { status: 'synced'; client_event_id: string; response: LogEventResponse }
@@ -161,6 +167,40 @@ export class EventQueue {
     this.newId = options.newId;
     this.backoff = options.backoff ?? {};
     this.maxAttempts = options.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+  }
+
+  /**
+   * Stores an entry durably and stops there.
+   *
+   * Split out of `tap` because a caller that owns its own copy of the log has no
+   * reason to wait for a network it expects to be absent. `tap` awaits the send,
+   * which with an unreachable server means up to the client's whole timeout —
+   * and on this system an unreachable server is the normal state, so the primary
+   * action on the primary screen sat spinning while the number it was about had
+   * already been decided locally.
+   *
+   * What comes back is what the entry was stamped with, so the local row can
+   * carry the same id and the same instant the server will eventually be told
+   * about. Deriving either again would let the two disagree.
+   */
+  async store(input: TapInput): Promise<StoredEntry> {
+    const at = this.now();
+    const entry: QueuedEvent = {
+      client_event_id: this.newId(),
+      kind: 'log',
+      tag_id: input.tag_id,
+      habit_key: input.habit_key,
+      value: input.value,
+      source: input.source ?? 'nfc',
+      occurred_at: input.occurred_at ?? at,
+      ...(input.correction === undefined ? {} : { correction: input.correction }),
+      status: 'pending',
+      attempts: 0,
+      next_attempt_at: at,
+    };
+
+    await this.storage.append(entry);
+    return { client_event_id: entry.client_event_id, occurred_at: entry.occurred_at };
   }
 
   /**

@@ -22,7 +22,8 @@
 
 import type { HabitDefinition } from '@nfc-tags/schemas';
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Tappable } from '../components/Tappable';
 import { loadHabits, saveHabit, setArchived } from '../dashboard';
 import type { HabitDraft, HabitType } from '../habitForm';
 import { fieldsFor, HABIT_TYPES, keyFrom, toDefinition, toDraft, touchesPlan } from '../habitForm';
@@ -131,10 +132,10 @@ export function HabitFormScreen({
   };
 
   return (
-    <ScrollView contentContainerStyle={styles.content}>
-      <Pressable style={styles.back} onPress={onBack}>
+    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <Tappable style={styles.back} onPress={onBack}>
         <Text style={styles.backText}>‹ Habits</Text>
-      </Pressable>
+      </Tappable>
 
       <Text style={styles.title}>{editing ? draft.name || 'Habit' : 'New habit'}</Text>
 
@@ -146,14 +147,14 @@ export function HabitFormScreen({
             everything the habit records.
           </Text>
           {HABIT_TYPES.map((entry) => (
-            <Pressable
+            <Tappable
               key={entry.type}
               style={[styles.option, draft.type === entry.type ? styles.optionOn : null]}
               onPress={() => setDraft({ ...blank(entry.type), name: draft.name, icon: draft.icon })}
             >
               <Text style={styles.optionLabel}>{entry.label}</Text>
               <Text style={styles.optionHint}>{entry.hint}</Text>
-            </Pressable>
+            </Tappable>
           ))}
         </View>
       ) : null}
@@ -222,7 +223,7 @@ export function HabitFormScreen({
               {WEEKDAYS.map((entry, index) => {
                 const on = draft.daysOfWeek.includes(entry.day);
                 return (
-                  <Pressable
+                  <Tappable
                     key={`${entry.day}-${index}`}
                     style={[styles.day, on ? styles.dayOn : null]}
                     onPress={() =>
@@ -237,7 +238,7 @@ export function HabitFormScreen({
                     <Text style={[styles.dayText, on ? styles.dayTextOn : null]}>
                       {entry.label}
                     </Text>
-                  </Pressable>
+                  </Tappable>
                 );
               })}
             </View>
@@ -278,14 +279,14 @@ export function HabitFormScreen({
         </View>
       ) : null}
 
-      <Pressable style={styles.save} onPress={() => void save()} disabled={saving}>
+      <Tappable style={styles.save} onPress={() => void save()} disabled={saving}>
         <Text style={styles.saveText}>
           {saving ? 'Saving…' : editing ? saveLabel(asksAboutDates, effectiveFrom) : 'Create habit'}
         </Text>
-      </Pressable>
+      </Tappable>
 
       {editing ? (
-        <Pressable
+        <Tappable
           style={styles.archive}
           onPress={() =>
             void (async () => {
@@ -297,7 +298,7 @@ export function HabitFormScreen({
           <Text style={styles.archiveText}>
             {archived === null ? 'Archive this habit' : 'Bring it back'}
           </Text>
-        </Pressable>
+        </Tappable>
       ) : null}
 
       {editing && archived === null ? (

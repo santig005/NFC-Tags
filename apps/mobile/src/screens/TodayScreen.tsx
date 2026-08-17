@@ -11,16 +11,9 @@
 
 import type { TodayHabit } from '@nfc-tags/schemas';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  AppState,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { AppState, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { DayStrip } from '../components/DayStrip';
+import { Tappable } from '../components/Tappable';
 import type { Fetched } from '../dashboard';
 import { loadToday, logManual } from '../dashboard';
 import type { Axis, DayEntry, DayNotice, HabitState } from '../day';
@@ -29,10 +22,12 @@ import {
   dayAxis,
   freshnessOf,
   noticeFor,
+  paceOf,
   stripSaysSomething,
   summariseDay,
   untilLabel,
 } from '../day';
+import { announce, notify } from '../notice';
 import { colour, space, tabular } from '../theme';
 
 export function TodayScreen({ onOpenHabit }: { onOpenHabit: (habitKey: string) => void }) {
@@ -43,7 +38,6 @@ export function TodayScreen({ onOpenHabit }: { onOpenHabit: (habitKey: string) =
   });
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -80,15 +74,20 @@ export function TodayScreen({ onOpenHabit }: { onOpenHabit: (habitKey: string) =
     return () => subscription.remove();
   }, [refresh]);
 
+  /**
+   * §1.3: this used to be `try/finally` with no `catch`, invoked as `void log()`.
+   * `logManual` genuinely can reject, and when it did the `finally` cleared
+   * `busy`, the pill returned to normal, nothing was shown and nothing had
+   * changed — a failure with no symptom at all.
+   */
   const log = useCallback(
     async (entry: TodayHabit) => {
       setBusy(entry.habit.key);
       try {
-        const outcome = await logManual(entry.habit.key);
-        // The server's own sentence when it answered, and an honest "queued"
-        // when it did not. Neither is a failure worth an alert.
-        setFlash(outcome.error ?? outcome.message ?? `${entry.habit.name} recorded — not sent yet`);
+        announce(await logManual(entry.habit.key), `${entry.habit.name} recorded`);
         await refresh();
+      } catch (cause) {
+        notify('error', cause instanceof Error ? cause.message : String(cause));
       } finally {
         setBusy(null);
       }
@@ -120,17 +119,16 @@ export function TodayScreen({ onOpenHabit }: { onOpenHabit: (habitKey: string) =
   return (
     <ScrollView
       contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
       <Headline date={state.value?.local_date ?? null} day={day} notice={noticeFor(freshness)} />
 
       {day.entries.length === 0 && !loading ? (
         <Text style={styles.empty}>
-          {state.error ?? 'No habits yet. Create one on the server and pull to refresh.'}
+          {state.error ?? 'No habits yet. Create one in Settings and pull to refresh.'}
         </Text>
       ) : null}
-
-      {flash ? <Text style={styles.flash}>{flash}</Text> : null}
 
       {day.entries
         .filter((row) => row.state !== 'done' && row.state !== 'none')
@@ -234,9 +232,15 @@ function OpenCard({
 }) {
   const { entry, state } = row;
   const attention = state === 'behind' || state === 'missed';
+  const pace = paceOf(entry, now);
 
   return (
-    <Pressable style={[styles.card, attention ? styles.cardAttention : null]} onPress={onOpen}>
+    <Tappable
+      style={[styles.card, attention ? styles.cardAttention : null]}
+      accessibilityRole="button"
+      accessibilityLabel={`${entry.habit.name}. ${entry.message}`}
+      onPress={onOpen}
+    >
       <View style={styles.cardTop}>
         {entry.habit.icon ? <Text style={styles.glyph}>{entry.habit.icon}</Text> : null}
         <Text style={styles.name}>{entry.habit.name}</Text>
@@ -247,24 +251,34 @@ function OpenCard({
       <Text style={[styles.message, messageStyle(state)]}>{entry.message}</Text>
 
       {stripSaysSomething(entry.windows, axis) ? (
-        <DayStrip windows={entry.windows} now={now} axis={axis} />
+        <DayStrip windows={entry.windows} now={now} axis={axis} pace={pace} />
       ) : null}
 
       <View style={styles.actions}>
         <Text style={styles.until}>
+          {/*
+            What the pace is, where the eye already goes for the deadline. The
+            strip's band says since when; this says how much, which is the half
+            a picture cannot carry.
+          */}
+          {pace && pace.behindBy > 0 ? (
+            <Text style={styles.behind}>{formatQuantity(pace.behindBy, pace.unit)} behind · </Text>
+          ) : null}
           {entry.progress.next_due_at === null
             ? ' '
             : untilLabel(Date.parse(entry.progress.next_due_at), now)}
         </Text>
-        <Pressable
+        <Tappable
           style={[styles.pill, busy ? styles.pillBusy : null]}
           disabled={busy}
+          accessibilityRole="button"
+          accessibilityLabel={`Log ${entry.habit.name}`}
           onPress={onLog}
         >
           <Text style={styles.pillText}>{busy ? '…' : logLabel(entry)}</Text>
-        </Pressable>
+        </Tappable>
       </View>
-    </Pressable>
+    </Tappable>
   );
 }
 
@@ -275,9 +289,11 @@ function Settled({ rows, onOpen }: { rows: DayEntry[]; onOpen: (key: string) => 
     <View style={styles.group}>
       <Text style={styles.groupTitle}>Done today</Text>
       {rows.map((row) => (
-        <Pressable
+        <Tappable
           key={row.entry.habit.key}
           style={[styles.card, styles.cardQuiet]}
+          accessibilityRole="button"
+          accessibilityLabel={`${row.entry.habit.name}, done`}
           onPress={() => onOpen(row.entry.habit.key)}
         >
           <View style={styles.cardTop}>
@@ -287,7 +303,7 @@ function Settled({ rows, onOpen }: { rows: DayEntry[]; onOpen: (key: string) => 
               <Text style={styles.streak}>🔥 {row.entry.streak_days}</Text>
             ) : null}
           </View>
-        </Pressable>
+        </Tappable>
       ))}
     </View>
   );
@@ -380,7 +396,6 @@ const styles = StyleSheet.create({
   bannerText: { color: '#f0c987', fontSize: 12, lineHeight: 17 },
 
   empty: { color: colour.muted, fontSize: 14, lineHeight: 20 },
-  flash: { color: colour.done, fontSize: 13, lineHeight: 18 },
 
   card: {
     backgroundColor: colour.card,
@@ -401,7 +416,8 @@ const styles = StyleSheet.create({
   message: { fontSize: 13 },
 
   actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  until: { color: colour.dim, fontSize: 11, ...tabular },
+  until: { color: colour.muted, fontSize: 11, ...tabular },
+  behind: { color: colour.behind, fontWeight: '600' },
   pill: {
     borderWidth: 1,
     borderColor: '#33414f',

@@ -1,11 +1,13 @@
 import type { TodayHabit, TodayWindow } from '@nfc-tags/schemas';
 import { describe, expect, it } from 'vitest';
 import {
+  axisReference,
   dayAxis,
   editabilityOf,
   freshnessOf,
   noticeFor,
   noticeShape,
+  paceOf,
   stateOf,
   stripSaysSomething,
   summariseDay,
@@ -134,6 +136,93 @@ describe('summariseDay', () => {
 
   it('survives having nothing to show', () => {
     expect(summariseDay(null, at(16))).toMatchObject({ done: 0, applicable: 0, nextDueAt: null });
+  });
+});
+
+describe('axisReference', () => {
+  const day = { habits: [habit()] } as never;
+
+  it('leaves today alone', () => {
+    expect(axisReference(day, at(15))).toBe(at(15));
+  });
+
+  it('clamps a moment months after the day it is drawing', () => {
+    // §1.10. Unclamped, `dayAxis` folded `now` in and produced a ruler five
+    // months wide, so every window rendered at about 0.6% of the width pinned
+    // left. The person saw an empty rail and concluded nothing was recorded.
+    expect(axisReference(day, at(15) + 150 * 86_400_000)).toBe(at(20));
+  });
+
+  it('clamps a moment before the day opened', () => {
+    expect(axisReference(day, at(2))).toBe(at(7));
+  });
+
+  it('has nothing to clamp against on a day with no windows', () => {
+    expect(axisReference({ habits: [] } as never, at(15))).toBe(at(15));
+  });
+});
+
+describe('paceOf', () => {
+  it('is quiet when the engine says nothing is owed', () => {
+    // The marker exists to answer "what should I be at by now". When the answer
+    // is "this", it must not draw anything: a signal that is always on is not a
+    // signal, and it would be the fourth visual language for one fact.
+    expect(paceOf(habit(), at(12))).toEqual({ behindBy: 0, since: null, unit: 'ml' });
+  });
+
+  it('takes the shortfall from the engine rather than recomputing it', () => {
+    // Two answers to the one question this app exists to answer is the worst
+    // defect available here — the strip would say "behind" on a day the
+    // reminders call on-track.
+    const entry = habit({
+      progress: { ...habit().progress, behind_by: 500, done: 0 },
+      windows: [window(0, at(7), at(11)), window(1, at(11), at(20))],
+    });
+
+    expect(paceOf(entry, at(12))?.behindBy).toBe(500);
+  });
+
+  it('dates the shortfall to the first deadline that went unmet', () => {
+    // The strip's axis is time, so what it can draw honestly is *since when*.
+    const entry = habit({
+      progress: { ...habit().progress, behind_by: 1000 },
+      windows: [window(0, at(7), at(9)), window(1, at(9), at(11)), window(2, at(11), at(20))],
+    });
+
+    expect(paceOf(entry, at(12))?.since).toBe(at(9));
+  });
+
+  it('ignores a window that is still open, however far into it now is', () => {
+    // Being ahead of a deadline is not being behind. Prorating inside a window
+    // would make the marker disagree with `behind_by` every afternoon.
+    const entry = habit({
+      progress: { ...habit().progress, behind_by: 0 },
+      windows: [window(0, at(7), at(20))],
+    });
+
+    expect(paceOf(entry, at(19, 55))?.behindBy).toBe(0);
+  });
+
+  it('says nothing at all for a habit with no expected amounts', () => {
+    // A deadline is done or it is not, and a marker there would repeat what the
+    // window's own colour already says.
+    const entry = habit({
+      windows: [window(0, at(7), at(23), { expected_value: null })],
+    });
+
+    expect(paceOf(entry, at(12))).toBeNull();
+  });
+
+  it('does not date a shortfall to a window that was satisfied late', () => {
+    const entry = habit({
+      progress: { ...habit().progress, behind_by: 500 },
+      windows: [
+        window(0, at(7), at(9), { status: 'satisfied', filled_value: 500 }),
+        window(1, at(9), at(11)),
+      ],
+    });
+
+    expect(paceOf(entry, at(12))?.since).toBe(at(11));
   });
 });
 

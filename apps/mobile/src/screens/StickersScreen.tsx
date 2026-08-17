@@ -26,9 +26,9 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import type { StyleProp, ViewStyle } from 'react-native';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { TagOriginField } from '../components/TagOriginField';
+import { Tappable } from '../components/Tappable';
 import type { StickerBoard } from '../dashboard';
 import { bindSticker, loadStickers, retireSticker } from '../dashboard';
 import type { StickerVerdict } from '../ndef';
@@ -230,7 +230,6 @@ export function StickersScreen() {
       <View style={styles.actions}>
         <Tappable
           style={styles.primary}
-          hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Read a chip"
           onPress={() => setFlow({ step: 'hold', intent: 'read' })}
@@ -239,7 +238,6 @@ export function StickersScreen() {
         </Tappable>
         <Tappable
           style={styles.secondary}
-          hitSlop={8}
           accessibilityRole="button"
           accessibilityLabel="Write a new sticker"
           onPress={() => setFlow({ step: 'habit', tagId: null, title: 'This sticker will log' })}
@@ -269,29 +267,6 @@ export function StickersScreen() {
   );
 }
 
-/**
- * A `Pressable` that moves when touched.
- *
- * §1.1 of the interface audit: about thirty pressables in the app and not one of
- * them acknowledged a touch, on paths that can block. People tap again, and a
- * second tap on this screen means a second chip operation.
- */
-function Tappable({
-  style,
-  children,
-  ...rest
-}: Omit<React.ComponentProps<typeof Pressable>, 'style'> & { style?: StyleProp<ViewStyle> }) {
-  return (
-    <Pressable
-      {...rest}
-      android_ripple={{ color: '#ffffff18' }}
-      style={({ pressed }) => [style, pressed ? styles.pressed : null]}
-    >
-      {children}
-    </Pressable>
-  );
-}
-
 function RadioNotice({ state }: { state: 'ready' | 'disabled' | 'unsupported' | 'unknown' }) {
   if (state === 'ready' || state === 'unknown') return null;
 
@@ -304,7 +279,7 @@ function RadioNotice({ state }: { state: 'ready' | 'disabled' | 'unsupported' | 
   return (
     <View style={styles.warnRow}>
       <Text style={styles.warn}>NFC is switched off.</Text>
-      <Tappable style={styles.pill} hitSlop={8} onPress={() => void openNfcSettings()}>
+      <Tappable style={styles.pill} onPress={() => void openNfcSettings()}>
         <Text style={styles.pillText}>Open settings</Text>
       </Tappable>
     </View>
@@ -346,21 +321,21 @@ function Sticker({
       ) : null}
 
       <View style={styles.row}>
-        <Tappable style={styles.pill} hitSlop={8} accessibilityRole="button" onPress={onRebind}>
+        <Tappable style={styles.pill} accessibilityRole="button" onPress={onRebind}>
           <Text style={styles.pillText}>Rebind</Text>
         </Tappable>
         <View style={styles.spacer} />
         {confirming ? (
           <>
-            <Tappable style={styles.quiet} hitSlop={8} onPress={() => setConfirming(false)}>
+            <Tappable style={styles.quiet} onPress={() => setConfirming(false)}>
               <Text style={styles.quietText}>Keep</Text>
             </Tappable>
-            <Tappable style={styles.danger} hitSlop={8} onPress={onRetire}>
+            <Tappable style={styles.danger} onPress={onRetire}>
               <Text style={styles.dangerText}>Retire it</Text>
             </Tappable>
           </>
         ) : (
-          <Tappable style={styles.quiet} hitSlop={8} onPress={() => setConfirming(true)}>
+          <Tappable style={styles.quiet} onPress={() => setConfirming(true)}>
             <Text style={styles.quietText}>Retire</Text>
           </Tappable>
         )}
@@ -384,7 +359,7 @@ function HabitPicker({
 
   return (
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <Tappable style={styles.back} hitSlop={8} accessibilityRole="button" onPress={onBack}>
+      <Tappable style={styles.back} accessibilityRole="button" onPress={onBack}>
         <Text style={styles.backText}>‹ Stickers</Text>
       </Tappable>
       <Text style={styles.title}>{title}</Text>
@@ -429,7 +404,7 @@ function Holding({ intent, onCancel }: { intent: 'read' | 'write'; onCancel: () 
           ? 'Nothing is written. This only says what is already on it.'
           : 'Two records go on, and they are read straight back off to check. Keep it still.'}
       </Text>
-      <Tappable style={styles.quiet} hitSlop={8} accessibilityRole="button" onPress={onCancel}>
+      <Tappable style={styles.quiet} accessibilityRole="button" onPress={onCancel}>
         <Text style={styles.quietText}>Cancel</Text>
       </Tappable>
     </View>
@@ -467,7 +442,7 @@ function ResultPanel({
 
   return (
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-      <Tappable style={styles.back} hitSlop={8} accessibilityRole="button" onPress={onDone}>
+      <Tappable style={styles.back} accessibilityRole="button" onPress={onDone}>
         <Text style={styles.backText}>‹ Stickers</Text>
       </Tappable>
 
@@ -495,7 +470,7 @@ function ResultPanel({
       )}
 
       {verdict && 'tagId' in verdict ? (
-        <Tappable style={styles.secondary} hitSlop={8} onPress={() => onRebind(verdict.tagId)}>
+        <Tappable style={styles.secondary} onPress={() => onRebind(verdict.tagId)}>
           <Text style={styles.secondaryText}>
             {known ? 'Point it at another habit' : 'Bind this id to a habit'}
           </Text>
@@ -509,11 +484,7 @@ function ResultPanel({
         strand every entry already recorded against it.
       */}
       {verdict && (verdict.kind === 'wrong-order' || verdict.kind === 'no-app-record') && known ? (
-        <Tappable
-          style={styles.primary}
-          hitSlop={8}
-          onPress={() => onWriteHere(verdict.tagId, known.habitKey)}
-        >
+        <Tappable style={styles.primary} onPress={() => onWriteHere(verdict.tagId, known.habitKey)}>
           <Text style={styles.primaryText}>Rewrite it correctly</Text>
         </Tappable>
       ) : null}
@@ -631,7 +602,6 @@ const styles = StyleSheet.create({
   warnRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   hint: { color: colour.muted, fontSize: 11.5, lineHeight: 17 },
   label: { color: colour.muted, fontSize: 11 },
-  pressed: { opacity: 0.6 },
 
   back: { alignSelf: 'flex-start' },
   backText: { color: colour.accent, fontSize: 13 },

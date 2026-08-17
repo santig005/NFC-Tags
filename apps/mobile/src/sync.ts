@@ -543,6 +543,10 @@ export function buildApi(settings: Settings): ApiClient {
     baseUrl: settings.baseUrl,
     token: settings.token,
     fetch: reactNativeFetch,
+    // The destination is a laptop on the same Wi-Fi, so ten seconds of waiting
+    // never turns into an answer — it only decides how long something on screen
+    // is allowed to sit still before admitting the server is asleep.
+    timeoutMs: 2500,
   });
 }
 

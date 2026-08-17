@@ -11,7 +11,8 @@
  */
 
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import { Tappable } from '../components/Tappable';
 import { colour, space, tabular } from '../theme';
 import type { Check } from './engineOnDevice';
 import { runEngineSpike } from './engineOnDevice';
@@ -44,7 +45,7 @@ export function EngineSpikePanel() {
         <CheckRow key={check.name} check={check} />
       ))}
 
-      <Pressable
+      <Tappable
         style={styles.button}
         onPress={() => {
           setExpanded((previous) => !previous);
@@ -52,7 +53,7 @@ export function EngineSpikePanel() {
         }}
       >
         <Text style={styles.buttonText}>{expanded ? 'Show failures only' : 'Show all checks'}</Text>
-      </Pressable>
+      </Tappable>
     </View>
   );
 }

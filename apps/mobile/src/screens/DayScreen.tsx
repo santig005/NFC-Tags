@@ -22,7 +22,8 @@
 
 import type { TodayResponse } from '@nfc-tags/schemas';
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Tappable } from '../components/Tappable';
 import type { Fetched } from '../dashboard';
 import { loadBackfillPolicies, loadDay } from '../dashboard';
 import type { BackfillPolicy, DayEditability } from '../day';
@@ -92,9 +93,9 @@ export function DayScreen({
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
-      <Pressable style={styles.back} onPress={onBack}>
+      <Tappable style={styles.back} onPress={onBack}>
         <Text style={styles.backText}>‹ History</Text>
-      </Pressable>
+      </Tappable>
 
       <Text style={styles.title}>{longDate(localDate)}</Text>
       <Text style={styles.subtitle}>
@@ -106,7 +107,7 @@ export function DayScreen({
       {state.error ? <Text style={styles.warning}>{state.error}</Text> : null}
 
       {applicable.map((habit) => (
-        <Pressable
+        <Tappable
           key={habit.habit.key}
           style={styles.card}
           onPress={() => onOpenEntries(habit.habit.key)}
@@ -138,12 +139,12 @@ export function DayScreen({
               effective date defaulting to this day rather than to today. The
               button names the habit and the day so it reads as the assertion it
               is, rather than as "edit". */}
-          <Pressable style={styles.goal} onPress={() => onEditGoal(habit.habit.key, localDate)}>
+          <Tappable style={styles.goal} onPress={() => onEditGoal(habit.habit.key, localDate)}>
             <Text style={styles.goalText}>
               Change what {habit.habit.name} asked for, from this day onward
             </Text>
-          </Pressable>
-        </Pressable>
+          </Tappable>
+        </Tappable>
       ))}
 
       {applicable.length > 0 ? (

@@ -15,7 +15,9 @@
 
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
-import { AppState, BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, BackHandler, StyleSheet, Text, View } from 'react-native';
+import { Snackbar } from './components/Snackbar';
+import { Tappable } from './components/Tappable';
 import { prepareNotifications } from './notifications';
 import { ensureNotificationPermission } from './permissions';
 import { DayScreen } from './screens/DayScreen';
@@ -97,33 +99,64 @@ export function App() {
     return () => subscription.remove();
   }, [refresh]);
 
+  /**
+   * One answer to "back", for both buttons.
+   *
+   * §1.13: the hardware button did `setStacked(null)` unconditionally while the
+   * on-screen one returned a habit's entries to the day they were opened from.
+   * So History → 3 March → Water → hardware back landed on Today, losing the day
+   * being corrected — which the comment beside the on-screen handler called "the
+   * one thing this must not do". Two implementations of one rule is how a rule
+   * gets kept in one of them.
+   *
+   * Returns whether anything was unwound, which is exactly what `BackHandler`
+   * wants: false lets Android close the app rather than trapping someone in a
+   * screen with no way out.
+   */
+  const goBack = useCallback((): boolean => {
+    if (stacked === null) {
+      if (tab === 'today') return false;
+      setTab('today');
+      return true;
+    }
+
+    if (stacked.screen === 'habit' && stacked.localDate !== undefined) {
+      // Back to the day it was opened from, not out to the tabs.
+      setStacked({ screen: 'day', localDate: stacked.localDate });
+    } else if (stacked.screen === 'habitForm' && stacked.from === 'habits') {
+      // Editing a goal reached through Settings returns to the list it came
+      // from; one reached from a past day returns to the tabs, because landing
+      // in Settings would lose the day being looked at.
+      setStacked({ screen: 'habits' });
+    } else {
+      setStacked(null);
+    }
+
+    refresh();
+    return true;
+  }, [stacked, tab, refresh]);
+
   useEffect(() => {
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (stacked !== null) {
-        setStacked(null);
-        return true;
-      }
-      if (tab !== 'today') {
-        setTab('today');
-        return true;
-      }
-      // Nothing left to unwind: let Android close the app rather than trapping
-      // the user in a screen with no way out.
-      return false;
-    });
+    const subscription = BackHandler.addEventListener('hardwareBackPress', goBack);
     return () => subscription.remove();
-  }, [stacked, tab]);
+  }, [goBack]);
 
   return (
     <View style={styles.screen}>
       <StatusBar style="light" />
       <View style={styles.body}>{renderScreen()}</View>
 
+      {/* Above the tab bar, so a confirmation is never below the fold. §1.5. */}
+      <Snackbar />
+
       <View style={styles.tabbar}>
         {TABS.map((entry) => (
-          <Pressable
+          <Tappable
             key={entry.key}
             style={styles.tab}
+            accessibilityRole="tab"
+            accessibilityLabel={entry.label}
+            accessibilityState={{ selected: tab === entry.key }}
             onPress={() => {
               setStacked(null);
               setTab(entry.key);
@@ -136,7 +169,7 @@ export function App() {
             <Text style={[styles.tabLabel, tab === entry.key ? styles.tabOn : null]}>
               {entry.label}
             </Text>
-          </Pressable>
+          </Tappable>
         ))}
       </View>
     </View>
@@ -149,22 +182,13 @@ export function App() {
           key={`habit-${stacked.habitKey}-${stacked.localDate ?? 'today'}-${generation}`}
           habitKey={stacked.habitKey}
           {...(stacked.localDate === undefined ? {} : { localDate: stacked.localDate })}
-          onBack={() => {
-            // Back to the day it was opened from, not out to the tabs — losing
-            // the day you were correcting is the one thing this must not do.
-            setStacked(
-              stacked.localDate === undefined
-                ? null
-                : { screen: 'day', localDate: stacked.localDate },
-            );
-            refresh();
-          }}
+          onBack={goBack}
         />
       );
     }
 
     if (stacked?.screen === 'diagnostics') {
-      return <DiagnosticsScreen onBack={() => setStacked(null)} />;
+      return <DiagnosticsScreen onBack={goBack} />;
     }
 
     if (stacked?.screen === 'habits') {
@@ -183,12 +207,7 @@ export function App() {
           key={`habit-form-${stacked.habitKey ?? 'new'}-${generation}`}
           habitKey={stacked.habitKey}
           today={stacked.effectiveFrom ?? localToday()}
-          onBack={() => {
-            // Back to where it was opened from. Editing a goal from a past day
-            // and landing in Settings would lose the day you were looking at.
-            setStacked(stacked.from === 'day' ? null : { screen: 'habits' });
-            refresh();
-          }}
+          onBack={goBack}
         />
       );
     }
@@ -198,10 +217,7 @@ export function App() {
         <DayScreen
           key={`day-${stacked.localDate}-${generation}`}
           localDate={stacked.localDate}
-          onBack={() => {
-            setStacked(null);
-            refresh();
-          }}
+          onBack={goBack}
           onEditGoal={(habitKey, effectiveFrom) =>
             setStacked({ screen: 'habitForm', habitKey, effectiveFrom, from: 'day' })
           }

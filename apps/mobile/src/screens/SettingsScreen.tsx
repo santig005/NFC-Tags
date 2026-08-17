@@ -7,7 +7,8 @@
  * at all on the other days.
  */
 
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Tappable } from '../components/Tappable';
 import { SyncPanel } from '../SyncPanel';
 import { colour, space } from '../theme';
 
@@ -21,13 +22,13 @@ export function SettingsScreen({
   onChanged?: () => void;
 }) {
   return (
-    <ScrollView contentContainerStyle={styles.content}>
+    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={styles.title}>Settings</Text>
 
       <SyncPanel onChanged={onChanged} />
 
       <Text style={styles.sectionTitle}>Habits</Text>
-      <Pressable style={styles.rowCard} onPress={onOpenHabits}>
+      <Tappable style={styles.rowCard} onPress={onOpenHabits}>
         <View style={styles.row}>
           <Text style={styles.rowLabel}>Habits and goals</Text>
           <View style={styles.spacer} />
@@ -37,10 +38,10 @@ export function SettingsScreen({
           Add one, change what it asks for, or archive it. Changes are saved here first and reach
           the server on the next sync.
         </Text>
-      </Pressable>
+      </Tappable>
 
       <Text style={styles.sectionTitle}>Diagnostics</Text>
-      <Pressable style={styles.rowCard} onPress={onOpenDiagnostics}>
+      <Tappable style={styles.rowCard} onPress={onOpenDiagnostics}>
         <View style={styles.row}>
           <Text style={styles.rowLabel}>Tap stopwatch</Text>
           <View style={styles.spacer} />
@@ -49,7 +50,7 @@ export function SettingsScreen({
         <Text style={styles.rowHint}>
           Startup and tap timings from real taps. Kept for the next time the startup path changes.
         </Text>
-      </Pressable>
+      </Tappable>
     </ScrollView>
   );
 }

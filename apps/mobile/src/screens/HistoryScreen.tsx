@@ -16,7 +16,8 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Tappable } from '../components/Tappable';
 import type { Fetched, MonthView } from '../dashboard';
 import { loadMonth } from '../dashboard';
 import { addMonths, boundsFor, canGoBack, canGoForward, monthCells, monthOf } from '../month';
@@ -58,11 +59,12 @@ export function HistoryScreen({ onOpenDay }: { onOpenDay: (localDate: string) =>
 
   return (
     <ScrollView
+      keyboardShouldPersistTaps="handled"
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
       <View style={styles.header}>
-        <Pressable
+        <Tappable
           style={styles.arrow}
           disabled={!canGoBack(shown, bounds)}
           onPress={() => setMonth(addMonths(shown, -1))}
@@ -70,11 +72,11 @@ export function HistoryScreen({ onOpenDay }: { onOpenDay: (localDate: string) =>
           <Text style={[styles.arrowText, canGoBack(shown, bounds) ? null : styles.arrowOff]}>
             ‹
           </Text>
-        </Pressable>
+        </Tappable>
 
         <Text style={styles.title}>{monthName(shown)}</Text>
 
-        <Pressable
+        <Tappable
           style={styles.arrow}
           disabled={!canGoForward(shown, bounds)}
           onPress={() => setMonth(addMonths(shown, 1))}
@@ -82,7 +84,7 @@ export function HistoryScreen({ onOpenDay }: { onOpenDay: (localDate: string) =>
           <Text style={[styles.arrowText, canGoForward(shown, bounds) ? null : styles.arrowOff]}>
             ›
           </Text>
-        </Pressable>
+        </Tappable>
       </View>
 
       <Text style={styles.subtitle}>Tap a day to see it, or to correct it.</Text>
@@ -105,7 +107,7 @@ export function HistoryScreen({ onOpenDay }: { onOpenDay: (localDate: string) =>
           const isToday = cell.localDate === view?.today;
 
           return (
-            <Pressable
+            <Tappable
               key={cell.localDate}
               style={[styles.cell, styles.day, isToday ? styles.today : null]}
               onPress={() => onOpenDay(cell.localDate!)}
@@ -114,7 +116,7 @@ export function HistoryScreen({ onOpenDay }: { onOpenDay: (localDate: string) =>
                 {Number(cell.localDate.slice(8))}
               </Text>
               <View style={[styles.pip, { backgroundColor: pipColour(day) }]} />
-            </Pressable>
+            </Tappable>
           );
         })}
       </View>

@@ -12,16 +12,9 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  AppState,
-  Pressable,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ActivityIndicator, AppState, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ensureBackgroundSync } from './background';
+import { Tappable } from './components/Tappable';
 import { ensureNotificationPermission } from './permissions';
 import type { Settings } from './settings';
 import { readSettings, writeSettings } from './settings';
@@ -139,13 +132,13 @@ export function SyncPanel({ onChanged }: { onChanged?: () => void }) {
           autoCorrect={false}
         />
 
-        <Pressable
+        <Tappable
           style={[styles.button, !baseUrl || !token ? styles.buttonDisabled : null]}
           disabled={!baseUrl || !token}
           onPress={() => void save()}
         >
           <Text style={styles.buttonText}>Save and sync</Text>
-        </Pressable>
+        </Tappable>
       </View>
     );
   }
@@ -159,12 +152,12 @@ export function SyncPanel({ onChanged }: { onChanged?: () => void }) {
 
       {outcome ? <Outcome outcome={outcome} /> : null}
 
-      <Pressable style={styles.button} disabled={busy} onPress={() => void sync()}>
+      <Tappable style={styles.button} disabled={busy} onPress={() => void sync()}>
         <Text style={styles.buttonText}>{busy ? 'Syncing…' : 'Sync now'}</Text>
-      </Pressable>
-      <Pressable style={styles.link} onPress={() => setPhase('setup')}>
+      </Tappable>
+      <Tappable style={styles.link} onPress={() => setPhase('setup')}>
         <Text style={styles.linkText}>Change server or token</Text>
-      </Pressable>
+      </Tappable>
     </View>
   );
 }

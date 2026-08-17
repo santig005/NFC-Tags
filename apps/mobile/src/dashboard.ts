@@ -29,7 +29,7 @@ import {
   writeLocalHabit,
 } from './snapshot';
 import type { SqlDatabase } from './sql';
-import { buildApi, buildQueue, database, replanReminders } from './sync';
+import { buildApi, buildQueue, database, replanReminders, syncNow } from './sync';
 import type { LocalTag } from './tags';
 import { bindTag, listTags, unbindTag } from './tags';
 import { traced } from './trace';
@@ -285,49 +285,65 @@ export interface LogOutcome {
  * and collapses on retry the same way. `manual` rather than `nfc` is not a
  * detail: the debounce that absorbs a bounced NFC read must never swallow two
  * servings somebody logged on purpose.
+ *
+ * **Stored, counted, and only then sent** — and the order is the whole of
+ * what-the-app-looks-like §1.2. This used to `await queue.tap()`, which stores
+ * durably and then waits for the network, so with the server unreachable — the
+ * declared normal state of this system — the primary action on the primary
+ * screen sat showing `…` for the whole client timeout while the number it was
+ * about had already been decided locally. Nothing was at risk; it simply looked
+ * broken, which on a path with no press feedback is indistinguishable from an
+ * ignored tap, so people tapped again.
+ *
+ * Delivery is left to `syncNow`, kicked off and not awaited. It is the only
+ * thing that pushes habits and stickers before draining, and a bare drain from
+ * here would send an entry ahead of the habit or the sticker it names — which
+ * comes back permanent.
+ *
+ * A phone with no server configured logs perfectly well now. It is the writer;
+ * a destination it has not been given yet is not its problem.
  */
 export async function logManual(habitKey: string, value?: number): Promise<LogOutcome> {
   const db = await database();
   const settings = await readSettings(db);
-  if (!settings) return { synced: false, error: NOT_SET_UP };
 
-  const queue = buildQueue(buildApi(settings), new SqliteQueueStorage(db));
-  const result = await queue.tap({
+  const queue = buildQueue(buildApi(settings ?? OFFLINE), new SqliteQueueStorage(db));
+  const stored = await queue.store({
     habit_key: habitKey,
     source: 'manual',
     ...(value === undefined ? {} : { value }),
   });
 
   // Into the local log as well as the queue, so the number moves now rather than
-  // when a sync comes back. `step_value` is resolved by the engine when no value
-  // was given, the same way the server resolves it.
-  if (result.status !== 'rejected') {
-    // Read back from the queue rather than stamped again here, so the local row
-    // carries the same instant the server will eventually be told about — and so
-    // the step is resolved against the plan in force on *that* day.
-    const occurredAt = (await queuedAt(db, result.client_event_id)) ?? Date.now();
+  // when a sync comes back. The instant comes from what the queue stamped rather
+  // than being taken again here, so the local row carries the same one the
+  // server will eventually be told about — and so the step is resolved against
+  // the plan in force on *that* day.
+  await recordLocalEvent(db, {
+    clientEventId: stored.client_event_id,
+    habitKey,
+    source: 'manual',
+    occurredAt: stored.occurred_at,
+    value: value ?? (await stepValueOf(db, habitKey, stored.occurred_at)),
+  });
 
-    await recordLocalEvent(db, {
-      clientEventId: result.client_event_id,
-      habitKey,
-      source: 'manual',
-      occurredAt,
-      value: value ?? (await stepValueOf(db, habitKey, occurredAt)),
-    });
+  // The day just changed, so the nudges about it may have stopped being
+  // deserved. Unguarded: a manual log is stamped now, so it is always today.
+  await replanReminders(db);
 
-    // The day just changed, so the nudges about it may have stopped being
-    // deserved. Unguarded: a manual log is stamped now, so it is always today.
-    await replanReminders(db);
-  }
+  if (settings) void syncNow().catch(() => undefined);
 
-  if (result.status === 'synced') {
-    return { synced: true, message: result.response.message };
-  }
-  if (result.status === 'rejected') {
-    return { synced: false, error: result.reason };
-  }
   return { synced: false };
 }
+
+/**
+ * A destination that is never reached, for a phone that has not been given one.
+ *
+ * `EventQueue` needs a client to be constructed, and `store` never touches it.
+ * Nothing drains with this in place — `syncNow` returns early without settings —
+ * so it exists only to keep the durable half from depending on the network half.
+ */
+const OFFLINE: Settings = { baseUrl: '', token: '' };
 
 /**
  * Takes an entry back.
@@ -454,15 +470,6 @@ async function stepValueOf(db: SqlDatabase, habitKey: string, at: number): Promi
   // The engine's own default for a habit with no step: one of whatever it counts.
   const habit = (await readHabits(db)).find((candidate) => candidate.key === habitKey);
   return habit?.definition.step_value ?? 1;
-}
-
-/** The instant the queue stamped an entry with, so the local copy matches it. */
-async function queuedAt(db: SqlDatabase, clientEventId: string): Promise<number | null> {
-  const rows = await db.all<{ occurred_at: number }>(
-    'SELECT occurred_at FROM queue WHERE client_event_id = ?',
-    [clientEventId],
-  );
-  return rows[0]?.occurred_at ?? null;
 }
 
 /**

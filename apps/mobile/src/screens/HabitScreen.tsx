@@ -13,19 +13,13 @@
 
 import type { EventEntry, TodayHabit } from '@nfc-tags/schemas';
 import { useCallback, useEffect, useState } from 'react';
-import {
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { DayStrip } from '../components/DayStrip';
+import { Tappable } from '../components/Tappable';
 import { loadDay, loadEntries, loadToday, logCorrection, logManual, undoEntry } from '../dashboard';
 import type { Axis } from '../day';
-import { clockOf, dayAxis } from '../day';
+import { axisReference, clockOf, dayAxis, paceOf } from '../day';
+import { announce, notify } from '../notice';
 import { colour, space, tabular } from '../theme';
 
 export function HabitScreen({
@@ -62,7 +56,7 @@ export function HabitScreen({
         loadEntries(habitKey, localDate),
       ]);
       setEntry(today.value?.habits.find((row) => row.habit.key === habitKey) ?? null);
-      setAxis(dayAxis(today.value, Date.now()));
+      setAxis(dayAxis(today.value, axisReference(today.value, Date.now())));
       setEntries(day.value ?? []);
       setNotice(day.error ?? today.error ?? null);
     } finally {
@@ -74,13 +68,22 @@ export function HabitScreen({
     void refresh();
   }, [refresh]);
 
+  /**
+   * §1.3 and §1.4. This had no `catch`, so a rejection cleared `busy` and showed
+   * nothing at all; and it flattened an error and a confirmation into one grey
+   * string, so "Not set up yet" and "Water recorded" were the same sentence in
+   * the same slot. The tone now travels with the text, and it is drawn once at
+   * the bottom of the app rather than wherever this screen happens to be scrolled
+   * to.
+   */
   const act = useCallback(
     async (run: () => Promise<{ synced: boolean; message?: string; error?: string }>) => {
       setBusy(true);
       try {
-        const outcome = await run();
-        setNotice(outcome.error ?? outcome.message ?? 'Saved — not sent yet');
+        announce(await run(), 'Saved');
         await refresh();
+      } catch (cause) {
+        notify('error', cause instanceof Error ? cause.message : String(cause));
       } finally {
         setBusy(false);
       }
@@ -93,12 +96,13 @@ export function HabitScreen({
 
   return (
     <ScrollView
+      keyboardShouldPersistTaps="handled"
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
-      <Pressable style={styles.back} onPress={onBack}>
-        <Text style={styles.backText}>‹ Today</Text>
-      </Pressable>
+      <Tappable style={styles.back} onPress={onBack}>
+        <Text style={styles.backText}>{localDate === undefined ? '‹ Today' : '‹ Back'}</Text>
+      </Tappable>
 
       <View style={styles.head}>
         <Text style={styles.title}>
@@ -113,12 +117,19 @@ export function HabitScreen({
       {entry ? (
         <>
           <Text style={styles.message}>{entry.message}</Text>
-          <DayStrip windows={entry.windows} now={Date.now()} axis={axis} showEnds height={11} />
+          <DayStrip
+            windows={entry.windows}
+            now={Date.now()}
+            axis={axis}
+            pace={paceOf(entry, Date.now())}
+            showEnds
+            height={11}
+          />
         </>
       ) : null}
 
       <View style={styles.actions}>
-        <Pressable
+        <Tappable
           style={[styles.primary, busy ? styles.busy : null]}
           disabled={busy}
           onPress={() =>
@@ -128,7 +139,7 @@ export function HabitScreen({
           }
         >
           <Text style={styles.primaryText}>{busy ? '…' : 'Log one'}</Text>
-        </Pressable>
+        </Tappable>
 
         <TextInput
           style={styles.amount}
@@ -139,7 +150,7 @@ export function HabitScreen({
           keyboardType="numeric"
           inputMode="decimal"
         />
-        <Pressable
+        <Tappable
           style={[styles.secondary, customValid && !busy ? null : styles.busy]}
           disabled={!customValid || busy}
           onPress={() =>
@@ -157,17 +168,19 @@ export function HabitScreen({
           }
         >
           <Text style={styles.secondaryText}>Add</Text>
-        </Pressable>
+        </Tappable>
       </View>
 
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
 
       <Text style={styles.sectionTitle}>
-        Today · {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
+        {dayLabel(localDate)} · {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
       </Text>
 
       {entries.length === 0 && !loading ? (
-        <Text style={styles.empty}>Nothing logged today.</Text>
+        <Text style={styles.empty}>
+          Nothing logged {localDate === undefined ? 'today' : 'that day'}.
+        </Text>
       ) : null}
 
       {entries.map((row) => (
@@ -198,12 +211,30 @@ function Entry({ entry, busy, onUndo }: { entry: EventEntry; busy: boolean; onUn
       </Text>
       <View style={styles.spacer} />
       {gone ? null : (
-        <Pressable disabled={busy} onPress={onUndo} hitSlop={12}>
+        <Tappable disabled={busy} onPress={onUndo} hitSlop={12}>
           <Text style={styles.remove}>×</Text>
-        </Pressable>
+        </Tappable>
       )}
     </View>
   );
+}
+
+/**
+ * §1.9: this heading said "Today" while showing 3 March, hardcoded and never
+ * reading `localDate` — on the screen where entries get deleted, under a title
+ * naming a different day.
+ */
+function dayLabel(localDate: string | undefined): string {
+  if (localDate === undefined) return 'Today';
+
+  const [year, month, day] = localDate.split('-').map(Number);
+  if (!year || !month || !day) return localDate;
+  // Built as a local date rather than parsed as an instant, so it cannot land on
+  // the previous day in a negative offset.
+  return new Date(year, month - 1, day).toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'long',
+  });
 }
 
 function formatQuantity(value: number, unit: string | null): string {
