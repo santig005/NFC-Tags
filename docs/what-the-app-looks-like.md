@@ -1,7 +1,9 @@
 # What the app looks like, and what it does to the person using it
 
 **Date:** 2026-08-16
-**Status:** findings, not yet fixed
+**Status:** steps 1 and 2 of §6 are **done** (2026-08-17), plus §1.9, §1.10 and
+§1.13. Each fixed finding is marked **FIXED** in place; read the marks before
+fixing anything here again.
 **Method:** every file in `apps/mobile/src/screens/`, `components/`, `App.tsx`,
 `SyncPanel.tsx`, `theme.ts`, `dashboard.ts`, `day.ts`, `month.ts`, `labels.ts`
 read directly, plus the paths they call into. Contrast ratios computed from the
@@ -11,14 +13,22 @@ Companion to [what-the-engine-gets-wrong.md](./what-the-engine-gets-wrong.md)
 and [what-two-engines-cost.md](./what-two-engines-cost.md). This one is
 **independent of [retiring-the-server.md](./retiring-the-server.md)** — nothing
 below is fixed, changed or made worse by deleting the server. It is the largest
-of the three by count and the only one not yet started.
+of the three by count.
 
-Facts that anchor several findings, each verified by grep across `src/`: **zero**
-`accessibilityLabel` or `accessibilityRole`; **zero** `Animated` or
-`LayoutAnimation`; **zero** `android_ripple` or pressed-state styles; **zero**
-`Alert` or `Modal` — there is no confirmation dialog anywhere in the app; **one**
-`hitSlop`; no `KeyboardAvoidingView`; no `keyboardShouldPersistTaps`; no
-`SafeAreaView`; no haptics dependency.
+Facts that anchored several findings, each verified by grep across `src/` on
+2026-08-16: **zero** `accessibilityLabel` or `accessibilityRole`; **zero**
+`Animated` or `LayoutAnimation`; **zero** `android_ripple` or pressed-state
+styles; **zero** `Alert` or `Modal` — there is no confirmation dialog anywhere in
+the app; **one** `hitSlop`; no `KeyboardAvoidingView`; no
+`keyboardShouldPersistTaps`; no `SafeAreaView`; no haptics dependency.
+
+Three of those have moved. `components/Tappable.tsx` is now the app's only
+pressable — ripple, pressed state and an 8dp hit slop by default rather than
+opt-in, because the finding was that every place needing it had forgotten it —
+and `keyboardShouldPersistTaps` is on all nine scroll views. Labels and roles
+exist on the paths that were touched rather than everywhere; §3.5 is still open.
+There is still no dialog primitive, which is why §1.12 and §1.14 are still open
+and why the Stickers screen's one destructive action confirms in place instead.
 
 ---
 
@@ -26,7 +36,7 @@ Facts that anchor several findings, each verified by grep across `src/`: **zero*
 
 Ordered roughly by how often a person meets them.
 
-### 1.1 No press feedback on any of the ~30 `Pressable`s
+### 1.1 No press feedback on any of the ~30 `Pressable`s — **FIXED** (2026-08-17)
 Every screen. A card, a pill, a tab, a calendar day — none of them move when
 touched. On a path that can block for ten seconds (§1.2) there is no way to tell
 a registered tap from an ignored one, so people tap again.
@@ -34,7 +44,7 @@ a registered tap from an ignored one, so people tap again.
 `style={({pressed}) => [s.pill, pressed && {opacity:.6, transform:[{scale:.97}]}]}`
 on pills. One shared `Tappable` covers all of them.
 
-### 1.2 The primary action blocks for up to ten seconds in the app's normal state
+### 1.2 The primary action blocks for up to ten seconds in the app's normal state — **FIXED** (2026-08-17)
 `dashboard.ts:220-257` → `packages/client/src/queue.ts:157-183` →
 `api.ts:207-236`. `queue.tap()` stores durably and then **awaits the network**;
 `logManual` only writes the local row after that await returns. `sync.ts:379-384`
@@ -45,21 +55,21 @@ the number does not move.
 <50 ms and let the network result only upgrade the message; pass
 `timeoutMs: 2500`, since the destination is on the LAN.
 
-### 1.3 Failed writes are silent
+### 1.3 Failed writes are silent — **FIXED** (2026-08-17)
 `TodayScreen.tsx:83-97`, `HabitScreen.tsx:69-81`, `StickersScreen.tsx:36-47`,
 `DiagnosticsScreen.tsx:33-43` — all `try/finally`, no `catch`, all invoked as
 `void fn()`. `logManual`/`undoEntry` genuinely can reject. When they do, `finally`
 clears `busy`, the pill returns to normal, nothing is shown and nothing changed.
 **Fix:** one `useAction()` hook owning busy + error + a retry affordance.
 
-### 1.4 An error is rendered in the success colour
+### 1.4 An error is rendered in the success colour — **FIXED** (2026-08-17)
 `TodayScreen.tsx:90` sets `flash` from `outcome.error ?? outcome.message`;
 `TodayScreen.tsx:387` styles `flash` with `colour.done`. "Not set up yet…"
 appears in green, in the same slot as "Water recorded". `HabitScreen.tsx:74` has
 the same conflation into a neutral grey.
 **Fix:** carry `{ tone: 'ok'|'warn'|'error', text }` rather than a bare string.
 
-### 1.5 The confirmation is usually off-screen
+### 1.5 The confirmation is usually off-screen — **FIXED** (2026-08-17)
 `TodayScreen.tsx:137` renders `flash` at the top of the ScrollView. Logging the
 fourth card down puts the confirmation above the fold. With eight habits that is
 the common case.
@@ -67,13 +77,13 @@ the common case.
 auto-dismissing. The same surface serves `HabitScreen`, `HabitFormScreen` and
 `SyncPanel`.
 
-### 1.6 `flash` and `copied` never clear
+### 1.6 `flash` and `copied` never clear — **FIXED** (2026-08-17)
 `TodayScreen.tsx:46,90,137` — nothing ever sets `flash` back to null.
 `StickersScreen.tsx:33,60,128` — `copied` is never reset, and only one card can
 ever show it. This morning's "not sent yet" is still asserting itself at
 midnight.
 
-### 1.7 Every form eats the first tap after typing
+### 1.7 Every form eats the first tap after typing — **FIXED** (2026-08-17)
 No `keyboardShouldPersistTaps` anywhere; React Native's default is `'never'`, so
 the tap that dismisses the keyboard is not delivered. Type "300", press **Add** —
 the keyboard closes and nothing happens. `HabitScreen.tsx:125-152`,
@@ -87,13 +97,13 @@ whenever the async load resolves. Opening an existing habit renders
 begin editing, and the load lands and wipes it. The load's `error` is discarded.
 `TagOriginField.tsx:27-29` solves this exact problem correctly in three lines.
 
-### 1.9 `HabitScreen` says "Today" while showing a past day
+### 1.9 `HabitScreen` says "Today" while showing a past day — **FIXED** (2026-08-17)
 `HabitScreen.tsx:92` (`‹ Today`), `:158` (`Today · {n} entries`), `:162`
 (`Nothing logged today.`) are hardcoded and never read `localDate`. History →
 3 March → Water reads "Today · 2 entries" under a title saying *Tuesday, 3
 March* — on the screen where entries get deleted.
 
-### 1.10 The day strip collapses to nothing on any past day
+### 1.10 The day strip collapses to nothing on any past day — **FIXED** (2026-08-17)
 `HabitScreen.tsx:57` calls `dayAxis(today.value, Date.now())`, and `day.ts:128-131`
 folds `now` into the axis. For 3 March viewed in August the axis spans five
 months, so every window renders at ~0.6 % width pinned left. The person sees an
@@ -111,7 +121,7 @@ forever, with no timeout and no retry.
 (`dashboard.ts:444-451` catches internally and returns `{ error }`), then
 navigates away. It is also instantly destructive with no confirmation.
 
-### 1.13 Hardware back and on-screen back go to different places
+### 1.13 Hardware back and on-screen back go to different places — **FIXED** (2026-08-17)
 `App.tsx:84-99` does `setStacked(null)` unconditionally;
 `App.tsx:136-145` returns `HabitScreen` to `{screen:'day', localDate}`. History →
 3 March → Water → hardware back lands on the Today tab. The comment at
@@ -257,7 +267,7 @@ seen:
   (`TodayScreen:353`) and the "today" ring in History (`HistoryScreen:190`). The
   most common state in the headline is invisible, and "today" is unmarked.
 
-### 3.4 Hit targets — one of thirteen is compliant
+### 3.4 Hit targets — one of thirteen is compliant — **FIXED** (2026-08-17)
 
 Android's guideline is 48dp. Measured: the `×` undo ~44–48 (the only one, and it
 has the app's single `hitSlop`); tab bar ~55; **log pill ~31**; Copy URL ~31;
@@ -364,14 +374,27 @@ the decisions of the one before it.
 
 ## 6. Suggested order
 
-1. **The two-line fixes that touch every screen** — `keyboardShouldPersistTaps`
-   (§1.7), `hitSlop` (§3.4), press feedback (§1.1).
-2. **The logging path, which is the app** — local write first (§1.2), visible
-   errors (§1.3, §1.4), the snackbar (§1.5, §1.6).
-3. **The past-day screen, which is currently wrong twice** — §1.9, §1.10.
-4. **Navigation correctness** — §1.13, §1.14.
+1. ~~**The two-line fixes that touch every screen** — `keyboardShouldPersistTaps`
+   (§1.7), `hitSlop` (§3.4), press feedback (§1.1).~~ **Done 2026-08-17.**
+2. ~~**The logging path, which is the app** — local write first (§1.2), visible
+   errors (§1.3, §1.4), the snackbar (§1.5, §1.6).~~ **Done 2026-08-17.**
+3. ~~**The past-day screen, which is currently wrong twice** — §1.9, §1.10.~~
+   **Done 2026-08-17.**
+4. **Navigation correctness** — §1.13 is done; **§1.14 is not**, and it is the
+   one left in this group because it needs something the app still does not have:
+   a dialog primitive. §1.12 waits on the same thing.
 5. **Make pending work visible** — §2, and rewrite it as "backup" once
    [retiring-the-server.md](./retiring-the-server.md) step 2 lands.
-6. **The token pass** — §3.1, which makes everything after it cheaper.
+6. **The token pass** — §3.1, which makes everything after it cheaper. It has
+   grown by one screen: Stickers was rewritten around the chip reader and
+   redeclares the same card, pill and back-bar shapes as everything else.
+   §3.3's two invisible graphics — the rail at 1.03:1 against a card, and
+   `trackSegment` at 1.67:1 against the rail — belong to this pass and were
+   deliberately left alone, because the palette cannot carry two stacked 3:1
+   steps from a near-black card and choosing what gives is a design decision
+   rather than a lint fix.
 7. **Motion**, in the order of §4.
-8. **The accessibility label sweep** — §3.5.
+8. **The accessibility label sweep** — §3.5. Partly started: `Tappable` call
+   sites on the paths touched carry roles and labels, and `DayStrip` — which
+   TalkBack previously read as nothing at all — now describes itself. The sweep
+   is still owed everywhere else.

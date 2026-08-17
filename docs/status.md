@@ -3,7 +3,7 @@
 **Updated:** 2026-08-17
 **Branch:** `goals-that-evolve`, **not merged** — it is a long way ahead of
 `main` and most of what follows describes it rather than `main`.
-**Tests:** 813 passing — core 235, schemas 47, client 55, api 225, mobile 251.
+**Tests:** 869 passing — core 235, schemas 47, client 58, api 225, mobile 304.
 **`pnpm verify` is the gate**: build, typecheck, test, lint, and the boundary
 check that holds `apps/api`'s imports of `@nfc-tags/core` to a falling budget. It
 runs in CI and takes about a minute locally. `pnpm --filter @nfc-tags/mobile
@@ -34,7 +34,10 @@ separate piles:
   verified by execution at last. Its reminder findings (§2.3, §2.4, §2.5) are
   **FIXED**; read the marks before fixing anything here too.
 - [what-the-app-looks-like.md](./what-the-app-looks-like.md) — the interface.
-  Untouched by any of the above, largest by count, and not yet started.
+  Untouched by any of the above and largest by count. **Steps 1 and 2 of its §6
+  are done**, plus §1.9, §1.10 and §1.13; each fixed finding is marked in place.
+  What is left needs decisions rather than time: §1.12 and §1.14 want a dialog
+  primitive the app does not have, and §3.1/§3.3 are the token pass.
 
 Earlier pass: [ui-flow-findings.md](./ui-flow-findings.md).
 
@@ -132,20 +135,29 @@ pairing link to open on the phone.
 
 Three things, deliberately not merged.
 
-**It is an app now.** Three tabs — Today, Stickers, Settings — plus a habit's own
-screen stacked over the first. Today leads with "4 of 8 done", orders cards by
-what needs attention, and collapses what is finished; every open card logs an
-entry with the amount already filled in, through the same queue a tap uses. A
-habit's screen lists the day's entries with an × on each, which is where undo
-finally has a surface. Stickers lists each tag's id and URL ready to copy, and
-says when each was last tapped rather than offering a checkbox that starts lying
-when it is ticked ahead of time.
+**It is an app now.** Four tabs — Today, History, Stickers, Settings — plus a
+habit's own screen, a past day, the habit list and its form, and Diagnostics,
+stacked over them. Today leads with "4 of 8 done", orders cards by what needs
+attention, and collapses what is finished; every open card logs an entry with the
+amount already filled in, through the same queue a tap uses. A habit's screen
+lists the day's entries with an × on each, which is where undo finally has a
+surface.
 
-The day is drawn as a **strip** rather than a bar: windows positioned by the
-server's own instants, with a marker for now. That is the shape the engine has
-always had, and a percentage discards the two useful facts — which window was
-missed, and how much day is left. It needed `GET /v1/today` to carry the windows,
-which it now does.
+**A press is acknowledged and a write answers.** `components/Tappable.tsx` is the
+app's only pressable — ripple, pressed state, and a hit slop by default rather
+than opt-in — and a write's outcome carries its own tone into one snackbar above
+the tab bar, which expires. Logging is durable-then-local-then-sent: the row is
+stored, the day recomputed and the nudges replanned before any network is
+touched, so the primary action no longer waits on a sleeping laptop. It also no
+longer needs a server address at all; the phone is the writer.
+
+The day is drawn as a **strip** rather than a bar: windows positioned by their
+own instants, a marker for now, and a band from the deadline first missed to now
+saying how long the day has been slipping. That is the shape the engine has
+always had, and a percentage discards the three useful facts — which window was
+missed, how much day is left, and what you should be at by now. The shortfall is
+`behind_by` taken from the engine rather than derived again, so the picture and
+the reminders cannot disagree.
 
 No navigation library, by decision: `react-navigation` brings two native
 dependencies, and each one costs a `prebuild`, a Gradle build and another startup
@@ -196,6 +208,28 @@ needs to know when the last nudge went out, which the phone works back out of th
 log rather than storing, so it cannot drift from the log or be left out of a
 backup.
 
+**A sticker is written from the app, and checked by reading it back.** `ndef.ts`
+is the format — the URI record and the Android Application Record, URI first,
+byte-tested against the sequence §3 of research.md measured — and `nfc.ts` is the
+only file that knows a radio exists. A write and its read-back are one hold, and
+what comes off the chip is judged against what *this build* answers to: its own
+manifest origins and its own `applicationId`, both read at runtime. The verdict
+names which half is wrong, because "the records are in the wrong order" looks
+perfect in every reader app and is the one that fails in the field. Reading is
+built first and is what makes the rest checkable; rebinding never touches the
+chip, because the tag is dumb (decision 1).
+
+That turned `tag_bindings` from a mirror into a table the phone writes.
+`saveBindings` used to delete every row and write the server's list back over it,
+which would have deleted each new sticker on the first successful sync — so it is
+now a merge that never touches a row flagged `pending_push`, with a sweep in
+`sync.ts` beside the habit sweep and a `holdTags` in the queue, since the server
+answers `unbound` for a tag it has not been told about and `unbound` is
+permanent. `events.tag_id` is kept locally and carried in the export: "has this
+chip ever recorded anything" is the only honest test that a sticker was written
+correctly, and a restore that lost it would report every working sticker as never
+tapped.
+
 **A streak is no longer a function of which screens were opened.** Window rows are
 closed by computing a day, and only today was ever computed, so the streak could
 not exceed 1 until somebody opened History. The walk now rebuilds any past date its
@@ -242,9 +276,12 @@ Two things it already settled, both of which were open questions:
 
 These are load-bearing. Change them deliberately, not by accident.
 
-1. **The tag is dumb.** It carries an opaque id; all meaning is server-side. A
-   sticker is reassignable without rewriting the chip, and a cloned tag is
-   worthless without a device token.
+1. **The tag is dumb.** It carries an opaque id and nothing else. A sticker is
+   reassignable without rewriting the chip — rebinding one is a database write,
+   never a chip write — and a cloned tag is worthless without a device token.
+   Where the meaning *lives* has moved: it was server-side, and since ids are
+   minted on the phone it is `tag_bindings` here, replicated outwards. What the
+   chip carries has not changed at all, which is the whole point of the rule.
 2. **Nothing personal in the code.** Everything personal lives in `_private/`
    (gitignored) or `profiles/*.json`. The repo is publishable as-is.
 3. **The core is pure.** No I/O, no `Date.now()`. Tests freeze time rather than
@@ -293,8 +330,10 @@ These are load-bearing. Change them deliberately, not by accident.
 | ~~**A URL on the chip costs two taps, permanently**~~ | **Resolved 2026-08-17, and it was never true of the format in use.** A URL-*only* tag does cost two taps, which is what 2026-08-02 measured. A URL with an Android Application Record beside it dispatches straight to `TapActivity` with no chooser: the AAR narrows the candidates to one activity, so `matched Web link - prompting user` never runs. Measured on the same phone, from the log, on a sticker in daily use. [research.md](./research.md) §3 has the record layout and the dispatcher's own output. **The remaining stickers can be written**, in the two-record format the working ones already carry. |
 | **A tap can take 15 minutes to reach the server** | Stage one is done — on mount, on foreground, and a periodic background task. Android will not schedule that task more often than every 15 minutes and defers it on a dozing phone. Closing the gap needs a one-off expedited job fired from the tap, which needs a native module with `HeadlessJsTaskService`. §8.1 has what the delay costs: until the tap lands, the server believes it did not happen, and a reminder can scold the user for something already done. |
 | **The notification never gains the server's sentence** | It says "Water recorded" at tap time and stays that way; the real number only appears on the app's screen. Rewriting it after a drain means posting from JS, which means `expo-notifications` — and that brings startup `ContentProvider`s onto the path being measured. Worth doing when push reminders arrive, since that dependency is coming anyway. |
-| **The tag origin and the cleartext exception are the same value** | `plugins/withTapHarness.js` derives the HTTP-in-the-clear exception from `NFC_TAGS_TAP_ORIGIN`, which is the origin on the *chip*. They coincide today. The day the chip carries a domain and the server is still a laptop on `http`, the exception disappears and a release build silently stops reaching the server — the exact failure the README already documents an afternoon lost to. Separate them before adopting a domain. |
-| **One intent filter, one origin** | The filter is baked into the manifest at `prebuild`, and Android matches it as a string. Stickers written with one origin stop reaching the app the moment a build declares another, so a migration to a domain has to emit both. |
+| **The tag origin and the cleartext exception are the same value** | `plugins/withTapHarness.js` derives the HTTP-in-the-clear exception from `NFC_TAGS_TAP_ORIGIN`, which is the origin on the *chip*. They coincide today. The day the chip carries a domain and the server is still a laptop on `http`, the exception disappears and a release build silently stops reaching the server — the exact failure the README already documents an afternoon lost to. Taking a list makes that day survivable, since the `http` laptop can stay in it beside the `https` domain, but it does not separate the two values. §4's step 1 does, against the backup destination. |
+| ~~**One intent filter, one origin**~~ | **Fixed 2026-08-17.** `NFC_TAGS_TAP_ORIGIN` takes a comma-separated list and `plugins/withTapHarness.js` emits one `<intent-filter>` per origin — one filter each rather than several `<data>` children in one, because Android combines a filter's data attributes combinatorially and would match the first scheme against the second host. Verified by prebuilding with two origins and reading the manifest. The cleartext exception follows only the `http` ones. |
+| **The tap stopwatch has not been re-run since the NFC library landed** | `react-native-nfc-manager` is autolinked, so it initialises in `Application.onCreate` — the path *Settings → Diagnostics* measures, last measured at 109 ms of a 300 ms budget. There is room and no reason to expect trouble, which is exactly the state in which a number goes unchecked. It needs a hardware run. |
+| **The chip half of the writer is unverified on hardware** | `ndef.ts` is tested at the byte level and `nfc.ts` builds and bundles, but no chip has been held to a phone. What is untested is everything the emulator cannot have: the reader session taking precedence over tag dispatch (so writing a sticker does not also log a phantom tap), the read-back inside one hold, and how the library words the failures `classify` matches on. |
 | **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Streaks now count periods, so the numbers are right, but a heatmap drawn cell-per-day will still look sparse. Decide the rendering at the client. |
 | **A quota created mid-period has no window for that period at all** | `rebuildDay`'s creation guard refuses to materialise a window date earlier than the habit's creation date, which is right for a day and wrong for a period: a quota's window is filed under the period's *first* day, so a gym habit created on a Wednesday has no window, no progress and no nudges until the following Monday. Found while merging the reminder rule sets, where it is the reason the phone's quota test has to pre-date its own period. |
 | **`max_per_day` starts its allowance again on every replan** | The plan applies the cap to its own front (`planReminders`) because nothing will be awake to count as they fire, and it never registers an instant that has passed. So a habit capped at two nudges gets two more every time the day is replanned after some have fired — an app opened three times in an afternoon can be nudged six times. Counting honestly needs to know how many fired today, which means replaying the day's window states against the log the way `lastQuotaNudge` replays a period. Pre-existing; it became visible when the two rule sets were merged and the cap was written down as one rule counted two ways. |
@@ -312,6 +351,13 @@ These are load-bearing. Change them deliberately, not by accident.
 The architecture work has an order and it is not negotiable, because each step is
 what makes the next one safe. It is [retiring-the-server.md](./retiring-the-server.md)
 §6.2, and steps 1 and 2 of it are done.
+
+**Backup is now overdue rather than merely next.** It was deferred on the
+reasoning that a backup protects a log that barely exists, because the stickers
+were not written and habits were not being recorded — which was right, and the
+writer is what dissolves it. The moment stickers go onto bottles and the app
+enters daily use, this phone holds the only copy of a log worth having, and there
+is no off-device copy today. Nothing else in this list should be started first.
 
 1. **Backup and restore.** §2.2, and the one thing everything after it waits on:
    the deletion is what makes the phone the only copy, so this has to land first.
@@ -334,39 +380,32 @@ what makes the next one safe. It is [retiring-the-server.md](./retiring-the-serv
 
 Then the product work, in the order that maximises what can actually be felt:
 
-4. **The interface.** [what-the-app-looks-like.md](./what-the-app-looks-like.md)
-   is the largest list by count and has not been started; its §6 suggests an order
-   and opens with three two-line fixes that touch every screen. The engine defects
-   in [what-the-engine-gets-wrong.md](./what-the-engine-gets-wrong.md) — DST, the
+4. **Take the sticker writer to hardware**, which is the only part of it that
+   cannot be checked from here — see §3's last two rows. Hold a blank chip, a
+   working chip and a chip written the wrong way round; confirm that writing one
+   does not also log a phantom tap; then re-run *Settings → Diagnostics* and
+   record the number beside 109 ms.
+
+5. **The interface, continued.**
+   [what-the-app-looks-like.md](./what-the-app-looks-like.md) §6 has the order and
+   its own marks. Steps 1 to 3 are done. What is left starts with the thing the
+   app has never had — a dialog primitive, which §1.12 and §1.14 both wait on —
+   and then the token pass, which has grown by one screen. The engine defects in
+   [what-the-engine-gets-wrong.md](./what-the-engine-gets-wrong.md) — DST, the
    `limit` shortfall, the `MAX_WINDOWS_PER_DAY` overflow — are independent of
    everything above and pickable at any time.
 
-5. **Write a sticker from the app.** What the chip carries is settled — a URI
-   record and an AAR, in that order, dispatching in one tap (§3 above). What is
-   left is that writing one is a manual job in a third-party app, and getting the
-   records wrong fails silently, which is the one part of this system with no
-   verification in it at all. A screen that reads a chip, mints an id, binds it to
-   a habit, writes both records and confirms by reading back removes NFC Tools
-   from the loop. `react-native-nfc-manager` is one native dependency; it takes a
-   `prebuild`, a Gradle build and a hardware test, and the tap stopwatch has to be
-   re-run afterwards because the library lands on the startup path being measured.
-   The AAR is the app's own `applicationId` rather than a typed string, so a later
-   change of identifier writes correct stickers by itself. Minting ids locally is
-   work the deletion needs regardless. The plugin should still emit an intent
-   filter per origin, so adopting a domain does not orphan what is already
-   written.
-
-7. **The rest of the app.** Notification action buttons, a widget, and the
+6. **The rest of the app.** Notification action buttons, a widget, and the
    expedited drain that needs `HeadlessJsTaskService`. §8 fixes the seam and §8.1
    the drain triggers.
 
-8. **Deliver the weekly summary.** `summariseWeek` is built and has no consumer
+7. **Deliver the weekly summary.** `summariseWeek` is built and has no consumer
    on the phone at all — it and `achievements` are the two pieces of the engine
    whose only caller is the server (retiring-the-server §4). Each needs a phone
    consumer or an explicit decision to shelve it. A digest nobody receives is not
    a signal.
 
-9. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
+8. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
    ignores NDEF content, so the same stickers work. App Intents plus a setup
    guide, because each tag needs a manually created automation on iPhone.
 
@@ -423,12 +462,17 @@ pnpm dev
 
 Then, once, to use real stickers:
 
-1. Write each printed `.../t/<tag id>` URL to a sticker as a single NDEF URI
-   record (NFC Tools does this).
-2. Open the printed `/pair?token=…` link on the phone that will be tapping. It
+1. Open the printed `/pair?token=…` link on the phone that will be tapping. It
    sets the session cookie and redirects.
-3. Tap a sticker. The browser prompt opens the page, the page logs, and the
-   progress it shows is the same sentence every other client will display.
+2. Write the stickers **from the app** — *Stickers → Write a new one*. It mints
+   the id, writes both records in the order Android needs, and reads the chip
+   back to check. A third-party writer is no longer part of this, and neither are
+   the tag URLs the seed prints: an id minted here is the one on the chip.
+3. Tap a sticker. It reaches `TapActivity` directly, with no chooser and no
+   browser, and the notification names the habit.
+
+The browser landing at `GET /t/:tag_id` still exists and still works, for a phone
+without the app. It is the only onboarding a sticker can offer a stranger.
 
 **Store that pairing link somewhere durable.** The token behind it is stored only
 as a hash and printed once. If it is lost, `pnpm pair "Some label"` issues another
@@ -437,9 +481,10 @@ holding the database.
 
 The phone has to reach `PUBLIC_URL`, so a laptop on the same Wi-Fi means its LAN
 address, and anything beyond that means a real host. A DHCP address is worth
-pinning with a router reservation first: the host is written into the tag, so if it
-changes every sticker has to be rewritten. Note that the cookie only
-gets its `Secure` flag over TLS.
+pinning with a router reservation first: the host is written into the tag, so if
+it changes every sticker has to be rewritten — or, now, the old origin can simply
+stay in `NFC_TAGS_TAP_ORIGIN` beside the new one and nothing needs rewriting.
+Note that the cookie only gets its `Secure` flag over TLS.
 
 ### The app
 
@@ -448,17 +493,26 @@ Needs `ANDROID_HOME` exported — it is not in the environment — and
 since an intent filter matches it exactly and a laptop on a LAN serves `http`
 where the design says `https`. A mismatch sends the tap to the browser instead.
 
+**It takes a comma-separated list**, and every origin in it gets its own intent
+filter. The first is what the app writes onto a new sticker; the rest are there
+so chips written earlier go on dispatching. That is what makes adopting a domain
+additive rather than a flag day.
+
 On Windows it also needs `NFC_TAGS_CXX_DIR` pointed at a very short path, because
 CMake cannot place its object files under pnpm's virtual store — the README does
 the arithmetic.
 
 ```bash
 export ANDROID_HOME="$LOCALAPPDATA/Android/Sdk"
-export NFC_TAGS_TAP_ORIGIN=<the PUBLIC_URL origin>
+export NFC_TAGS_TAP_ORIGIN=<the PUBLIC_URL origin>[,<an older origin>...]
 export NFC_TAGS_CXX_DIR=C:/cxx
 pnpm --filter @nfc-tags/mobile prebuild
 cd apps/mobile/android && ./gradlew assembleDebug   # and assembleRelease
 ```
+
+`prebuild` fails with `EBUSY` on Windows if a Gradle daemon still holds the
+previous build's outputs. `./gradlew --stop` first, or skip the prebuild when no
+native configuration has changed.
 
 The full protocol, including how to read the numbers and what the emulator can
 and cannot prove, is in [apps/mobile/README.md](../apps/mobile/README.md).
