@@ -32,45 +32,12 @@ export interface Binding {
   valueOverride: number | null;
 }
 
-/** The part of the server's tag view this needs. */
-export interface BindingRow {
-  tag_id: string;
-  habit_key: string | null;
-  value_override: number | null;
-  active: boolean;
-}
-
 /**
- * Replaces the whole set.
- *
- * A wholesale replace rather than an upsert, because the interesting change is a
- * *removal*: a sticker unbound on the server has to stop resolving here, and an
- * upsert would leave it bound forever. The list is a handful of rows, so the
- * cheapest correct thing is to write it again.
- *
- * Tags with no habit are skipped rather than stored as unbound. A row that
- * resolves to nothing and a missing row mean the same thing to every caller, and
- * one of them is fewer cases to handle.
+ * Reading only. Writing lives in `tags.ts`, and the split is the ownership
+ * inversion rather than tidiness: this file is on the tap's critical path and
+ * answers one question, while the table behind it stopped being a copy of the
+ * server's list the day an id could be minted here.
  */
-export async function saveBindings(db: SqlDatabase, tags: BindingRow[]): Promise<number> {
-  await db.run(`DELETE FROM ${BINDINGS_TABLE}`);
-
-  let saved = 0;
-  for (const tag of tags) {
-    if (!tag.active || !tag.habit_key) continue;
-    await db.run(
-      `INSERT INTO ${BINDINGS_TABLE} (tag_id, habit_key, value_override, active)
-       VALUES (?, ?, ?, 1)
-       ON CONFLICT(tag_id) DO UPDATE SET
-         habit_key      = excluded.habit_key,
-         value_override = excluded.value_override`,
-      [tag.tag_id, tag.habit_key, tag.value_override],
-    );
-    saved += 1;
-  }
-
-  return saved;
-}
 
 /** What this sticker means, or null when this phone has not been told yet. */
 export async function resolveBinding(db: SqlDatabase, tagId: string): Promise<Binding | null> {

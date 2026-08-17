@@ -101,11 +101,26 @@ export interface DrainOptions {
    * event referring to it — and this queue treats a 422 as permanent. So the
    * caller sweeps habits first and names here the ones that did not land.
    *
-   * Entries addressed by `tag_id` rather than `habit_key` are not held: the
-   * server resolves those through a binding it already has, so a tag it does not
-   * know answers `unbound`, which is a different and already-handled outcome.
+   * Entries addressed by `tag_id` rather than `habit_key` are not held by this
+   * set — they are held by `holdTags`, below.
    */
   hold?: ReadonlySet<string> | undefined;
+  /**
+   * Tag ids whose entries must not be sent yet.
+   *
+   * The same rule as `hold`, arrived at later and for the same reason. This used
+   * to say that a tag needed no holding, because the server resolved every
+   * sticker through a binding it had minted itself — so a tag it did not know
+   * meant a sticker somebody had retired, and `unbound` was the right permanent
+   * answer.
+   *
+   * That stopped being true when ids started being minted on the device. A
+   * sticker the server has simply not been told about yet is indistinguishable,
+   * from here, from one it has refused — and `unbound` is permanent, so the
+   * first tap on a brand new sticker would be rejected for good rather than
+   * retried after the binding lands.
+   */
+  holdTags?: ReadonlySet<string> | undefined;
 }
 
 export interface DrainResult {
@@ -305,6 +320,7 @@ export class EventQueue {
    */
   async drain(options: DrainOptions = {}): Promise<DrainResult> {
     const held = options.hold ?? new Set<string>();
+    const heldTags = options.holdTags ?? new Set<string>();
 
     // Two drains racing would send the same entries twice. Harmless thanks to
     // the idempotency key, but it wastes a radio wake-up, which on a phone is
@@ -338,7 +354,9 @@ export class EventQueue {
       // entries. See goals-that-evolve decision 7.
       const due = queued.filter(
         (entry) =>
-          entry.kind !== 'void' && !(entry.habit_key !== undefined && held.has(entry.habit_key)),
+          entry.kind !== 'void' &&
+          !(entry.habit_key !== undefined && held.has(entry.habit_key)) &&
+          !(entry.tag_id !== undefined && heldTags.has(entry.tag_id)),
       );
       const reversed = await this.drainReversals(reversals, at);
 

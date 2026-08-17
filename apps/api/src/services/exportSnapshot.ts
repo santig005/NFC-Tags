@@ -69,6 +69,7 @@ export function exportSnapshot(db: Db, user: UserRow, now: number): ExportRespon
         occurred_at: new Date(event.occurredAt).toISOString(),
         value: event.value,
         voided_at: event.voidedAt === null ? null : new Date(event.voidedAt).toISOString(),
+        tag_id: event.tagId,
         // A restore has to arrive knowing which days were reconstructed. Dropping
         // these would launder a hand-made entry into an observed one, and the
         // export is exactly where that would go unnoticed.

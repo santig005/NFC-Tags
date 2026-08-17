@@ -10,7 +10,17 @@ import type { ExpoConfig } from 'expo/config';
  * it from the environment keeps a network address out of the repository, and
  * keeps this honest about which of the two is actually written on the chip.
  */
-const tapOrigin = process.env.NFC_TAGS_TAP_ORIGIN ?? 'https://example.invalid';
+const tapOrigins = (process.env.NFC_TAGS_TAP_ORIGIN ?? 'https://example.invalid')
+  .split(',')
+  .map((origin: string) => origin.trim())
+  .filter((origin: string) => origin !== '');
+
+/**
+ * The one the app writes onto a new sticker, when nothing has been chosen in
+ * Settings. The others are kept matched so the chips already written go on
+ * dispatching — adopting a domain must never orphan a sticker on a bottle.
+ */
+const primaryTapOrigin = tapOrigins[0] as string;
 
 /**
  * Which of the two startup branches to build.
@@ -44,12 +54,25 @@ const config: ExpoConfig = {
   plugins: [
     'expo-sqlite',
     'expo-background-task',
-    ['./plugins/withTapHarness', { origin: tapOrigin, isolatedProcess: isolatedTapProcess }],
+    ['./plugins/withTapHarness', { origins: tapOrigins, isolatedProcess: isolatedTapProcess }],
+    // Reading and writing chips from the Stickers screen. Its own plugin adds
+    // `android.permission.NFC`; everything else about the format is ours.
+    'react-native-nfc-manager',
     // Answers two open architecture questions on real hardware. Remove this line
     // and `android-src/*Spike*.kt` once they are settled either way.
     './plugins/withSpikes',
   ],
-  extra: { tapOrigin, isolatedTapProcess },
+  /**
+   * Carried into the bundle so the app can check a chip against what *this
+   * build* actually answers to.
+   *
+   * Without it the verification is circular: the app would write a sticker using
+   * the origin typed into Settings and then confirm the sticker carries the
+   * origin typed into Settings, which is true of a chip that no intent filter
+   * will ever match. The manifest and the reader have to be reading the same
+   * list, and this is that list.
+   */
+  extra: { tapOrigin: primaryTapOrigin, tapOrigins, isolatedTapProcess },
 };
 
 export default config;

@@ -17,7 +17,7 @@ import { computeDay, computeHistory, computeToday, listEntries } from './engine'
 import { rangeFor } from './month';
 import { SqliteQueueStorage } from './queueStorage';
 import type { Settings } from './settings';
-import { readSettings } from './settings';
+import { readSettings, readTagOrigin } from './settings';
 import type { StoredHabit } from './snapshot';
 import {
   occurredAtOf,
@@ -30,6 +30,8 @@ import {
 } from './snapshot';
 import type { SqlDatabase } from './sql';
 import { buildApi, buildQueue, database, replanReminders } from './sync';
+import type { LocalTag } from './tags';
+import { bindTag, listTags, unbindTag } from './tags';
 import { traced } from './trace';
 import { versionOn } from './versions';
 
@@ -156,7 +158,73 @@ function shiftDate(date: string, days: number): string {
   return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())}`;
 }
 
-/** Every sticker, with the habit it means and when it last proved it works. */
+/**
+ * Every sticker, from this device.
+ *
+ * It used to be `load(TAGS_KEY, api => api.tags())` — the server's list, cached.
+ * That inverted the day an id could be minted here: a sticker written from this
+ * app exists nowhere else until a sync succeeds, so asking the server would have
+ * meant writing a chip and then not being able to see it.
+ *
+ * The habits come along because a sticker is only meaningful as the thing it
+ * logs, and reading them here keeps the screen from opening a second database
+ * handle to answer half a question.
+ */
+export interface StickerBoard {
+  tags: LocalTag[];
+  habits: StoredHabit[];
+  /** The origin new stickers will be written with. */
+  origin: string;
+}
+
+export async function loadStickers(): Promise<Fetched<StickerBoard>> {
+  try {
+    const db = await database();
+    return {
+      value: {
+        tags: await listTags(db),
+        habits: (await readHabits(db)).filter((habit) => habit.archivedAt === null),
+        origin: await readTagOrigin(db),
+      },
+      fetchedAt: Date.now(),
+      stale: false,
+    };
+  } catch (cause) {
+    return { value: null, fetchedAt: null, stale: false, error: describe(cause) };
+  }
+}
+
+/**
+ * Binds a sticker to a habit, here and then outwards.
+ *
+ * Local first, like every other write since the phone became the writer: the
+ * chip is in someone's hand and the laptop is asleep, which is this system's
+ * normal state rather than its failure mode. `sync.ts` replicates it.
+ */
+export async function bindSticker(
+  tagId: string,
+  habitKey: string,
+  options: { label?: string | null; valueOverride?: number | null } = {},
+): Promise<LogOutcome> {
+  try {
+    await bindTag(await database(), tagId, { habitKey, ...options }, Date.now());
+    return { synced: false };
+  } catch (cause) {
+    return { synced: false, error: describe(cause) };
+  }
+}
+
+/** Retires a sticker. Its entries keep naming it; it stops resolving. */
+export async function retireSticker(tagId: string): Promise<LogOutcome> {
+  try {
+    await unbindTag(await database(), tagId);
+    return { synced: false };
+  } catch (cause) {
+    return { synced: false, error: describe(cause) };
+  }
+}
+
+/** The server's own view, kept for the Diagnostics screen and nothing else. */
 export async function loadTags(): Promise<Fetched<{ tags: TagView[] }>> {
   return load<{ tags: TagView[] }>(TAGS_KEY, (api) => api.tags());
 }

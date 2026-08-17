@@ -241,10 +241,9 @@ describe('holding entries behind a habit the server does not know', () => {
     expect(await h.queue.pendingCount()).toBe(1);
   });
 
-  it('does not hold a tap addressed by sticker', async () => {
-    // A tag resolves server-side through a binding it already has, so a tag it
-    // does not know answers `unbound` — a different outcome, already handled,
-    // and one the phone cannot predict from a habit key it never sent.
+  it('does not hold a tap addressed by sticker behind a habit key', async () => {
+    // A tap by tag carries no habit key, so this set cannot speak about it. What
+    // holds a sticker back is `holdTags`, below.
     const h = harness({ offline: true });
     await h.queue.tap({ tag_id: 'k3n9fj2mq7x1' });
 
@@ -266,5 +265,52 @@ describe('holding entries behind a habit the server does not know', () => {
 
     expect(after.sent).toBe(1);
     expect(await h.queue.pendingCount()).toBe(0);
+  });
+});
+
+describe('holding taps behind a sticker the server does not know', () => {
+  it('leaves the first tap on a brand new sticker queued rather than refused', async () => {
+    // The failure this prevents, and it only became possible when ids started
+    // being minted on the phone: a sticker written from the app, stuck to a
+    // bottle and tapped before the laptop next woke. The server answers
+    // `unbound` for a tag it has never been told about, this queue treats
+    // `unbound` as permanent, and the tap is gone — while counting perfectly
+    // well on the phone, so nothing on any screen disagrees.
+    const h = harness({ offline: true });
+    await h.queue.tap({ tag_id: 'k3n9fj2mq7x1' });
+
+    h.server.offline = false;
+    h.advance(60_000);
+    const drained = await h.queue.drain({ holdTags: new Set(['k3n9fj2mq7x1']) });
+
+    expect(drained.sent).toBe(0);
+    expect(drained.rejected).toBe(0);
+    expect(await h.queue.pendingCount()).toBe(1);
+  });
+
+  it('sends it on the drain after the binding has landed', async () => {
+    const h = harness({ offline: true });
+    await h.queue.tap({ tag_id: 'k3n9fj2mq7x1' });
+
+    h.server.offline = false;
+    h.advance(60_000);
+    await h.queue.drain({ holdTags: new Set(['k3n9fj2mq7x1']) });
+    const after = await h.queue.drain();
+
+    expect(after.sent).toBe(1);
+    expect(await h.queue.pendingCount()).toBe(0);
+  });
+
+  it('holds only the sticker named, not the drain', async () => {
+    const h = harness({ offline: true });
+    await h.queue.tap({ tag_id: 'k3n9fj2mq7x1' });
+    await h.queue.tap({ habit_key: 'hydration', source: 'manual', value: 500 });
+
+    h.server.offline = false;
+    h.advance(60_000);
+    const drained = await h.queue.drain({ holdTags: new Set(['k3n9fj2mq7x1']) });
+
+    expect(drained.sent).toBe(1);
+    expect(await h.queue.pendingCount()).toBe(1);
   });
 });

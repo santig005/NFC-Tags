@@ -16,7 +16,7 @@ import { ApiClient, EventQueue } from '@nfc-tags/client';
 import { isBouncedRead, resolveLocalDate } from '@nfc-tags/core';
 import type { CreateHabitRequestInput } from '@nfc-tags/schemas';
 import * as SQLite from 'expo-sqlite';
-import { resolveBinding, saveBindings } from './bindings';
+import { resolveBinding } from './bindings';
 import type { IngestResult, LocalRecorder, SpoolEntry } from './ingest';
 import { ingestSpool } from './ingest';
 import { fetchTags, writeLabels } from './labels';
@@ -38,6 +38,7 @@ import {
 import { labelSink, spoolSource } from './spool';
 import type { SqlDatabase } from './sql';
 import { fromExpoSqlite } from './sql';
+import { clearPendingPush, mergeServerTags, pendingTags } from './tags';
 import { traced } from './trace';
 import { ensureBackfilled, versionOn } from './versions';
 
@@ -102,6 +103,8 @@ export interface SyncOutcome {
   labelled?: number;
   /** Habit writes this run delivered. Absent when there were none to send. */
   habitsPushed?: number;
+  /** Sticker bindings this run delivered. Absent when there were none. */
+  tagsPushed?: number;
   /** Entries this run put back after the device had stopped retrying them. */
   resumed?: number;
   /**
@@ -193,7 +196,16 @@ export async function syncNow(): Promise<SyncOutcome> {
   const resumed = await traced('sync: resume stalled', () => queue.resume());
 
   const habits = await traced('sync: push habits', () => pushHabits(db, api));
-  const result = await traced('sync: drain queue', () => queue.drain({ hold: habits.holding }));
+  // Stickers next, and for the same reason in the same order. An event addressed
+  // by `tag_id` the server cannot resolve comes back `unbound`, which this queue
+  // treats as permanent — so a sticker minted on this phone would log correctly
+  // here and be refused forever on the way out, silently. Binding needs the
+  // habit to exist first, which is why it follows the habit sweep rather than
+  // running beside it.
+  const tags = await traced('sync: push tags', () => pushTags(db, api, habits.holding));
+  const result = await traced('sync: drain queue', () =>
+    queue.drain({ hold: habits.holding, holdTags: tags.holding }),
+  );
   await traced('sync: prune queue', () => queue.prune(PRUNE_AFTER_MS));
 
   // After the drain, not before: delivering taps is what this is for, and a tag
@@ -202,12 +214,16 @@ export async function syncNow(): Promise<SyncOutcome> {
   // One request, two consumers: names for the tap's toast, bindings so the
   // engine can attribute the tap it just captured. Both are guarded — neither is
   // worth turning a successful drain into a failed sync.
-  const tags = await fetchTags(api);
+  const fetched = await fetchTags(api);
   let labelled: number | null = null;
-  if (tags !== null) {
+  if (fetched !== null) {
     try {
-      labelled = await writeLabels(tags, labelSink());
-      await saveBindings(db, tags);
+      labelled = await writeLabels(fetched, labelSink());
+      // A merge rather than a replace. This used to delete every row and write
+      // the server's answer back over it, which is right for a cache and would
+      // delete a sticker minted on this phone the first time a sync succeeded —
+      // hours after the chip went onto a bottle. See `tags.ts`.
+      await mergeServerTags(db, fetched, Date.now());
     } catch {
       labelled = null;
     }
@@ -227,6 +243,7 @@ export async function syncNow(): Promise<SyncOutcome> {
     remaining: result.remaining,
     messages: result.responses.map((response) => response.message),
     ...(habits.pushed === 0 ? {} : { habitsPushed: habits.pushed }),
+    ...(tags.pushed === 0 ? {} : { tagsPushed: tags.pushed }),
     ...(resumed === 0 ? {} : { resumed }),
     stalled: await queue.stalledCount(),
     ...(labelled === null ? {} : { labelled }),
@@ -351,6 +368,69 @@ async function pushHabits(db: SqlDatabase, api: ApiClient): Promise<HabitPushRes
   return { pushed, holding };
 }
 
+export interface TagPushResult {
+  pushed: number;
+  /** Tag ids whose binding did not land, so their taps must wait. */
+  holding: ReadonlySet<string>;
+}
+
+/**
+ * Sends every sticker this device has bound and the server has not seen.
+ *
+ * The mirror of `pushHabits`, and it exists for exactly one reason: the server
+ * answers `unbound` for a tag it does not know, and `unbound` is permanent. A
+ * sticker minted here, written to a chip and tapped before the laptop next woke
+ * would produce a tap that counts on the phone and is refused forever on the
+ * way out — with nothing on any screen saying so.
+ *
+ * `POST /v1/tags/:id/bind` rather than `POST /v1/tags`, because the id is minted
+ * here now: the chip already carries it, so a server-minted id would be a
+ * different sticker. The endpoint creates the tag row when it has never seen the
+ * id, which is the case it was already written for — an id can arrive from a
+ * sticker written by hand.
+ *
+ * A habit that did not land holds its stickers back too. Binding names a habit
+ * key, so a binding sent ahead of its habit is a 404 that would clear no flag
+ * and simply be retried; holding is cheaper and says why.
+ */
+async function pushTags(
+  db: SqlDatabase,
+  api: ApiClient,
+  heldHabits: ReadonlySet<string>,
+): Promise<TagPushResult> {
+  const pending = await pendingTags(db);
+  if (pending.length === 0) return { pushed: 0, holding: new Set() };
+
+  const holding = new Set<string>();
+  let pushed = 0;
+
+  for (const tag of pending) {
+    if (heldHabits.has(tag.habitKey)) {
+      holding.add(tag.tagId);
+      continue;
+    }
+
+    try {
+      if (tag.active) {
+        await api.bindTag(tag.tagId, {
+          habit_key: tag.habitKey,
+          ...(tag.label === null ? {} : { label: tag.label }),
+          ...(tag.valueOverride === null ? {} : { value_override: tag.valueOverride }),
+        });
+      } else {
+        await api.unbindTag(tag.tagId);
+      }
+
+      await clearPendingPush(db, tag.tagId);
+      pushed += 1;
+    } catch {
+      holding.add(tag.tagId);
+    }
+  }
+
+  return { pushed, holding };
+}
+
 /**
  * Takes a copy of the profile, the habits and the log.
  *
@@ -430,6 +510,10 @@ function localRecorder(db: SqlDatabase): LocalRecorder {
         // about where an entry came from.
         source: 'nfc',
         occurredAt: entry.occurred_at,
+        // Which sticker, kept. It is what makes "has this chip ever recorded
+        // anything" answerable without a server — the only honest test that a
+        // sticker was written correctly.
+        tagId: entry.tag_id,
         // The sticker's own amount wins over the habit's step — a small glass by
         // the desk and a bottle in the kitchen are one habit at two amounts.
         value: binding.valueOverride ?? plan?.plan.step_value ?? habit?.definition.step_value ?? 1,

@@ -584,6 +584,18 @@ export const exportedEventSchema = z.object({
   /** Set when the entry was undone. The row survives; its effect does not. */
   voided_at: isoDateTimeSchema.nullable(),
   /**
+   * Which sticker produced this entry, when one did.
+   *
+   * Carried because "has this chip ever recorded anything" is the only honest
+   * answer to "is this sticker written correctly", and it is a question asked of
+   * a restored device more often than of a running one — a reinstall that lost
+   * this would report every working sticker as never tapped, and the obvious
+   * response to that is to rewrite chips that were fine.
+   *
+   * Defaulted, so a snapshot from a build that predates it still parses.
+   */
+  tag_id: tagIdSchema.nullable().default(null),
+  /**
    * The marks of a deliberate edit, carried so a restore is not a laundering.
    *
    * Defaulted rather than required: a snapshot taken by a build from before

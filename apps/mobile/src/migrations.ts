@@ -41,14 +41,18 @@ export const WINDOWS_TABLE = 'windows';
 export const VERSIONS_TABLE = 'habit_versions';
 
 /**
- * What a sticker means, kept where the engine can reach it.
+ * What a sticker means — written here, replicated outwards.
  *
- * `labels.json` already caches the tag list, but only as `id → display name` for
- * the Kotlin toast; the habit each sticker stands for was fetched and thrown
- * away. That was fine while the server resolved every tap. It stopped being fine
- * the moment the day was computed here: without this, a tap is captured, queued
- * and completely invisible until a round trip attributes it — which on a phone
- * whose server is asleep is never.
+ * It began as a cache. `labels.json` already held `id → display name` for the
+ * Kotlin toast; the habit each sticker stood for was fetched and thrown away,
+ * which stopped being tenable the moment the day was computed here — without
+ * this table a tap is captured, queued and invisible until a round trip
+ * attributes it, and on a phone whose server is asleep that is never.
+ *
+ * It is no longer a cache. Once ids are minted on this device the phone is the
+ * only place a new binding exists, so the rows are owned here and `pending_push`
+ * marks the ones the server has yet to be told about — the same arrangement
+ * `habits` arrived at, for the same reason.
  */
 export const BINDINGS_TABLE = 'tag_bindings';
 
@@ -225,6 +229,36 @@ const MIGRATIONS: string[] = [
   `UPDATE ${QUEUE_TABLE}
       SET status = 'stalled'
     WHERE status = 'rejected' AND last_error LIKE 'gave up after%';`,
+
+  // What turns `tag_bindings` from a mirror of the server's list into a table
+  // this phone writes.
+  //
+  // The comment on the table above describes a cache: `saveBindings` deleted
+  // every row and wrote the server's answer back over it. That was correct
+  // while the server minted every id — and it is exactly what would delete a
+  // sticker written from this app on the next successful sync, silently, some
+  // hours after it was written. So the columns a *writer* needs arrive first,
+  // and `pending_push` is the one that matters: it is what tells the merge which
+  // rows the server has simply never heard of.
+  //
+  // `created_at` defaults to 0 rather than to a timestamp, because a migration
+  // cannot know when a row it did not write was made, and 0 sorts oldest —
+  // which is true of every row that predates this.
+  `ALTER TABLE ${BINDINGS_TABLE} ADD COLUMN label TEXT;
+   ALTER TABLE ${BINDINGS_TABLE} ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE ${BINDINGS_TABLE} ADD COLUMN pending_push INTEGER NOT NULL DEFAULT 0;`,
+
+  // Which sticker an entry came from.
+  //
+  // The log carried `habit_key` and threw the tag away, because the only screen
+  // that asked "has this sticker ever worked?" asked the server, which keeps
+  // `events.tag_id` of its own. Now that a tag can be minted here and the server
+  // may never hear of it, that question has to be answerable from this device —
+  // and it is the question the whole Stickers screen is built on: a sticker that
+  // has never recorded anything is unwritten, mis-written or unstuck.
+  `ALTER TABLE ${EVENTS_TABLE} ADD COLUMN tag_id TEXT;
+   CREATE INDEX IF NOT EXISTS idx_events_tag
+     ON ${EVENTS_TABLE} (tag_id, occurred_at);`,
 ];
 
 /**

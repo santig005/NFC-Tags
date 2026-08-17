@@ -1,46 +1,91 @@
 /**
- * Every sticker, its id, and the URL to write on it.
+ * Stickers: read one, write one, point one at something else.
  *
- * This screen exists because writing a sticker used to mean opening a code
- * editor on a laptop, copying a URL out of a private file, sending it to the
- * phone through a notes app, and pasting it into NFC Tools. Five of eight
- * stickers went unwritten purely because of that, which makes friction a
- * feature-shaped hole rather than a papercut.
+ * This screen used to list ids and a URL to copy, with instructions for doing
+ * the actual work in NFC Tools. That was honest about where the friction was and
+ * it left the one unverified step in the whole system exactly where it was:
+ * writing a record wrongly fails *silently*. The chip reads back perfectly in
+ * every reader app, and the only symptom is a tap that does nothing, discovered
+ * weeks later.
  *
- * "Written" is not a checkbox. A checkbox is trusted the moment it is ticked and
- * starts lying immediately; what the system genuinely knows is whether the tag
- * has ever recorded anything, which is stricter and more useful — a sticker that
- * has never been tapped is unwritten, mis-written or unstuck, and all three want
- * the same thing from you. Tapping one after writing it turns confirmation into
- * verification.
+ * So the flow is built around the read, not around the write. Reading is what
+ * makes everything else checkable, it is the first thing built, and every write
+ * ends by reading the chip back and judging what it found against what this
+ * build actually answers to — its own manifest origins and its own package name,
+ * not the values typed into Settings.
+ *
+ * Two orderings are decisions rather than style:
+ *
+ * - **Write, verify, then bind.** A binding saved before the chip is confirmed
+ *   would accumulate ids that exist on no sticker, and the list is the only
+ *   record of what has been made.
+ * - **Rebinding never touches the chip.** Decision 1: the tag carries an opaque
+ *   id and all meaning is in the binding, so pointing a sticker at another habit
+ *   is a database write. Rewriting the chip to move it would defeat the design,
+ *   and there is deliberately no way to lock a chip read-only from here.
  */
 
-import type { TagView, TodayResponse } from '@nfc-tags/schemas';
-import * as Clipboard from 'expo-clipboard';
 import { useCallback, useEffect, useState } from 'react';
+import type { StyleProp, ViewStyle } from 'react-native';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { TagOriginField } from '../components/TagOriginField';
-import { loadTags, loadToday } from '../dashboard';
-import { readTagOrigin, writeTagOrigin } from '../settings';
+import type { StickerBoard } from '../dashboard';
+import { bindSticker, loadStickers, retireSticker } from '../dashboard';
+import type { StickerVerdict } from '../ndef';
+import { readSticker, stickerUrl, stickerVerdict } from '../ndef';
+import type { ChipRead, NfcFailure } from '../nfc';
+import {
+  applicationId,
+  claimedOrigins,
+  nfcState,
+  openNfcSettings,
+  readChip,
+  writeSticker,
+} from '../nfc';
+import { writeTagOrigin } from '../settings';
 import { database } from '../sync';
+import type { LocalTag } from '../tags';
+import { mintTagId } from '../tags';
 import { colour, space, tabular } from '../theme';
 
+/**
+ * One flow, three entry points, as a state machine rather than as three screens.
+ *
+ * `hold` is the only state that touches the radio, and both intents pass through
+ * it — which is what keeps "write" from being a second, less tested path to the
+ * same hardware.
+ */
+type Flow =
+  | { step: 'list' }
+  /** Choosing what a sticker will mean. `tagId` null means one not made yet. */
+  | { step: 'habit'; tagId: string | null; title: string }
+  | { step: 'hold'; intent: 'read' }
+  | { step: 'hold'; intent: 'write'; tagId: string; habitKey: string; url: string }
+  | { step: 'result'; report: Report };
+
+/** What a hold turned up, in the terms the screen has to speak about it. */
+interface Report {
+  intent: 'read' | 'write';
+  chip: ChipRead | null;
+  verdict: StickerVerdict | null;
+  failure: NfcFailure | null;
+  /** Set when the hold ended with a binding saved. */
+  boundTo: string | null;
+}
+
 export function StickersScreen() {
-  const [tags, setTags] = useState<TagView[]>([]);
-  const [today, setToday] = useState<TodayResponse | null>(null);
-  const [origin, setOrigin] = useState('');
+  const [board, setBoard] = useState<StickerBoard | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [copied, setCopied] = useState<string | null>(null);
+  const [radio, setRadio] = useState<'ready' | 'disabled' | 'unsupported' | 'unknown'>('unknown');
+  const [flow, setFlow] = useState<Flow>({ step: 'list' });
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [tagList, day] = await Promise.all([loadTags(), loadToday()]);
-      setTags(tagList.value?.tags ?? []);
-      setToday(day.value);
-      setNotice(tagList.error ?? null);
-      setOrigin(await readTagOrigin(await database()));
+      const loaded = await loadStickers();
+      setBoard(loaded.value);
+      setNotice(loaded.error ?? null);
     } finally {
       setLoading(false);
     }
@@ -48,49 +93,221 @@ export function StickersScreen() {
 
   useEffect(() => {
     void refresh();
+    void nfcState().then(setRadio);
   }, [refresh]);
 
-  const saveOrigin = useCallback(async (value: string) => {
-    await writeTagOrigin(await database(), value);
-    setOrigin(value);
-  }, []);
+  const saveOrigin = useCallback(
+    async (value: string) => {
+      await writeTagOrigin(await database(), value);
+      await refresh();
+    },
+    [refresh],
+  );
 
-  const copy = useCallback(async (tagId: string, url: string) => {
-    await Clipboard.setStringAsync(url);
-    setCopied(tagId);
-  }, []);
+  /**
+   * The hold itself. Both intents end here so there is one place that knows how
+   * a chip is judged, and one place that decides when a binding is safe to save.
+   */
+  const hold = useCallback(
+    async (intent: Flow & { step: 'hold' }) => {
+      const origins = claimedOrigins();
+      const result = intent.intent === 'read' ? await readChip() : await writeSticker(intent.url);
 
-  const active = tags.filter((tag) => tag.active);
-  const proven = active.filter((tag) => tag.last_event_at !== null).length;
+      if (!result.ok) {
+        setFlow({
+          step: 'result',
+          report: {
+            intent: intent.intent,
+            chip: null,
+            verdict: null,
+            failure: result.failure,
+            boundTo: null,
+          },
+        });
+        return;
+      }
+
+      const verdict = stickerVerdict(result.value.records, origins, applicationId());
+
+      // The binding is saved here and only here: after the chip has been read
+      // back and found to carry the right id, with the right records, in the
+      // right order. Anything less would put a sticker in the list that no tap
+      // will ever reach.
+      let boundTo: string | null = null;
+      if (intent.intent === 'write' && verdict.kind === 'ready' && verdict.tagId === intent.tagId) {
+        const outcome = await bindSticker(intent.tagId, intent.habitKey);
+        boundTo = outcome.error ? null : intent.habitKey;
+        if (outcome.error) setNotice(outcome.error);
+      }
+
+      setFlow({
+        step: 'result',
+        report: { intent: intent.intent, chip: result.value, verdict, failure: null, boundTo },
+      });
+      await refresh();
+    },
+    [refresh],
+  );
+
+  useEffect(() => {
+    if (flow.step === 'hold') void hold(flow);
+  }, [flow, hold]);
+
+  if (flow.step === 'habit') {
+    return (
+      <HabitPicker
+        title={flow.title}
+        habits={board?.habits ?? []}
+        onBack={() => setFlow({ step: 'list' })}
+        onPick={async (habitKey) => {
+          // An existing sticker is a rebinding, which never touches the chip.
+          if (flow.tagId !== null) {
+            const outcome = await bindSticker(flow.tagId, habitKey);
+            if (outcome.error) setNotice(outcome.error);
+            setFlow({ step: 'list' });
+            await refresh();
+            return;
+          }
+
+          const tagId = mintTagId();
+          setFlow({
+            step: 'hold',
+            intent: 'write',
+            tagId,
+            habitKey,
+            url: stickerUrl(board?.origin ?? '', tagId),
+          });
+        }}
+      />
+    );
+  }
+
+  if (flow.step === 'hold') {
+    return <Holding intent={flow.intent} onCancel={() => setFlow({ step: 'list' })} />;
+  }
+
+  if (flow.step === 'result') {
+    return (
+      <ResultPanel
+        report={flow.report}
+        habits={board?.habits ?? []}
+        tags={board?.tags ?? []}
+        origin={board?.origin ?? ''}
+        onDone={() => setFlow({ step: 'list' })}
+        onRebind={(tagId) => setFlow({ step: 'habit', tagId, title: 'Point this sticker at' })}
+        onWriteHere={(tagId, habitKey) =>
+          setFlow({
+            step: 'hold',
+            intent: 'write',
+            tagId,
+            habitKey,
+            url: stickerUrl(board?.origin ?? '', tagId),
+          })
+        }
+      />
+    );
+  }
+
+  const tags = (board?.tags ?? []).filter((tag) => tag.active);
+  const proven = tags.filter((tag) => tag.lastEventAt !== null).length;
 
   return (
     <ScrollView
       contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
       <Text style={styles.title}>Stickers</Text>
       <Text style={styles.subtitle}>
-        {active.length === 0
+        {tags.length === 0
           ? 'No stickers yet'
-          : `${proven} of ${active.length} have ever been tapped`}
+          : `${proven} of ${tags.length} have ever been tapped`}
       </Text>
 
-      {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+      {notice ? <Text style={styles.error}>{notice}</Text> : null}
+      <RadioNotice state={radio} />
 
-      {active.map((tag) => (
+      <View style={styles.actions}>
+        <Tappable
+          style={styles.primary}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Read a chip"
+          onPress={() => setFlow({ step: 'hold', intent: 'read' })}
+        >
+          <Text style={styles.primaryText}>Read a chip</Text>
+        </Tappable>
+        <Tappable
+          style={styles.secondary}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Write a new sticker"
+          onPress={() => setFlow({ step: 'habit', tagId: null, title: 'This sticker will log' })}
+        >
+          <Text style={styles.secondaryText}>Write a new one</Text>
+        </Tappable>
+      </View>
+
+      {tags.map((tag) => (
         <Sticker
-          key={tag.tag_id}
+          key={tag.tagId}
           tag={tag}
-          name={nameOf(today, tag)}
-          url={urlFor(origin, tag.tag_id)}
-          copied={copied === tag.tag_id}
-          onCopy={() => void copy(tag.tag_id, urlFor(origin, tag.tag_id))}
+          name={nameOf(board?.habits ?? [], tag)}
+          url={stickerUrl(board?.origin ?? '…', tag.tagId)}
+          onRebind={() =>
+            setFlow({ step: 'habit', tagId: tag.tagId, title: 'Point this sticker at' })
+          }
+          onRetire={async () => {
+            await retireSticker(tag.tagId);
+            await refresh();
+          }}
         />
       ))}
 
-      <TagOriginField value={origin} onSave={(value) => void saveOrigin(value)} />
-      <HowToWrite />
+      <TagOriginField value={board?.origin ?? ''} onSave={(value) => void saveOrigin(value)} />
     </ScrollView>
+  );
+}
+
+/**
+ * A `Pressable` that moves when touched.
+ *
+ * §1.1 of the interface audit: about thirty pressables in the app and not one of
+ * them acknowledged a touch, on paths that can block. People tap again, and a
+ * second tap on this screen means a second chip operation.
+ */
+function Tappable({
+  style,
+  children,
+  ...rest
+}: Omit<React.ComponentProps<typeof Pressable>, 'style'> & { style?: StyleProp<ViewStyle> }) {
+  return (
+    <Pressable
+      {...rest}
+      android_ripple={{ color: '#ffffff18' }}
+      style={({ pressed }) => [style, pressed ? styles.pressed : null]}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+function RadioNotice({ state }: { state: 'ready' | 'disabled' | 'unsupported' | 'unknown' }) {
+  if (state === 'ready' || state === 'unknown') return null;
+
+  if (state === 'unsupported') {
+    return (
+      <Text style={styles.warn}>This phone has no NFC, so chips cannot be read or written.</Text>
+    );
+  }
+
+  return (
+    <View style={styles.warnRow}>
+      <Text style={styles.warn}>NFC is switched off.</Text>
+      <Tappable style={styles.pill} hitSlop={8} onPress={() => void openNfcSettings()}>
+        <Text style={styles.pillText}>Open settings</Text>
+      </Tappable>
+    </View>
   );
 }
 
@@ -98,90 +315,301 @@ function Sticker({
   tag,
   name,
   url,
-  copied,
-  onCopy,
+  onRebind,
+  onRetire,
 }: {
-  tag: TagView;
+  tag: LocalTag;
   name: string;
   url: string;
-  copied: boolean;
-  onCopy: () => void;
+  onRebind: () => void;
+  onRetire: () => void;
 }) {
+  const [confirming, setConfirming] = useState(false);
+
   return (
     <View style={styles.card}>
       <View style={styles.cardTop}>
         <Text style={styles.name}>{name}</Text>
-        <View style={[styles.dot, tag.last_event_at === null ? styles.dotCold : null]} />
+        <View style={[styles.dot, tag.lastEventAt === null ? styles.dotCold : null]} />
         <Text style={styles.state}>
-          {tag.last_event_at === null ? 'never tapped' : sinceLabel(Date.parse(tag.last_event_at))}
+          {tag.lastEventAt === null ? 'never tapped' : sinceLabel(tag.lastEventAt)}
         </Text>
       </View>
 
-      <Text style={styles.tagId}>{tag.tag_id}</Text>
+      <Text style={styles.tagId}>{tag.tagId}</Text>
       <Text style={styles.url} numberOfLines={1}>
         {url}
       </Text>
 
+      {tag.pendingPush ? (
+        <Text style={styles.hint}>Not sent to the server yet — taps on it wait until it is.</Text>
+      ) : null}
+
       <View style={styles.row}>
+        <Tappable style={styles.pill} hitSlop={8} accessibilityRole="button" onPress={onRebind}>
+          <Text style={styles.pillText}>Rebind</Text>
+        </Tappable>
         <View style={styles.spacer} />
-        <Pressable style={styles.pill} onPress={onCopy}>
-          <Text style={styles.pillText}>{copied ? 'Copied' : 'Copy URL'}</Text>
-        </Pressable>
+        {confirming ? (
+          <>
+            <Tappable style={styles.quiet} hitSlop={8} onPress={() => setConfirming(false)}>
+              <Text style={styles.quietText}>Keep</Text>
+            </Tappable>
+            <Tappable style={styles.danger} hitSlop={8} onPress={onRetire}>
+              <Text style={styles.dangerText}>Retire it</Text>
+            </Tappable>
+          </>
+        ) : (
+          <Tappable style={styles.quiet} hitSlop={8} onPress={() => setConfirming(true)}>
+            <Text style={styles.quietText}>Retire</Text>
+          </Tappable>
+        )}
       </View>
+    </View>
+  );
+}
+
+function HabitPicker({
+  title,
+  habits,
+  onBack,
+  onPick,
+}: {
+  title: string;
+  habits: { key: string; definition: { name: string; icon?: string | undefined } }[];
+  onBack: () => void;
+  onPick: (habitKey: string) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState<string | null>(null);
+
+  return (
+    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <Tappable style={styles.back} hitSlop={8} accessibilityRole="button" onPress={onBack}>
+        <Text style={styles.backText}>‹ Stickers</Text>
+      </Tappable>
+      <Text style={styles.title}>{title}</Text>
+
+      {habits.length === 0 ? (
+        <Text style={styles.hint}>
+          No habits on this device yet. A sticker has to mean something before it can be written.
+        </Text>
+      ) : null}
+
+      {habits.map((habit) => (
+        <Tappable
+          key={habit.key}
+          style={styles.card}
+          accessibilityRole="button"
+          accessibilityLabel={habit.definition.name}
+          onPress={() => {
+            setBusy(habit.key);
+            void onPick(habit.key).finally(() => setBusy(null));
+          }}
+        >
+          <Text style={styles.name}>
+            {habit.definition.icon ? `${habit.definition.icon}  ` : ''}
+            {habit.definition.name}
+            {busy === habit.key ? '  …' : ''}
+          </Text>
+        </Tappable>
+      ))}
+    </ScrollView>
+  );
+}
+
+function Holding({ intent, onCancel }: { intent: 'read' | 'write'; onCancel: () => void }) {
+  return (
+    <View style={styles.holding}>
+      <Text style={styles.holdGlyph}>◎</Text>
+      <Text style={styles.holdTitle}>
+        {intent === 'read' ? 'Hold a chip to the phone' : 'Hold the chip until it confirms'}
+      </Text>
+      <Text style={styles.holdBody}>
+        {intent === 'read'
+          ? 'Nothing is written. This only says what is already on it.'
+          : 'Two records go on, and they are read straight back off to check. Keep it still.'}
+      </Text>
+      <Tappable style={styles.quiet} hitSlop={8} accessibilityRole="button" onPress={onCancel}>
+        <Text style={styles.quietText}>Cancel</Text>
+      </Tappable>
     </View>
   );
 }
 
 /**
- * The two records, in the order that decides whether a tap reaches this app.
+ * What the chip turned out to be, and the one thing worth doing about it.
  *
- * Copying a URL writes one record. The AAR has to come *after* it: Android reads
- * the records in order, and an AAR placed first launches the app's own icon
- * instead of the activity that captures the tap. It is exactly the step that is
- * easy to get wrong and fails silently, so it is written down where the copying
- * happens rather than in a document on a laptop.
+ * Every verdict gets a sentence naming the actual failure rather than a generic
+ * one, because the four ways a sticker can be wrong need four different actions
+ * from a person — and three of them look identical in any other reader app.
  */
-function HowToWrite() {
-  const [open, setOpen] = useState(false);
+function ResultPanel({
+  report,
+  habits,
+  tags,
+  origin,
+  onDone,
+  onRebind,
+  onWriteHere,
+}: {
+  report: Report;
+  habits: { key: string; definition: { name: string; icon?: string | undefined } }[];
+  tags: LocalTag[];
+  origin: string;
+  onDone: () => void;
+  onRebind: (tagId: string) => void;
+  onWriteHere: (tagId: string, habitKey: string) => void;
+}) {
+  const contents = report.chip === null ? null : readSticker(report.chip.records);
+  const verdict = report.verdict;
+  const known =
+    verdict && 'tagId' in verdict ? tags.find((tag) => tag.tagId === verdict.tagId) : undefined;
 
   return (
-    <View style={[styles.card, styles.help]}>
-      <Pressable style={styles.row} onPress={() => setOpen(!open)}>
-        <Text style={styles.helpTitle}>How to write one</Text>
-        <View style={styles.spacer} />
-        <Text style={styles.chevron}>{open ? '⌄' : '›'}</Text>
-      </Pressable>
+    <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <Tappable style={styles.back} hitSlop={8} accessibilityRole="button" onPress={onDone}>
+        <Text style={styles.backText}>‹ Stickers</Text>
+      </Tappable>
 
-      {open ? (
-        <View style={styles.helpBody}>
-          <Text style={styles.helpLine}>1 · Copy the URL above.</Text>
-          <Text style={styles.helpLine}>
-            2 · In NFC Tools, Write → Add a record → URL/URI, and paste it.
-          </Text>
-          <Text style={styles.helpLine}>
-            3 · Add a second record → Application, and enter this app&apos;s package. It has to be
-            after the URL: Android reads them in order, and an application record placed first opens
-            the app&apos;s icon instead of the tap.
-          </Text>
-          <Text style={styles.helpLine}>4 · Write, then tap the sticker once to verify.</Text>
-          <Text style={styles.helpFoot}>
-            The tap is what turns &quot;never tapped&quot; above into a time, so it is the check
-            rather than a chore.
-          </Text>
+      <Text style={styles.title}>{headline(report)}</Text>
+      <Text style={report.failure || isBad(verdict) ? styles.error : styles.subtitle}>
+        {explain(report, known, habits)}
+      </Text>
+
+      {contents === null ? null : (
+        <View style={styles.card}>
+          <Text style={styles.label}>What is on the chip</Text>
+          <Field name="URL" value={contents.url ?? '—'} />
+          <Field name="App record" value={contents.applicationId ?? '—'} />
+          <Field name="Tag id" value={contents.tagId ?? '—'} />
+          <Field
+            name="Records"
+            value={
+              contents.records === 0
+                ? 'none'
+                : `${contents.records}${contents.otherRecords > 0 ? ` (${contents.otherRecords} not ours)` : ''}`
+            }
+          />
+          {report.chip?.uid ? <Field name="Chip id" value={report.chip.uid} /> : null}
         </View>
+      )}
+
+      {verdict && 'tagId' in verdict ? (
+        <Tappable style={styles.secondary} hitSlop={8} onPress={() => onRebind(verdict.tagId)}>
+          <Text style={styles.secondaryText}>
+            {known ? 'Point it at another habit' : 'Bind this id to a habit'}
+          </Text>
+        </Tappable>
       ) : null}
+
+      {/*
+        Repairing what is already there, rather than minting a new id. A chip
+        with the records in the wrong order, or with the AAR missing, already
+        carries an id that this phone may have a binding for — replacing it would
+        strand every entry already recorded against it.
+      */}
+      {verdict && (verdict.kind === 'wrong-order' || verdict.kind === 'no-app-record') && known ? (
+        <Tappable
+          style={styles.primary}
+          hitSlop={8}
+          onPress={() => onWriteHere(verdict.tagId, known.habitKey)}
+        >
+          <Text style={styles.primaryText}>Rewrite it correctly</Text>
+        </Tappable>
+      ) : null}
+
+      {verdict?.kind === 'other-origin' && origin !== '' ? (
+        <Text style={styles.hint}>
+          This build matches {claimedOrigins().join(', ') || 'nothing'}. A chip on any other origin
+          goes to the browser instead of here.
+        </Text>
+      ) : null}
+    </ScrollView>
+  );
+}
+
+function Field({ name, value }: { name: string; value: string }) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.fieldName}>{name}</Text>
+      <Text style={styles.fieldValue} numberOfLines={2}>
+        {value}
+      </Text>
     </View>
   );
 }
 
-function urlFor(origin: string, tagId: string): string {
-  return origin ? `${origin.replace(/\/+$/, '')}/t/${tagId}` : `…/t/${tagId}`;
+function isBad(verdict: StickerVerdict | null): boolean {
+  return verdict !== null && verdict.kind !== 'ready';
 }
 
-function nameOf(today: TodayResponse | null, tag: TagView): string {
-  const match = today?.habits.find((entry) => entry.habit.key === tag.habit_key);
-  if (!match) return tag.label ?? tag.habit_key ?? 'Unbound';
-  return `${match.habit.icon ? `${match.habit.icon}  ` : ''}${match.habit.name}`;
+function headline(report: Report): string {
+  if (report.failure) return 'Nothing happened';
+  if (report.intent === 'write') {
+    return report.boundTo !== null ? 'Written and checked' : 'Written, but not right';
+  }
+  return 'What is on it';
+}
+
+function explain(
+  report: Report,
+  known: LocalTag | undefined,
+  habits: { key: string; definition: { name: string } }[],
+): string {
+  if (report.failure) return describeFailure(report.failure);
+
+  const verdict = report.verdict;
+  if (verdict === null) return 'The chip did not say.';
+
+  switch (verdict.kind) {
+    case 'ready': {
+      if (report.boundTo !== null) {
+        const habit = habits.find((entry) => entry.key === report.boundTo);
+        return `It will log ${habit?.definition.name ?? report.boundTo}. Tap it once to prove it.`;
+      }
+      if (known) {
+        const habit = habits.find((entry) => entry.key === known.habitKey);
+        return `Bound to ${habit?.definition.name ?? known.habitKey}. Tapping it works.`;
+      }
+      return 'Correctly written, but this phone has no binding for that id — so a tap on it would not count yet.';
+    }
+    case 'blank':
+      return 'Nothing on it at all. A new chip, ready to be written.';
+    case 'no-app-record':
+      return 'It carries the URL but no application record, so a tap opens a chooser instead of this app.';
+    case 'wrong-order':
+      return 'Both records are there in the wrong order. Every reader app calls this fine; Android opens the app’s icon and the tap is lost.';
+    case 'other-app':
+      return `It dispatches to ${verdict.applicationId}, which is a different app.`;
+    case 'other-origin':
+      return 'The URL is not on an origin this build claims, so the tap goes to the browser.';
+    case 'not-ours':
+      return 'It is carrying something else — not a URL this app would recognise.';
+  }
+}
+
+function describeFailure(failure: NfcFailure): string {
+  switch (failure.kind) {
+    case 'unsupported':
+      return 'This phone has no NFC.';
+    case 'disabled':
+      return 'NFC is switched off in system settings.';
+    case 'cancelled':
+      return 'The chip left the field before it finished. Hold it still against the back of the phone.';
+    case 'not-writable':
+      return `The chip refused the write: ${failure.detail}`;
+    case 'failed':
+      return failure.detail;
+  }
+}
+
+function nameOf(
+  habits: { key: string; definition: { name: string; icon?: string | undefined } }[],
+  tag: LocalTag,
+): string {
+  const match = habits.find((habit) => habit.key === tag.habitKey);
+  if (!match) return tag.label ?? tag.habitKey;
+  return `${match.definition.icon ? `${match.definition.icon}  ` : ''}${match.definition.name}`;
 }
 
 function sinceLabel(instant: number): string {
@@ -198,7 +626,37 @@ const styles = StyleSheet.create({
   content: { padding: space.lg, paddingTop: space.xl, gap: space.md, paddingBottom: space.xl },
   title: { color: colour.text, fontSize: 24, fontWeight: '600' },
   subtitle: { color: colour.muted, fontSize: 13, marginTop: -space.sm },
-  notice: { color: colour.muted, fontSize: 12.5, lineHeight: 18 },
+  error: { color: colour.missed, fontSize: 12.5, lineHeight: 18 },
+  warn: { color: colour.behind, fontSize: 12.5, lineHeight: 18 },
+  warnRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  hint: { color: colour.muted, fontSize: 11.5, lineHeight: 17 },
+  label: { color: colour.muted, fontSize: 11 },
+  pressed: { opacity: 0.6 },
+
+  back: { alignSelf: 'flex-start' },
+  backText: { color: colour.accent, fontSize: 13 },
+
+  actions: { flexDirection: 'row', gap: space.sm },
+  primary: {
+    backgroundColor: colour.accent,
+    borderRadius: 999,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    alignItems: 'center',
+    flexGrow: 1,
+  },
+  primaryText: { color: colour.accentInk, fontSize: 13.5, fontWeight: '700' },
+  secondary: {
+    borderWidth: 1,
+    borderColor: '#33414f',
+    backgroundColor: '#1b2430',
+    borderRadius: 999,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    alignItems: 'center',
+    flexGrow: 1,
+  },
+  secondaryText: { color: colour.accent, fontSize: 13.5, fontWeight: '600' },
 
   card: {
     backgroundColor: colour.card,
@@ -216,7 +674,7 @@ const styles = StyleSheet.create({
 
   tagId: { color: colour.muted, fontSize: 12, fontFamily: 'monospace' },
   url: {
-    color: colour.dim,
+    color: colour.muted,
     fontSize: 11,
     fontFamily: 'monospace',
     backgroundColor: colour.ground,
@@ -227,7 +685,11 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
 
-  row: { flexDirection: 'row', alignItems: 'center' },
+  field: { flexDirection: 'row', gap: space.sm, alignItems: 'flex-start' },
+  fieldName: { color: colour.muted, fontSize: 11.5, width: 82 },
+  fieldValue: { color: colour.text, fontSize: 11.5, fontFamily: 'monospace', flex: 1 },
+
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   spacer: { flex: 1 },
   pill: {
     borderWidth: 1,
@@ -235,14 +697,29 @@ const styles = StyleSheet.create({
     backgroundColor: '#1b2430',
     borderRadius: 999,
     paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingVertical: 8,
   },
   pillText: { color: colour.accent, fontSize: 12.5, fontWeight: '600' },
+  quiet: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8 },
+  quietText: { color: colour.muted, fontSize: 12.5 },
+  danger: {
+    borderWidth: 1,
+    borderColor: '#4a2b2b',
+    backgroundColor: '#2a1b1b',
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  dangerText: { color: colour.missed, fontSize: 12.5, fontWeight: '600' },
 
-  help: { gap: space.sm },
-  helpTitle: { color: colour.muted, fontSize: 13, fontWeight: '600' },
-  chevron: { color: colour.dim, fontSize: 14 },
-  helpBody: { gap: 7 },
-  helpLine: { color: colour.muted, fontSize: 12.5, lineHeight: 18 },
-  helpFoot: { color: colour.dim, fontSize: 11.5, lineHeight: 17 },
+  holding: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space.md,
+    padding: space.xl,
+  },
+  holdGlyph: { color: colour.accent, fontSize: 56 },
+  holdTitle: { color: colour.text, fontSize: 18, fontWeight: '600', textAlign: 'center' },
+  holdBody: { color: colour.muted, fontSize: 13, lineHeight: 19, textAlign: 'center' },
 });

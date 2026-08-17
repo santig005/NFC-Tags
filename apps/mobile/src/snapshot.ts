@@ -170,9 +170,14 @@ export async function importSnapshot(
     // because undoing is the one thing that can happen to an entry afterwards.
     await db.run(
       `INSERT INTO ${EVENTS_TABLE}
-         (client_event_id, habit_key, source, occurred_at, value, voided_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(client_event_id) DO UPDATE SET voided_at = excluded.voided_at`,
+         (client_event_id, habit_key, source, occurred_at, value, voided_at, tag_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(client_event_id) DO UPDATE SET
+         voided_at = excluded.voided_at,
+         -- Only ever fills a gap. A local row already knows which sticker it
+         -- came from; a snapshot from a build that predates the column carries
+         -- null, and letting that win would erase the provenance on re-import.
+         tag_id    = COALESCE(${EVENTS_TABLE}.tag_id, excluded.tag_id)`,
       [
         event.client_event_id,
         event.habit_key,
@@ -180,6 +185,7 @@ export async function importSnapshot(
         Date.parse(event.occurred_at),
         event.value,
         event.voided_at === null ? null : Date.parse(event.voided_at),
+        event.tag_id,
       ],
     );
   }
@@ -237,14 +243,23 @@ export async function recordLocalEvent(
     source: string;
     occurredAt: number;
     value: number;
+    /** The sticker this came from, when it came from one. */
+    tagId?: string | null;
   },
 ): Promise<void> {
   await db.run(
     `INSERT INTO ${EVENTS_TABLE}
-       (client_event_id, habit_key, source, occurred_at, value, voided_at)
-     VALUES (?, ?, ?, ?, ?, NULL)
+       (client_event_id, habit_key, source, occurred_at, value, voided_at, tag_id)
+     VALUES (?, ?, ?, ?, ?, NULL, ?)
      ON CONFLICT(client_event_id) DO NOTHING`,
-    [event.clientEventId, event.habitKey, event.source, event.occurredAt, event.value],
+    [
+      event.clientEventId,
+      event.habitKey,
+      event.source,
+      event.occurredAt,
+      event.value,
+      event.tagId ?? null,
+    ],
   );
 }
 
