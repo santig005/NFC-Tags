@@ -314,7 +314,8 @@ inherit.
   while `limitWindows` honours it — a `periodic` window closes at calendar
   midnight for a user whose day starts at 04:00.
 - `quotaNudge` uses `config.at?.[0]` unsorted (`reminders.ts:186`) while
-  `windowReminder` sorts, so `at: ['20:00','05:30']` anchors at 20:00.
+  `windowReminder` sorts, so `at: ['20:00','05:30']` anchors at 20:00. **FIXED**
+  2026-08-17 with the merge — both read the same array through `sortedTimes`.
 
 ---
 
