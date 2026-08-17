@@ -290,7 +290,7 @@ These are load-bearing. Change them deliberately, not by accident.
 |---|---|
 | **Server-side push is on the deletion list, not the roadmap** | Expo Push and the scheduler tick are implemented and tested, and retiring-the-server decision 6 deletes both: half-delivering a reminder from a sleeping laptop is worse than not offering it, and the tick *consumes* the nudge whether or not it went out. The phone is the reminder now. Nothing here needs fixing; it needs removing. |
 | **Landing has one account per browser** | Pairing swaps a device token for a cookie, which is right for phase 1 and one person. Shared tags (§1.9) need a way to pick which account a tap belongs to. |
-| **A URL alone on the chip costs two taps — an AAR beside it appears not to** | The 2026-08-02 hardware measurement stands for what it measured: a chip carrying only `http://…/t/<id>` makes `NfcDispatcher` log `matched Web link - prompting user` and show a confirmation, *even with our app installed and matching the URI exactly*, because every browser also declares `NDEF_DISCOVERED` for `http`. **But the stickers in daily use carry an Android Application Record as well, and are reported to take a single tap.** That is consistent — an AAR names the package and outranks the URI match — and it is a report from use rather than a measurement. Settle it with `adb logcat -c`, one tap, `adb logcat -d -s NfcDispatcher`: the absence of that line is the answer. **The hold on writing the remaining stickers is lifted** — write them in the format the working ones already use, which the app can read back off a chip rather than anyone reconstructing it from this table. |
+| ~~**A URL on the chip costs two taps, permanently**~~ | **Resolved 2026-08-17, and it was never true of the format in use.** A URL-*only* tag does cost two taps, which is what 2026-08-02 measured. A URL with an Android Application Record beside it dispatches straight to `TapActivity` with no chooser: the AAR narrows the candidates to one activity, so `matched Web link - prompting user` never runs. Measured on the same phone, from the log, on a sticker in daily use. [research.md](./research.md) §3 has the record layout and the dispatcher's own output. **The remaining stickers can be written**, in the two-record format the working ones already carry. |
 | **A tap can take 15 minutes to reach the server** | Stage one is done — on mount, on foreground, and a periodic background task. Android will not schedule that task more often than every 15 minutes and defers it on a dozing phone. Closing the gap needs a one-off expedited job fired from the tap, which needs a native module with `HeadlessJsTaskService`. §8.1 has what the delay costs: until the tap lands, the server believes it did not happen, and a reminder can scold the user for something already done. |
 | **The notification never gains the server's sentence** | It says "Water recorded" at tap time and stays that way; the real number only appears on the app's screen. Rewriting it after a drain means posting from JS, which means `expo-notifications` — and that brings startup `ContentProvider`s onto the path being measured. Worth doing when push reminders arrive, since that dependency is coming anyway. |
 | **The tag origin and the cleartext exception are the same value** | `plugins/withTapHarness.js` derives the HTTP-in-the-clear exception from `NFC_TAGS_TAP_ORIGIN`, which is the origin on the *chip*. They coincide today. The day the chip carries a domain and the server is still a laptop on `http`, the exception disappears and a release build silently stops reaching the server — the exact failure the README already documents an afternoon lost to. Separate them before adopting a domain. |
@@ -341,19 +341,20 @@ Then the product work, in the order that maximises what can actually be felt:
    `limit` shortfall, the `MAX_WINDOWS_PER_DAY` overflow — are independent of
    everything above and pickable at any time.
 
-5. **Decide what the chip carries, then write the remaining stickers.** No longer
-   expensive and no longer blocking: `TapActivity` never contacts the host, so the
-   URL is a routing token and the eight stickers already written keep working
-   whatever happens to the server (§6.1). What is left riding on it is the two-tap
-   browser prompt, which needs a non-web record type and is a user-interface
-   improvement. The plugin should still emit an intent filter per origin, so
-   adopting a domain does not orphan what is already written.
-
-6. **Write a sticker from the app.** Copying a URL is one record; the AAR has to
-   be the second, in that order, and getting it wrong fails silently. A button
-   that writes both and verifies by reading back removes NFC Tools from the loop —
-   `react-native-nfc-manager`, one native dependency, and the friction that left
-   five of eight stickers unwritten disappears entirely.
+5. **Write a sticker from the app.** What the chip carries is settled — a URI
+   record and an AAR, in that order, dispatching in one tap (§3 above). What is
+   left is that writing one is a manual job in a third-party app, and getting the
+   records wrong fails silently, which is the one part of this system with no
+   verification in it at all. A screen that reads a chip, mints an id, binds it to
+   a habit, writes both records and confirms by reading back removes NFC Tools
+   from the loop. `react-native-nfc-manager` is one native dependency; it takes a
+   `prebuild`, a Gradle build and a hardware test, and the tap stopwatch has to be
+   re-run afterwards because the library lands on the startup path being measured.
+   The AAR is the app's own `applicationId` rather than a typed string, so a later
+   change of identifier writes correct stickers by itself. Minting ids locally is
+   work the deletion needs regardless. The plugin should still emit an intent
+   filter per origin, so adopting a domain does not orphan what is already
+   written.
 
 7. **The rest of the app.** Notification action buttons, a widget, and the
    expedited drain that needs `HeadlessJsTaskService`. §8 fixes the seam and §8.1
