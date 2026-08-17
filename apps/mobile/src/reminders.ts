@@ -15,8 +15,8 @@
  * `LabelSink` and `SpoolSource`.
  */
 
-import type { PlannedReminder } from '@nfc-tags/core';
-import { planReminders, resolveLocalDate } from '@nfc-tags/core';
+import type { Habit, PlannedReminder } from '@nfc-tags/core';
+import { planReminders, resolveLocalDate, windowDateFor } from '@nfc-tags/core';
 import type { TodayResponse } from '@nfc-tags/schemas';
 import { computeToday, schedulableWindows, toCoreHabit } from './engine';
 import { readHabits, readProfile } from './snapshot';
@@ -106,7 +106,7 @@ export async function planToday(db: SqlDatabase, now: number): Promise<ReminderP
     const habit = toCoreHabit(stored, planAt(versions, today.local_date));
     if (habit === null) continue;
 
-    const windows = windowsOf(today, stored.key).filter((window) => open.has(window.id));
+    const windows = windowsOf(today, habit).filter((window) => open.has(window.id));
     if (windows.length === 0) continue;
 
     const planned = planReminders({
@@ -128,7 +128,7 @@ export async function planToday(db: SqlDatabase, now: number): Promise<ReminderP
         at: entry.at,
         habit_key: stored.key,
         title: stored.definition.name,
-        body: describe(entry, stored.definition.unit ?? null),
+        body: describe(entry, habit, stored.definition.unit ?? null),
       });
     }
   }
@@ -233,7 +233,16 @@ export async function refreshReminders(
  * interruption. Never says how far behind you are — a reminder is an invitation,
  * and arithmetic about failure is not.
  */
-function describe(entry: PlannedReminder, unit: string | null): string {
+function describe(entry: PlannedReminder, habit: Habit, unit: string | null): string {
+  // A quota's nudge is about the period, not about today, and its suggested
+  // value is what one tap would log rather than what is still owed — so naming
+  // an amount here would name the wrong number.
+  if (entry.reason === 'quota_pace') {
+    const period =
+      habit.schedule.kind === 'quota' && habit.schedule.period === 'month' ? 'month' : 'week';
+    return `Still time this ${period}.`;
+  }
+
   if (entry.suggested_value === null) {
     return entry.reason === 'overdue' ? 'Still open today.' : 'Coming up.';
   }
@@ -242,18 +251,24 @@ function describe(entry: PlannedReminder, unit: string | null): string {
   return entry.reason === 'overdue' ? `${amount} still to go today.` : `${amount} to go.`;
 }
 
-function windowsOf(today: TodayResponse, habitKey: string) {
-  const entry = today.habits.find((row) => row.habit.key === habitKey);
+function windowsOf(today: TodayResponse, habit: Habit) {
+  const entry = today.habits.find((row) => row.habit.key === habit.key);
   if (!entry) return [];
+
+  // Not `today.local_date`: a quota's window is filed under the start of its
+  // period, and its pace is measured from that date. Stamping today's date on it
+  // would put a Wednesday's nudge in a period that began on Wednesday — a week
+  // ending four days early, and a habit that reads as urgent on the wrong day.
+  const localDate = windowDateFor(habit, today.local_date);
 
   // Back into the engine's shape. `TodayResponse` carries instants as ISO
   // strings for the wire; the planner works in epoch milliseconds like the rest
   // of the engine does.
   return entry.windows.map((window) => ({
     id: window.id,
-    habit_id: habitKey,
+    habit_id: habit.key,
     index: window.index,
-    local_date: today.local_date,
+    local_date: localDate,
     opens_at: Date.parse(window.opens_at),
     due_at: Date.parse(window.due_at),
     expected_value: window.expected_value,

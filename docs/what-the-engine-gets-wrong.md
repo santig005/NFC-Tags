@@ -1,7 +1,8 @@
 # What the engine gets wrong
 
 **Date:** 2026-08-16
-**Status:** findings, not yet fixed
+**Status:** findings. §2.3, §2.4 and §2.5 are **FIXED** (2026-08-17, by merging the
+two reminder rule sets); everything else stands.
 **Method:** every source and test file in `packages/core/src/` read directly, and
 the DST and arithmetic claims **verified by execution** against
 `packages/core/dist` rather than by reading. Printed output is quoted where it
@@ -106,7 +107,7 @@ window opens 22:00 on the 28th, due 01:00 on the 29th
 Roughly a day early, and never at the configured moment. **Latent on the current
 account** — no habit's window crosses midnight today.
 
-### 2.3 Only the first `at:` reminder ever fires, for any schema-valid habit
+### 2.3 Only the first `at:` reminder ever fires, for any schema-valid habit — **FIXED**
 `reminders.ts:88-92`: `effectiveMaxPerWindow` falls back to
 `config.offsets_minutes.length` — the wrong array when `config.at` is in use.
 `reminderConfigSchema` (`packages/schemas/src/habit.ts:86`) gives
@@ -127,7 +128,10 @@ out-of-contract `offsets_minutes: []` *and* an explicit `max_per_window`.
 **Server-side path only** (`evaluateReminders`), so it dies with the scheduler —
 but see §2.4, because the two engines disagreeing about this is the live half.
 
-### 2.4 `planReminders` and `evaluateReminders` disagree about the same window, four ways
+**Fixed** by the merge: the cap is measured against whichever schedule is in use,
+so `at`'s length answers for a habit configured with `at`.
+
+### 2.4 `planReminders` and `evaluateReminders` disagree about the same window, four ways — **FIXED**
 Not a port and its adapter — one decision forked in two. Verified by running both
 over identical input:
 
@@ -149,7 +153,16 @@ over identical input:
 The phone uses `planReminders`. **Merging the two is a prerequisite for deleting
 the server**, recorded in [retiring-the-server.md](./retiring-the-server.md) §4.
 
-### 2.5 Quota habits get essentially no useful reminders from `planReminders`
+**Fixed** on 2026-08-17. There is one rule set now — `reminderCandidates` in
+`schedule.ts` — and each side only decides *which* of the candidates applies to
+it: a plan keeps the future, a tick keeps the one its cursor points at.
+`reminders.agreement.test.ts` runs both over the same habit and windows, in both
+directions, and is what stops this recurring. The one rule that stays asymmetric
+is `max_per_day`, which a plan can only count at its front and a tick can only
+count as they go out; the test says so explicitly rather than leaving it to be
+rediscovered.
+
+### 2.5 Quota habits get essentially no useful reminders from `planReminders` — **FIXED**
 `schedule.ts` has no quota branch. A quota window is filed under the period start
 (`generate.ts:126-142`), so the `localDate !== today` guard at `schedule.ts:66`
 returns `[]` on six days in seven; on the seventh, the single offset lands on the
@@ -165,6 +178,15 @@ quota window local_date 2026-07-27, due 2026-08-03T05:00Z
 `evaluateReminders` nudges daily with slack-based pacing; the phone gets one
 alarm the moment the period expires. A habit configured with an explicit `at:`
 escapes this by accident, which is easy to do and hides the gap.
+
+**Fixed** on 2026-08-17: the quota branch is part of the shared rule set, so a
+plan anchors one nudge a day at a realistic hour and spaces them by the pace's
+own interval. Two things about it are worth carrying forward. The phone's
+`windowsOf` was stamping today's date on every window, which for a quota is the
+period start and made the pace measure the wrong week — fixed with it. And the
+spacing needs `lastNudgeAt`, which the phone does not record yet; until it does,
+a relaxed quota nudges daily rather than every third day. `status.md` §3 carries
+that as a gap.
 
 ### 2.6 `MAX_WINDOWS_PER_DAY` silently loads the overflow into the last window
 `windows/generate.ts:181-195`. `count` is clamped to 48 at line 181, but line 188
@@ -209,7 +231,8 @@ inherit.
   The stale-past direction is handled correctly.
 - **`auto_mute_after_ignored` can *raise* a `max_per_window` of `0`**
   (`reminders.ts:88-92` returns a hard `1`). `habit.ts:87` explicitly permits `0`
-  via `.min(0)`, so muting can turn reminders on.
+  via `.min(0)`, so muting can turn reminders on. **FIXED** 2026-08-17 — it lowers
+  the cap now and can never lift it.
 - **An empty `days_of_week` array disables a habit forever, silently.**
   `windows/generate.ts:94-99` uses a truthiness check, so `[]` matches nothing on
   every date. The schema's `.min(1)` protects the create path only; anything
@@ -233,7 +256,10 @@ inherit.
 - **`suggested_value` is rounded on one path and not the other** —
   `schedule.ts:152-156` rounds, `reminders.ts:147-150` does not. For
   `expected 2.5, filled 2.1`: `0.3999999999999999` versus `0.4`. Both go to the
-  client raw, and a notification action logs exactly that number.
+  client raw, and a notification action logs exactly that number. **FIXED**
+  2026-08-17 — one rule set, so one number. It is the rounded one, and a window
+  with nothing outstanding now says `null` rather than `0`, which is what a
+  ceiling already past its limit means.
 - **The `round(x*1e6)/1e6` helper is duplicated six times at three precisions** —
   `applyEvent.ts:189`, `progress.ts:77`, `schedule.ts:155`, `generate.ts:284` at
   `1e6`; `summary.ts:163` at `1e4`; `message.ts:135` at `1e2`; `reminders.ts` has

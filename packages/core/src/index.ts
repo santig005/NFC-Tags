@@ -17,10 +17,15 @@ export {
   isCurrentPeriod,
   quotaNudgeIntervalDays,
 } from './quota.js';
-export type { DueReminder, EvaluateRemindersOptions, ReminderReason } from './reminders.js';
+export type { DueReminder, EvaluateRemindersOptions } from './reminders.js';
 export { evaluateReminders } from './reminders.js';
-export type { PlannedReminder, PlanRemindersOptions } from './schedule.js';
-export { planReminders } from './schedule.js';
+export type {
+  PlannedReminder,
+  PlanRemindersOptions,
+  ReminderReason,
+  ReminderUrgency,
+} from './schedule.js';
+export { MAX_LATENESS_MS, planReminders } from './schedule.js';
 export type {
   AttentionLevel,
   PeriodTotals,

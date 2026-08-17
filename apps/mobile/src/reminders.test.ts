@@ -49,6 +49,37 @@ function nudging(over: Record<string, unknown> = {}): ExportResponse {
   } as ExportResponse;
 }
 
+/** The fixture with a weekly quota added, which nothing else in it exercises. */
+function withQuota(): ExportResponse {
+  return {
+    ...SNAPSHOT,
+    habits: [
+      ...SNAPSHOT.habits,
+      {
+        id: 'b6b1f0de-2a3c-4f8e-9c07-5d1e2f3a4b5c',
+        archived_at: null,
+        // Before the period began, deliberately: a habit created mid-period has
+        // no window for it at all (`rebuildDay`'s creation guard), which is its
+        // own defect and not the one under test here.
+        created_at: '2026-07-20T05:00:00.000Z',
+        definition: {
+          key: 'gym',
+          name: 'Gym',
+          type: 'quota',
+          unit: 'session',
+          target_value: null,
+          step_value: 1,
+          schedule: { kind: 'quota', period: 'week', target_count: 3, preferred_time: '18:00' },
+          dedupe_seconds: 60,
+          backfill_hours: 36,
+          active: true,
+          reminders: { offsets_minutes: [0], max_per_day: 1 },
+        },
+      },
+    ],
+  } as ExportResponse;
+}
+
 describe('planning today', () => {
   let db: SqlDatabase;
 
@@ -158,6 +189,36 @@ describe('planning today', () => {
 
     expect(new Set(entries.map((entry) => entry.id)).size).toBe(entries.length);
     expect(entries.every((entry) => entry.id.endsWith(String(entry.at)))).toBe(true);
+  });
+});
+
+describe('planning a quota', () => {
+  let db: SqlDatabase;
+
+  beforeEach(async () => {
+    db = inMemory();
+    await migrate(db);
+    await importSnapshot(db, withQuota(), NOW);
+  });
+
+  it('nudges today, rather than at the moment the week runs out', async () => {
+    // A quota's window is due at the end of the period, so an offset from it is
+    // an alarm the moment the week is already over — which is what the phone
+    // planned until the two rule sets were merged. What it deserves instead is a
+    // daily nudge, anchored to an hour when going is still possible.
+    const entries = (await planToday(db, NOW)).entries.filter((row) => row.habit_key === 'gym');
+
+    expect(entries).toHaveLength(1);
+    // 18:00 in Bogotá on the day being planned, not 2026-08-03.
+    expect(entries[0]?.at).toBe(Date.UTC(2026, 6, 28, 23, 0));
+  });
+
+  it('talks about the period, because that is what is still open', async () => {
+    // The suggested value on a quota nudge is what one tap would log, not what is
+    // still owed, so naming an amount would name the wrong number.
+    const entry = (await planToday(db, NOW)).entries.find((row) => row.habit_key === 'gym');
+
+    expect(entry?.body).toBe('Still time this week.');
   });
 });
 

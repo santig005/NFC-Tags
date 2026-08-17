@@ -98,6 +98,29 @@ describe('anti-noise rules', () => {
     expect(evaluate(habit, windowsFor(habit), at('21:00'), { sentToday: 1 })).toBeNull();
   });
 
+  it('does not deliver into quiet hours that began after the nudge was due', () => {
+    // A tick may be running up to an hour behind the moment it is delivering for,
+    // and what breaks someone's silence is when the notification *lands*. The
+    // nudge itself is due at 21:00, comfortably before 21:30.
+    const nudged = withReminders(windDown, { offsets_minutes: [-30] });
+    const windows = windowsFor(nudged);
+    const quietHours = { from: '21:30', to: '06:30' };
+
+    expect(evaluate(nudged, windows, at('21:00'), { quietHours })).not.toBeNull();
+    expect(evaluate(nudged, windows, at('21:35'), { quietHours })).toBeNull();
+  });
+
+  it('does not skip ahead to a later offset when quiet hours took the first', () => {
+    // Firing offset two while the cursor still points at offset one would leave
+    // the cursor pointing at a nudge that has already gone out, and the next tick
+    // would send it again.
+    const nudged = withReminders(windDown, { offsets_minutes: [-30, 15], max_per_window: 2 });
+    const windows = windowsFor(nudged);
+    const quietHours = { from: '20:45', to: '21:15' };
+
+    expect(evaluate(nudged, windows, at('21:45'), { quietHours })).toBeNull();
+  });
+
   it('drops to one reminder per window after repeated ignores', () => {
     const windows = windowsFor(habit).map((window) => ({ ...window, reminders_sent: 1 }));
 
@@ -160,6 +183,16 @@ describe('quota nudges', () => {
     const reminder = evaluateGym(FRIDAY, 0, now, { lastNudgeAt: now - DAY_MS });
 
     expect(reminder).toMatchObject({ reason: 'quota_pace', urgency: 'high', suggested_value: 1 });
+  });
+
+  it("does not lose a day because yesterday's nudge went out late", () => {
+    // The spacing is measured anchor to anchor, and a delivery may run behind its
+    // anchor. Comparing the raw instants would leave today's nudge a few minutes
+    // short of a day and skip it, so a daily nudge would arrive every other day.
+    const now = at('18:00', FRIDAY);
+    const lateYesterday = now - DAY_MS + 10 * MINUTE_MS;
+
+    expect(evaluateGym(FRIDAY, 0, now, { lastNudgeAt: lateYesterday })).not.toBeNull();
   });
 
   it('goes quiet once the target is met', () => {
