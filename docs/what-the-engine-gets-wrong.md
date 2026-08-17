@@ -56,8 +56,8 @@ Other zones
 because New York is the sign for which the accidental behaviour happens to match.
 No positive-offset zone appears anywhere in the suite.
 
-Inert for an account in Bogotá. Wrong everywhere with DST, and identical whether
-the engine runs on a phone or a server.
+Inert in a zone without DST. Wrong in one, and identical whether the engine runs
+on a phone or a server — so it is not something the deletion touches.
 
 **Also surfaced, and unrelated to DST:** `addDays` (`time.ts:174-178`),
 `daysBetween` (`:181-187`) and `weekdayOf` (`:190-194`) pass a raw year into
@@ -87,8 +87,9 @@ Someone who succeeded perfectly at drinking no coffee is told they are two cups
 behind, and `remaining: 2` reads as an outstanding debt. Both numbers reach the
 person through `buildProgressMessage`.
 
-**Latent on the current account** — it has no `limit` habit; the coffee curfew is
-modelled as a `deadline`. The `limit` type is currently unused in practice.
+**Latent wherever no `limit` habit exists**, which includes every profile in the
+repository — the type is currently unused in practice, and a ceiling is easy to
+model as a `deadline` instead without noticing the difference.
 
 ### 2.2 `at:` reminders resolve against `today`, not against the window's own day
 `reminders.ts:128` and `schedule.ts:118` both do `toInstant(today/localDate, …)`.
@@ -163,7 +164,7 @@ quota window local_date 2026-07-27, due 2026-08-03T05:00Z
 
 `evaluateReminders` nudges daily with slack-based pacing; the phone gets one
 alarm the moment the period expires. A habit configured with an explicit `at:`
-escapes this by accident, which is what the current account does.
+escapes this by accident, which is easy to do and hides the gap.
 
 ### 2.6 `MAX_WINDOWS_PER_DAY` silently loads the overflow into the last window
 `windows/generate.ts:181-195`. `count` is clamped to 48 at line 181, but line 188

@@ -209,10 +209,16 @@ on identity, cancelling before scheduling, and replanned on every local write
 that touches today.
 
 **Verified on hardware, Pixel 9a, 2026-08-16.** Before: zero alarms in
-`dumpsys alarm`. After launching the release APK: seven, at 20:00 ×3, 20:15,
-21:00, 21:45 and 22:00 — exactly what the profile asks for — tagged
+`dumpsys alarm`. After launching the release APK: one alarm per reminder the
+day's plan still owed, each at the instant the habit's config asks for, tagged
 `expo.modules.notifications.NOTIFICATION_EVENT`, with the `habit-reminders`
 channel created and `exactAllowReason=permission`.
+
+The before/after count is the check worth repeating, and it needs no knowledge
+of what the account contains: an alarm is held by the system and fires hours
+later with nothing running to watch it, so `dumpsys alarm | grep <package>`
+going from zero to non-zero is the only evidence available before an evening
+passes.
 
 ---
 
