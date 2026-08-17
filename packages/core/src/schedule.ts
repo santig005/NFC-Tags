@@ -224,9 +224,10 @@ function reminderSchedule(
   // Both are sorted, so a `max_per_window` cap keeps the earliest nudges rather
   // than whichever happened to be typed first.
   if (config.at && config.at.length > 0) {
-    return [...config.at]
-      .sort((a, b) => minutesOfDay(a) - minutesOfDay(b))
-      .map((time) => ({ kind: 'absolute', at: toInstant(date, time, timezone) }));
+    return sortedTimes(config.at).map((time) => ({
+      kind: 'absolute',
+      at: toInstant(date, time, timezone),
+    }));
   }
 
   // The schema defaults this to `[0]` — a nudge at the deadline — and a habit
@@ -335,8 +336,12 @@ function quotaCandidates(
   // Anchored to a wall-clock time so the nudge lands when acting is realistic,
   // not at whatever minute the scheduler happens to tick. An explicit reminder
   // time wins — that is how "tell me at 05:30 so I can plan the day" is said.
-  const anchorTime = config.at?.[0] ?? habit.schedule.preferred_time ?? '18:00';
-  const at = toInstant(date, anchorTime, timezone);
+  //
+  // The earliest of them, sorted the same way `reminderSchedule` sorts, because
+  // one rule set may not read the same array in two orders: `['20:00','06:00']`
+  // would otherwise anchor a quota at 20:00 and every other habit at 06:00.
+  const configured = config.at && config.at.length > 0 ? sortedTimes(config.at)[0] : undefined;
+  const at = toInstant(date, configured ?? habit.schedule.preferred_time ?? '18:00', timezone);
 
   // Measured anchor to anchor rather than from the moment of asking, so a plan
   // made this morning about tonight answers the same question a tick at that
@@ -363,6 +368,11 @@ function quotaCandidates(
       suggested_value: 1,
     },
   ];
+}
+
+/** In wall-clock order, which is the order every consumer of them wants. */
+function sortedTimes(times: LocalTime[]): LocalTime[] {
+  return [...times].sort((a, b) => minutesOfDay(a) - minutesOfDay(b));
 }
 
 function remaining(window: HabitWindow): number | null {

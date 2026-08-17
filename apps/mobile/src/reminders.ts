@@ -15,11 +15,25 @@
  * `LabelSink` and `SpoolSource`.
  */
 
-import type { Habit, PlannedReminder } from '@nfc-tags/core';
-import { planReminders, resolveLocalDate, windowDateFor } from '@nfc-tags/core';
+import type {
+  Habit,
+  HabitWindow,
+  LocalDate,
+  PlannedReminder,
+  ReminderCandidate,
+} from '@nfc-tags/core';
+import {
+  addDays,
+  planReminders,
+  reminderCandidates,
+  resolveLocalDate,
+  toInstant,
+  windowDateFor,
+} from '@nfc-tags/core';
 import type { TodayResponse } from '@nfc-tags/schemas';
 import { computeToday, schedulableWindows, toCoreHabit } from './engine';
-import { readHabits, readProfile } from './snapshot';
+import type { Profile } from './snapshot';
+import { readEvents, readHabits, readProfile } from './snapshot';
 import type { SqlDatabase } from './sql';
 import { planAt, readVersions } from './versions';
 
@@ -95,6 +109,8 @@ export async function planToday(db: SqlDatabase, now: number): Promise<ReminderP
   // through. It answers with nothing for any day but the one happening now, so
   // a rebuild of a past day can never reach this with windows to schedule.
   const open = new Set(schedulableWindows(today, today.local_date).map((window) => window.id));
+  const quietHours =
+    profile.quietFrom && profile.quietTo ? { from: profile.quietFrom, to: profile.quietTo } : null;
 
   const entries: ReminderEntry[] = [];
   const habits = await readHabits(db);
@@ -107,7 +123,8 @@ export async function planToday(db: SqlDatabase, now: number): Promise<ReminderP
     if (habit === null) continue;
 
     const windows = windowsOf(today, habit).filter((window) => open.has(window.id));
-    if (windows.length === 0) continue;
+    const [first] = windows;
+    if (first === undefined) continue;
 
     const planned = planReminders({
       habit,
@@ -116,9 +133,17 @@ export async function planToday(db: SqlDatabase, now: number): Promise<ReminderP
       timezone: profile.timezone,
       localDate: today.local_date,
       today: today.local_date,
-      quietHours:
-        profile.quietFrom && profile.quietTo
-          ? { from: profile.quietFrom, to: profile.quietTo }
+      quietHours,
+      lastNudgeAt:
+        habit.schedule.kind === 'quota'
+          ? await lastQuotaNudge({
+              db,
+              profile,
+              habit,
+              window: first,
+              today: today.local_date,
+              quietHours,
+            })
           : null,
     });
 
@@ -135,6 +160,95 @@ export async function planToday(db: SqlDatabase, now: number): Promise<ReminderP
 
   entries.sort((a, b) => a.at - b.at);
   return { planned_at: now, local_date: today.local_date, entries };
+}
+
+interface LastQuotaNudgeOptions {
+  db: SqlDatabase;
+  profile: Profile;
+  habit: Habit;
+  /** The habit's window for the period being planned. */
+  window: HabitWindow;
+  today: LocalDate;
+  quietHours: { from: string; to: string } | null;
+}
+
+/**
+ * When this habit was last nudged about its period — derived, never stored.
+ *
+ * A quota's cadence is spaced by how much slack is left: loosely while there is
+ * room, daily once every remaining day is needed. That needs to know when the
+ * last nudge went out, and the phone has no record of one: an alarm is handed to
+ * the system and fires with nothing of ours awake to write it down.
+ *
+ * So it replays the rules instead. Every day of the period so far is run through
+ * the same `reminderCandidates` that planned it, against the fill the log says
+ * the habit had by the end of that day, carrying the answer forward. What comes
+ * out is the anchor of the most recent day the rules would have nudged on.
+ *
+ * Derived rather than recorded for the reason everything else here is
+ * (moving-the-engine §3.2), and for one more: a stored nudge log would be a table
+ * that has to be in the backup or lose its contents on every restore. The log is
+ * already in the backup, so this cannot drift from it and cannot be left out of
+ * it.
+ *
+ * What it assumes is that a nudge the rules called for on a past day was
+ * actually delivered, and there is one way for that to be wrong: nothing of ours
+ * ran that day at all, so no alarm was ever registered. Then the day counts as
+ * nudged and its nudge is *lost* rather than deferred — the cadence carries on
+ * from a nudge that never happened. It costs at most one nudge per day the phone
+ * never woke on, and the alternative is a stored log that spaces nothing after a
+ * restore. Erring toward silence is the side this product errs on.
+ */
+async function lastQuotaNudge(options: LastQuotaNudgeOptions): Promise<number | null> {
+  const { db, profile, habit, window, today, quietHours } = options;
+
+  const periodStart = window.local_date;
+  if (periodStart >= today) return null;
+
+  const from = toInstant(periodStart, profile.dayStart, profile.timezone);
+  const until = toInstant(today, profile.dayStart, profile.timezone);
+  const events = await readEvents(db, habit.key, from, until);
+
+  let last: number | null = null;
+
+  for (let date = periodStart; date < today; date = addDays(date, 1)) {
+    const endOfDay = toInstant(addDays(date, 1), profile.dayStart, profile.timezone);
+
+    // The log as it stood then, which means honouring *when* an entry was undone
+    // rather than whether it has been by now. Reading the current flag would let
+    // undoing a Monday session on Wednesday invent a Monday nudge that never went
+    // out, and suppress Wednesday's on the strength of it.
+    const filled = events
+      .filter(
+        (event) =>
+          event.occurredAt < endOfDay && (event.voidedAt === null || event.voidedAt >= endOfDay),
+      )
+      .reduce((total, event) => total + event.value, 0);
+
+    // The window as it stood that evening. Its expectation is the period's
+    // target, which does not move within a period, so only the fill and what the
+    // fill settles have to be wound back.
+    const asOf: HabitWindow = {
+      ...window,
+      filled_value: filled,
+      status:
+        window.expected_value !== null && filled >= window.expected_value ? 'satisfied' : 'pending',
+    };
+
+    const candidates: ReminderCandidate[] = reminderCandidates({
+      habit,
+      windows: [asOf],
+      timezone: profile.timezone,
+      date,
+      quietHours,
+      lastNudgeAt: last,
+    });
+
+    const nudge = candidates.find((candidate) => candidate.reason === 'quota_pace');
+    if (nudge) last = nudge.at;
+  }
+
+  return last;
 }
 
 export interface ReminderRefresh {
@@ -264,6 +378,13 @@ function windowsOf(today: TodayResponse, habit: Habit) {
   // Back into the engine's shape. `TodayResponse` carries instants as ISO
   // strings for the wire; the planner works in epoch milliseconds like the rest
   // of the engine does.
+  //
+  // No `reminders_sent`: the cursor is a delivery count and nothing here counts
+  // deliveries — it is the tick's half of the rule set, and it is always zero on
+  // this side. What stands in for it is the plan never registering an instant that
+  // has passed. Where that is *not* enough is `max_per_day`, which counts from the
+  // front of each plan, so a replan later in the day starts its allowance again;
+  // `status.md` §3 carries it.
   return entry.windows.map((window) => ({
     id: window.id,
     habit_id: habit.key,

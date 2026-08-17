@@ -22,10 +22,12 @@ export { evaluateReminders } from './reminders.js';
 export type {
   PlannedReminder,
   PlanRemindersOptions,
+  ReminderCandidate,
   ReminderReason,
+  ReminderRulesOptions,
   ReminderUrgency,
 } from './schedule.js';
-export { MAX_LATENESS_MS, planReminders } from './schedule.js';
+export { MAX_LATENESS_MS, planReminders, reminderCandidates } from './schedule.js';
 export type {
   AttentionLevel,
   PeriodTotals,

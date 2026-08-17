@@ -49,8 +49,14 @@ function nudging(over: Record<string, unknown> = {}): ExportResponse {
   } as ExportResponse;
 }
 
-/** The fixture with a weekly quota added, which nothing else in it exercises. */
-function withQuota(): ExportResponse {
+/**
+ * The fixture with a weekly quota added, which nothing else in it exercises.
+ *
+ * `target` decides the pace, and the pace decides the cadence: the fixture's day
+ * is a Tuesday with six days left in the week, so three sessions owed is
+ * comfortable and six means every remaining day is needed.
+ */
+function withQuota(target = 3): ExportResponse {
   return {
     ...SNAPSHOT,
     habits: [
@@ -69,12 +75,39 @@ function withQuota(): ExportResponse {
           unit: 'session',
           target_value: null,
           step_value: 1,
-          schedule: { kind: 'quota', period: 'week', target_count: 3, preferred_time: '18:00' },
+          schedule: {
+            kind: 'quota',
+            period: 'week',
+            target_count: target,
+            preferred_time: '18:00',
+          },
           dedupe_seconds: 60,
           backfill_hours: 36,
           active: true,
           reminders: { offsets_minutes: [0], max_per_day: 1 },
         },
+      },
+    ],
+  } as ExportResponse;
+}
+
+/** That quota, met on the first day of the period and undone this morning. */
+function withUndoneSession(): ExportResponse {
+  const base = withQuota(1);
+
+  return {
+    ...base,
+    events: [
+      ...base.events,
+      {
+        client_event_id: 'test-event-gym-0001',
+        habit_key: 'gym',
+        source: 'manual',
+        occurred_at: '2026-07-27T23:00:00.000Z',
+        value: 1,
+        voided_at: '2026-07-28T14:00:00.000Z',
+        corrected_for: null,
+        entered_at: null,
       },
     ],
   } as ExportResponse;
@@ -193,20 +226,19 @@ describe('planning today', () => {
 });
 
 describe('planning a quota', () => {
-  let db: SqlDatabase;
-
-  beforeEach(async () => {
-    db = inMemory();
+  const gymEntries = async (snapshot: ExportResponse) => {
+    const db = inMemory();
     await migrate(db);
-    await importSnapshot(db, withQuota(), NOW);
-  });
+    await importSnapshot(db, snapshot, NOW);
+    return (await planToday(db, NOW)).entries.filter((row) => row.habit_key === 'gym');
+  };
 
   it('nudges today, rather than at the moment the week runs out', async () => {
     // A quota's window is due at the end of the period, so an offset from it is
     // an alarm the moment the week is already over — which is what the phone
     // planned until the two rule sets were merged. What it deserves instead is a
-    // daily nudge, anchored to an hour when going is still possible.
-    const entries = (await planToday(db, NOW)).entries.filter((row) => row.habit_key === 'gym');
+    // nudge anchored to an hour when going is still possible.
+    const entries = await gymEntries(withQuota(6));
 
     expect(entries).toHaveLength(1);
     // 18:00 in Bogotá on the day being planned, not 2026-08-03.
@@ -216,9 +248,26 @@ describe('planning a quota', () => {
   it('talks about the period, because that is what is still open', async () => {
     // The suggested value on a quota nudge is what one tap would log, not what is
     // still owed, so naming an amount would name the wrong number.
-    const entry = (await planToday(db, NOW)).entries.find((row) => row.habit_key === 'gym');
+    expect((await gymEntries(withQuota(6)))[0]?.body).toBe('Still time this week.');
+  });
 
-    expect(entry?.body).toBe('Still time this week.');
+  it('spaces the nudges out, working the cadence back out of the log', async () => {
+    // Three sessions with six days left is comfortable, and comfortable means
+    // every third day. Yesterday was the first day of the week and the rules would
+    // have nudged then, so today is not a day for it — and knowing that takes no
+    // stored record of yesterday, only the log the rules were applied to.
+    expect(await gymEntries(withQuota(3))).toEqual([]);
+  });
+
+  it('reads the log as it stood on each day, not as it stands now', async () => {
+    // One session, logged and met on the first day of the week, undone this
+    // morning. That day deserved no nudge and did not get one, so today's is the
+    // first — and reading the entry's *current* undone flag would have invented a
+    // nudge on Monday and spaced today's out on the strength of it.
+    const entries = await gymEntries(withUndoneSession());
+
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.at).toBe(Date.UTC(2026, 6, 28, 23, 0));
   });
 });
 

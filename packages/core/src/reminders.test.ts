@@ -195,6 +195,21 @@ describe('quota nudges', () => {
     expect(evaluateGym(FRIDAY, 0, now, { lastNudgeAt: lateYesterday })).not.toBeNull();
   });
 
+  it('anchors an explicit time list at its earliest, as every other habit does', () => {
+    // One rule set may not read the same array in two orders. `['20:00','06:00']`
+    // used to anchor a quota at 20:00 and every other kind of habit at 06:00.
+    const habit = withReminders(gym, { at: ['20:00', '06:00'], offsets_minutes: [0] });
+    const windows = materialise(
+      generateWindows({ habit, localDate: MONDAY, timezone: TZ_NO_DST }),
+      habit,
+    );
+    const evaluateAt = (now: number) =>
+      evaluateReminders({ habit, windows, now, timezone: TZ_NO_DST, today: MONDAY });
+
+    expect(evaluateAt(at('06:00', MONDAY))).not.toBeNull();
+    expect(evaluateAt(at('20:00', MONDAY))).toBeNull();
+  });
+
   it('goes quiet once the target is met', () => {
     expect(evaluateGym(MONDAY, 3, at('18:00', MONDAY))).toBeNull();
   });

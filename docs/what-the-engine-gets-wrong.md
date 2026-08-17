@@ -150,6 +150,13 @@ over identical input:
    `PlanRemindersOptions` has no `ignoredStreak`, so a habit the server has
    auto-muted keeps its full alarm set on the phone.
 
+**Fixed** for all four, but read the fourth narrowly: the rule is in the shared
+set and `planReminders` takes an `ignoredStreak`, and **the phone does not yet
+supply one.** Working it out means replaying every window nudge of the past
+against the log to see which produced an event — the same trick `lastQuotaNudge`
+uses, over a great deal more ground. Nothing configures
+`auto_mute_after_ignored` today, which is why it is recorded rather than built.
+
 The phone uses `planReminders`. **Merging the two is a prerequisite for deleting
 the server**, recorded in [retiring-the-server.md](./retiring-the-server.md) §4.
 
@@ -181,12 +188,20 @@ escapes this by accident, which is easy to do and hides the gap.
 
 **Fixed** on 2026-08-17: the quota branch is part of the shared rule set, so a
 plan anchors one nudge a day at a realistic hour and spaces them by the pace's
-own interval. Two things about it are worth carrying forward. The phone's
-`windowsOf` was stamping today's date on every window, which for a quota is the
-period start and made the pace measure the wrong week — fixed with it. And the
-spacing needs `lastNudgeAt`, which the phone does not record yet; until it does,
-a relaxed quota nudges daily rather than every third day. `status.md` §3 carries
-that as a gap.
+own interval. Two things about it are worth carrying forward.
+
+The phone's `windowsOf` was stamping today's date on every window, which for a
+quota is the period start, so the pace was measuring a week that began today —
+fixed with it.
+
+And the spacing needs `lastNudgeAt`, which the phone has no record of: an alarm
+is handed to the system and fires with nothing of ours awake to write it down. It
+derives the answer instead, replaying the same rules over the log day by day
+through the period (`apps/mobile/src/reminders.ts`, `lastQuotaNudge`). Derived
+rather than stored so that it cannot drift from the log and cannot be left out of
+a backup. The one assumption it makes is that a nudge the rules called for was
+delivered, which is wrong only on a day nothing of ours ran at all — and then that
+day's nudge is lost rather than deferred.
 
 ### 2.6 `MAX_WINDOWS_PER_DAY` silently loads the overflow into the last window
 `windows/generate.ts:181-195`. `count` is clamped to 48 at line 181, but line 188
