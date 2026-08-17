@@ -1,11 +1,13 @@
 # Project status
 
-**Updated:** 2026-08-16
+**Updated:** 2026-08-17
 **Branch:** `goals-that-evolve`, **not merged** — it is a long way ahead of
 `main` and most of what follows describes it rather than `main`.
-**Tests:** 765 passing — core 202, schemas 47, client 55, api 225, mobile 236.
-`pnpm typecheck` and `pnpm build` clean. There is no CI, no linter and no
-formatter: every gate in this file is run by hand.
+**Tests:** 813 passing — core 235, schemas 47, client 55, api 225, mobile 251.
+**`pnpm verify` is the gate**: build, typecheck, test, lint, and the boundary
+check that holds `apps/api`'s imports of `@nfc-tags/core` to a falling budget. It
+runs in CI and takes about a minute locally. `pnpm --filter @nfc-tags/mobile
+bundle:check` is deliberately outside it — see §5.
 
 Read [research.md](./research.md) for what NFC can and cannot do,
 [design.md](./design.md) for the domain model and engine, and
@@ -13,10 +15,12 @@ Read [research.md](./research.md) for what NFC can and cannot do,
 This file is the shortest path back into the work.
 
 **The largest decision on the table is
-[retiring-the-server.md](./retiring-the-server.md)** (accepted 2026-08-16,
-unbuilt): the server keeps no domain state, reminders become local, and the
-export becomes a backup. It supersedes the hybrid premise running through
-`moving-the-engine.md` and amends §1 and §3 below.
+[retiring-the-server.md](./retiring-the-server.md)** (accepted 2026-08-16): the
+server keeps no domain state, reminders become local, and the export becomes a
+backup. It supersedes the hybrid premise running through `moving-the-engine.md`
+and amends §1 and §3 below. **Its step 1 is done** — reminders are local, and the
+two forked reminder rule sets are one — **and step 2, backup and restore, is
+next and is what everything after it waits on.** §4 has the order.
 
 Three audits ran on 2026-08-16, against the tree and a live database rather than
 against these documents. They are the current backlog, and they are deliberately
@@ -27,7 +31,8 @@ separate piles:
   **DIES**, **SURVIVES**, **PROMOTED** or **FIXED**.
 - [what-the-engine-gets-wrong.md](./what-the-engine-gets-wrong.md) —
   `packages/core`, which the deletion keeps. Includes the DST contradiction,
-  verified by execution at last.
+  verified by execution at last. Its reminder findings (§2.3, §2.4, §2.5) are
+  **FIXED**; read the marks before fixing anything here too.
 - [what-the-app-looks-like.md](./what-the-app-looks-like.md) — the interface.
   Untouched by any of the above, largest by count, and not yet started.
 
@@ -38,16 +43,19 @@ Earlier pass: [ui-flow-findings.md](./ui-flow-findings.md).
 should stay authoritative or the phone should become the engine, and carries the
 hardware measurements that answered it; it was accepted on 2026-08-03.
 [moving-the-engine.md](./moving-the-engine.md) is how it gets done, in phases.
-What the chip carries is downstream of it, and it is deliberately the last phase,
-so the remaining stickers should still not be written yet.
+What the chip carries turned out **not** to be downstream of any of it —
+`TapActivity` never contacts the host, so the URL on a sticker is a routing token
+and the server left the tap path the day the app could receive a dispatch
+(retiring-the-server §6.1). The remaining stickers are still worth holding, but
+for the reason in §3's two-tap row rather than because anything is waiting.
 
-Two designs are accepted and unbuilt, and they are the current work:
-[editing-a-past-day.md](./editing-a-past-day.md) (in flight — core, schemas and
-the API have landed; `packages/client` is mid-change) and
-[goals-that-evolve.md](./goals-that-evolve.md), which supersedes
-moving-the-engine §3.4 and carries a live bug in §0.3: **a goal edit does not
-take effect on the phone at all**, because `rebuildDay` reuses the window rows
-today was already materialised with.
+[editing-a-past-day.md](./editing-a-past-day.md) is in flight — core, schemas and
+the API have landed; `packages/client` is mid-change.
+[goals-that-evolve.md](./goals-that-evolve.md) supersedes moving-the-engine §3.4
+and is built on the phone: `habit_versions` is the record of what was asked for,
+and writing a version deletes the cached window rows from its effective date
+forward, which is what closes its §0.3 — a goal edit used to have no effect at
+all, because a rebuild reused the rows the day was already materialised with.
 
 ---
 
@@ -175,6 +183,25 @@ Kotlin reads, atomic rename, no database on the tap's critical path. Being stale
 is cosmetic by construction — a tap sends the tag id, never a label or an amount,
 so the server resolves what it means when it applies it.
 
+**The phone does the reminding, and it is the only thing that does.** The plan is
+made here — `reminders.ts` turns the day's windows into alarms and reconciles them
+against what the system already holds, and `notifications.ts` is the one file that
+knows a platform exists. Verified on hardware. Two things are worth knowing about
+it. The rule set is now single: `evaluateReminders` and `planReminders` were one
+decision forked in two and the phone used the weaker copy, so quota pacing, the
+quiet-hours opt-out, escalation and auto-muting only existed on the half that is
+being deleted; `reminders.agreement.test.ts` is what holds them together. And a
+quota's cadence — every third day while there is slack, daily when there is not —
+needs to know when the last nudge went out, which the phone works back out of the
+log rather than storing, so it cannot drift from the log or be left out of a
+backup.
+
+**A streak is no longer a function of which screens were opened.** Window rows are
+closed by computing a day, and only today was ever computed, so the streak could
+not exceed 1 until somebody opened History. The walk now rebuilds any past date its
+rows cannot settle, which generates it from the version in effect, replays the log
+and closes what expired.
+
 **Sending no longer needs the app opened.** `expo-background-task` is
 `WorkManager` underneath, so stage one of §8.1 costs no native code. Android's
 floor is 15 minutes and it treats that as a suggestion, which is the honest shape
@@ -261,8 +288,7 @@ These are load-bearing. Change them deliberately, not by accident.
 
 | Gap | Notes |
 |---|---|
-| **Push has nothing to push to yet** | Expo Push is implemented (`PUSH_TRANSPORT=expo`) and tested, but a push token can only come from an installed app. Until the Android app exists, `console` is the only transport with anything to say. |
-| **No push receipts** | Expo reports some delivery failures only via `getReceipts`, ~15 min later. That needs a ticket id stored per reminder and a second job. Without it, tokens revoked in that particular way are never cleared. |
+| **Server-side push is on the deletion list, not the roadmap** | Expo Push and the scheduler tick are implemented and tested, and retiring-the-server decision 6 deletes both: half-delivering a reminder from a sleeping laptop is worse than not offering it, and the tick *consumes* the nudge whether or not it went out. The phone is the reminder now. Nothing here needs fixing; it needs removing. |
 | **Landing has one account per browser** | Pairing swaps a device token for a cookie, which is right for phase 1 and one person. Shared tags (§1.9) need a way to pick which account a tap belongs to. |
 | **A URL on the chip costs two taps, permanently** | Confirmed on hardware. Android's `NfcDispatcher` logs `matched Web link - prompting user` and shows a confirmation, *even with our app installed and matching the URI exactly* — every browser also declares `NDEF_DISCOVERED` for `http`, so the app is never the only match. One tap requires a chip that does not carry a web URL (an AAR, a custom scheme, a custom MIME type), which means the stickers have to be rewritten and the app, not the browser, has to be what logs. See [research.md](./research.md) §3. **Do not write the remaining stickers until this is decided.** |
 | **A tap can take 15 minutes to reach the server** | Stage one is done — on mount, on foreground, and a periodic background task. Android will not schedule that task more often than every 15 minutes and defers it on a dozing phone. Closing the gap needs a one-off expedited job fired from the tap, which needs a native module with `HeadlessJsTaskService`. §8.1 has what the delay costs: until the tap lands, the server believes it did not happen, and a reminder can scold the user for something already done. |
@@ -283,31 +309,63 @@ These are load-bearing. Change them deliberately, not by accident.
 
 ## 4. What comes next
 
-In the order that maximises what the user can actually feel:
+The architecture work has an order and it is not negotiable, because each step is
+what makes the next one safe. It is [retiring-the-server.md](./retiring-the-server.md)
+§6.2, and steps 1 and 2 of it are done.
 
-1. **Decide what the chip carries, then write the remaining stickers.** The
-   two-tap confirmation on a web URL is the biggest thing standing between the
-   design and what it promised, and the host on the chip is the one decision here
-   that is expensive to undo. Two things follow from it and neither is hard:
-   the plugin should emit an intent filter per origin, so adopting a domain does
-   not orphan the stickers already written; and the cleartext exception it derives
-   must stop being derived from the *tag* origin, or the day the chip says `https`
-   and the server still says `http`, a release build stops reaching the server in
-   silence.
+1. **Backup and restore.** §2.2, and the one thing everything after it waits on:
+   the deletion is what makes the phone the only copy, so this has to land first.
+   Three properties the current export lacks — it must carry skips (preferably by
+   making a skip a row in the log, `source: 'skip'`, which also settles
+   what-two-engines-cost §3.4), it must carry achievements, whose unique index
+   makes each a once-ever fact, and it must upload without the app being opened.
+   Test it against a wiped device, not against a function that returns. While
+   here: the cleartext exception has to stop being derived from the *tag* origin
+   and start being derived from the backup destination (§6.1.3), and the import
+   should materialise history rather than leaving the first streak walk to repair
+   a year of days on the first open.
 
-2. **Write a sticker from the app.** Copying a URL is one record; the AAR has to
+2. **Delete.** §4, one commit per group, each leaving `pnpm verify` clean. Lower
+   `BUDGET` in `scripts/check-boundaries.mjs` as the count falls; at zero, drop
+   `@nfc-tags/core` from `apps/api/package.json` and delete the script, because
+   the build enforces the rule by itself from then on.
+
+3. **Reduce `packages/client`** to a backup uploader. Decision 7.
+
+Then the product work, in the order that maximises what can actually be felt:
+
+4. **The interface.** [what-the-app-looks-like.md](./what-the-app-looks-like.md)
+   is the largest list by count and has not been started; its §6 suggests an order
+   and opens with three two-line fixes that touch every screen. The engine defects
+   in [what-the-engine-gets-wrong.md](./what-the-engine-gets-wrong.md) — DST, the
+   `limit` shortfall, the `MAX_WINDOWS_PER_DAY` overflow — are independent of
+   everything above and pickable at any time.
+
+5. **Decide what the chip carries, then write the remaining stickers.** No longer
+   expensive and no longer blocking: `TapActivity` never contacts the host, so the
+   URL is a routing token and the eight stickers already written keep working
+   whatever happens to the server (§6.1). What is left riding on it is the two-tap
+   browser prompt, which needs a non-web record type and is a user-interface
+   improvement. The plugin should still emit an intent filter per origin, so
+   adopting a domain does not orphan what is already written.
+
+6. **Write a sticker from the app.** Copying a URL is one record; the AAR has to
    be the second, in that order, and getting it wrong fails silently. A button
    that writes both and verifies by reading back removes NFC Tools from the loop —
    `react-native-nfc-manager`, one native dependency, and the friction that left
    five of eight stickers unwritten disappears entirely.
 
-3. **The rest of the app.** Notification action buttons, a widget, editing a goal
-   from the phone, and the expedited drain that needs `HeadlessJsTaskService`.
-   §8 fixes the seam and §8.1 the drain triggers.
-4. **Deliver the weekly summary.** The verdict is built, and so is the push
-   transport; what is missing is the job that decides a week has closed and
-   sends it. A digest nobody receives is not a signal.
-5. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
+7. **The rest of the app.** Notification action buttons, a widget, and the
+   expedited drain that needs `HeadlessJsTaskService`. §8 fixes the seam and §8.1
+   the drain triggers.
+
+8. **Deliver the weekly summary.** `summariseWeek` is built and has no consumer
+   on the phone at all — it and `achievements` are the two pieces of the engine
+   whose only caller is the server (retiring-the-server §4). Each needs a phone
+   consumer or an explicit decision to shelve it. A digest nobody receives is not
+   a signal.
+
+9. **iOS.** No tag rewriting needed — Shortcuts matches on the chip UID and
    ignores NDEF content, so the same stickers work. App Intents plus a setup
    guide, because each tag needs a manually created automation on iPhone.
 
@@ -322,6 +380,9 @@ In the order that maximises what the user can actually feel:
   the `Co-Authored-By` trailer.
 - **Tests** use a frozen clock and, for the API, an in-memory database driven
   through `createHarness` in `apps/api/test/helpers.ts`.
+- **Biome is the linter and the formatter**, and the working tree is LF
+  everywhere (`.gitattributes`), because a CRLF checkout makes the formatter
+  report every file as needing changes when not one line of style differs.
 - **Run `pnpm build`, not just `pnpm typecheck`.** Development resolves
   workspace packages straight to their sources through `paths`; the build
   deliberately empties those and resolves through `node_modules` instead. A
