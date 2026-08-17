@@ -234,12 +234,60 @@ Roughly 5,000 lines and the majority of 225 API tests. Note what that number is:
 it is the *duplicate*, and the tests that were holding a duplicate to its own
 behaviour rather than to the phone's.
 
-### Kept, unchanged
+### Kept
 
 `packages/core` — the asset, and the thing that keeps §0's second argument
 alive. `packages/schemas` — still the contract for the profile format and now
 for the snapshot. Every phone-side engine file: `engine.ts`, `day.ts`,
 `versions.ts`, `month.ts`, `snapshot.ts`, `dashboard.ts`.
+
+**Kept is not "unchanged", and an earlier draft of this section said so
+wrongly.** An audit on 2026-08-16 found three defects the server was *masking*,
+in files this work keeps. Deleting the server does not fix them; it makes them
+the only behaviour there is.
+
+1. **The phone's streak is a function of which screens were opened.**
+   `computeStreak` reads persisted window rows, rows are only closed for a day
+   `rebuildDay` ran on, and `computeToday` rebuilds today only. So yesterday
+   keeps whatever status it held when the app was last open — `pending` for any
+   habit whose last window closes after that. The streak cannot exceed 1 unless
+   the person happens to open History, which repairs the rows as a side effect.
+   A fresh install is worse: `importSnapshot` writes no window rows at all, so
+   the whole past reads as incomplete. The server had no such hole —
+   `closeExpiredWindows` swept every pending row on each tick, and that sweep
+   now has no owner.
+2. **The phone can never say "over your limit".** `over_limit` reaches
+   `buildProgressMessage` on the server path and appears nowhere in
+   `apps/mobile`. A `limit` habit past its ceiling reads "6 of 5 · on track".
+3. **`skipped` cannot survive.** Written only by code on the deletion list, and
+   window status is not in the export schema at all, so it cannot even reach
+   the phone. Decision 10 says the answer is the phone's; today that means the
+   feature is gone rather than moved.
+
+### Orphaned by the deletion, and one of them is a prerequisite
+
+Roughly 490 lines of `packages/core` have exactly one consumer, and it is the
+server: `reminders.ts`'s `evaluateReminders` (200), `achievements.ts` (127) and
+`summary.ts` (164).
+
+`planReminders` is the phone's replacement for the first, and **it is the weaker
+of the two** — verified by running both over the same habit and windows:
+
+- It applies quiet hours unconditionally, ignoring `respect_quiet_hours: false`.
+- It has no quota branch at all. A quota window is filed under the period start,
+  so on six days in seven it plans nothing, and on the seventh the single offset
+  lands on the window's `due_at` — one alarm the moment the week is already
+  over. `evaluateReminders` nudges daily with real slack-based pacing.
+- It ignores `escalate`, `auto_mute_after_ignored`, and `window.reminders_sent`
+  — so a mid-day replan re-registers alarms that already fired.
+- It slices `offsets_minutes` without sorting first, where the other sorts, so
+  the two pick *different* offsets under a `max_per_window` cap.
+
+That is not a port and its adapter; it is one decision forked in two. **Merging
+the rule sets is a prerequisite for step 3, not a follow-up** — otherwise quota
+pacing, the quiet-hours opt-out and auto-muting are deleted along with the copy
+that implemented them. `achievements` and `summary` need a phone consumer or an
+explicit decision to shelve them.
 
 ### Kept, reduced
 
