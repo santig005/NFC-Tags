@@ -289,6 +289,35 @@ pacing, the quiet-hours opt-out and auto-muting are deleted along with the copy
 that implemented them. `achievements` and `summary` need a phone consumer or an
 explicit decision to shelve them.
 
+### Deleted on the phone too, and this list is newer than the rest
+
+Added 2026-08-17. The sticker writer landed before this deletion did, and writing
+a sticker from the app while the server still resolves taps forced a round of
+replication to be built on the phone. It was necessary — the server answers
+`unbound` for a tag it has never heard of, the queue treats `unbound` as
+permanent, and a sticker minted here and tapped before the laptop next woke would
+have counted locally and been refused forever with nothing on screen saying so.
+It is also **temporary, and it is recorded here so that nobody maintains or
+extends it.**
+
+| Path | Why it goes |
+|---|---|
+| `pushTags` and `pushHabits` in `apps/mobile/src/sync.ts` | They exist to tell an authority about a row this device already owns. There is no authority afterwards. |
+| `hold` / `holdTags` in `packages/client`'s queue and its `drain` options | They hold a tap back until the habit or sticker it names has been accepted by the server. Nothing to accept it, nothing to hold for. |
+| The `pending_push` reads and writes in `apps/mobile/src/tags.ts` and the habit equivalent | The flag means "the server has not been told". |
+
+**What stays, and is the part that mattered:** the phone mints its own tag ids and
+owns `tag_bindings` outright, and an import merges rather than replacing. That was
+a genuine correction — `saveBindings` used to rewrite the whole table from the
+server's answer, which is right for a cache and fatal for a writer.
+
+Two notes for whoever does the removal. The `pending_push` columns stay in the
+schema forever whatever happens, because migrations are append-only and one that
+has shipped is never edited; leaving an unused column is the cheaper of the two
+wrongs. And the audit already predicted all of this — `what-two-engines-cost.md`
+§2.5 is exactly this defect, marked **DIES**, which is what it still is. Repairing
+it early bought a working sticker writer and cost the repair.
+
 ### Kept, reduced
 
 `apps/api` — auth, devices, snapshot storage. `packages/client` — an HTTP client
