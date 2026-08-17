@@ -107,6 +107,17 @@ export function StickersScreen() {
   );
 
   /**
+   * What a new sticker will carry, falling back to what this build matches.
+   *
+   * `readTagOrigin` falls back to the *server* address, which is empty on a
+   * phone that has not been given one — and that would write `/t/<id>` onto a
+   * chip: a relative URL, valid NDEF, and dispatched by nothing, ever. The
+   * build's own first intent filter is a far better default than nothing,
+   * because it is by definition an origin this app answers to.
+   */
+  const origin = board?.origin || claimedOrigins()[0] || '';
+
+  /**
    * The hold itself. Both intents end here so there is one place that knows how
    * a chip is judged, and one place that decides when a binding is safe to save.
    */
@@ -191,7 +202,7 @@ export function StickersScreen() {
             intent: 'write',
             tagId,
             habitKey,
-            url: stickerUrl(board?.origin ?? '', tagId),
+            url: stickerUrl(origin, tagId),
           });
         }}
       />
@@ -216,7 +227,7 @@ export function StickersScreen() {
         report={flow.report}
         habits={board?.habits ?? []}
         tags={board?.tags ?? []}
-        origin={board?.origin ?? ''}
+        origin={origin}
         onDone={() => setFlow({ step: 'list' })}
         onRebind={(tagId) => setFlow({ step: 'habit', tagId, title: 'Point this sticker at' })}
         onWriteHere={(tagId, habitKey) =>
@@ -225,7 +236,7 @@ export function StickersScreen() {
             intent: 'write',
             tagId,
             habitKey,
-            url: stickerUrl(board?.origin ?? '', tagId),
+            url: stickerUrl(origin, tagId),
           })
         }
       />
@@ -261,7 +272,8 @@ export function StickersScreen() {
           <Text style={styles.primaryText}>Read a chip</Text>
         </Tappable>
         <Tappable
-          style={styles.secondary}
+          style={[styles.secondary, origin === '' ? styles.disabled : null]}
+          disabled={origin === ''}
           accessibilityRole="button"
           accessibilityLabel="Write a new sticker"
           onPress={() => setFlow({ step: 'habit', tagId: null, title: 'This sticker will log' })}
@@ -270,12 +282,24 @@ export function StickersScreen() {
         </Tappable>
       </View>
 
+      {/*
+        Refusing rather than writing something that cannot work. With no origin
+        the URL would be `/t/<id>` — valid NDEF, and dispatched by nothing, ever,
+        which is precisely the silent failure this screen exists to end.
+      */}
+      {origin === '' ? (
+        <Text style={styles.warn}>
+          No tag origin yet, so there is no URL to write. Set one below — it is what goes on the
+          chip, and it has to be an origin this build&apos;s intent filter matches.
+        </Text>
+      ) : null}
+
       {tags.map((tag) => (
         <Sticker
           key={tag.tagId}
           tag={tag}
           name={nameOf(board?.habits ?? [], tag)}
-          url={stickerUrl(board?.origin ?? '…', tag.tagId)}
+          url={stickerUrl(origin || '…', tag.tagId)}
           onRebind={() =>
             setFlow({ step: 'habit', tagId: tag.tagId, title: 'Point this sticker at' })
           }
@@ -286,7 +310,7 @@ export function StickersScreen() {
         />
       ))}
 
-      <TagOriginField value={board?.origin ?? ''} onSave={(value) => void saveOrigin(value)} />
+      <TagOriginField value={origin} onSave={(value) => void saveOrigin(value)} />
     </ScrollView>
   );
 }
@@ -651,6 +675,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
   },
   secondaryText: { color: colour.accent, fontSize: 13.5, fontWeight: '600' },
+  disabled: { opacity: 0.4 },
 
   card: {
     backgroundColor: colour.card,
