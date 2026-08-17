@@ -12,15 +12,19 @@
  * rather than rewriting the old, so the past is not dragged along with it.
  */
 
-import { describe, it, expect } from 'vitest';
-import { asc, eq } from 'drizzle-orm';
 import type { ExportResponse } from '@nfc-tags/schemas';
-import { createDb, runMigrations } from '../src/db/client.js';
-import { habitVersions, habits, users } from '../src/db/schema.js';
-import { seedProfile } from '../src/services/seedProfile.js';
-import { backfillVersions, FIRST_EFFECTIVE_FROM, versionOn } from '../src/services/habitVersions.js';
-import { at, baseProfile, createHarness } from './helpers.js';
 import { profileSchema } from '@nfc-tags/schemas';
+import { asc, eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
+import { createDb, runMigrations } from '../src/db/client.js';
+import { habits, habitVersions, users } from '../src/db/schema.js';
+import {
+  backfillVersions,
+  FIRST_EFFECTIVE_FROM,
+  versionOn,
+} from '../src/services/habitVersions.js';
+import { seedProfile } from '../src/services/seedProfile.js';
+import { at, baseProfile, createHarness } from './helpers.js';
 
 const NOW = at('08:00');
 
@@ -29,14 +33,16 @@ const harness = () => createHarness({ now: NOW });
 function versionsOfKey(h: ReturnType<typeof createHarness>, key: string) {
   const habit = h.db.select().from(habits).where(eq(habits.key, key)).get();
   if (!habit) throw new Error(`no habit ${key}`);
-  return h.db
-    .select()
-    .from(habitVersions)
-    .where(eq(habitVersions.habitId, habit.id))
-    // Ordered, because the assertions below index into this by position and an
-    // unordered read would make them pass or fail on insertion luck.
-    .orderBy(asc(habitVersions.effectiveFrom))
-    .all();
+  return (
+    h.db
+      .select()
+      .from(habitVersions)
+      .where(eq(habitVersions.habitId, habit.id))
+      // Ordered, because the assertions below index into this by position and an
+      // unordered read would make them pass or fail on insertion luck.
+      .orderBy(asc(habitVersions.effectiveFrom))
+      .all()
+  );
 }
 
 describe('a seeded habit', () => {

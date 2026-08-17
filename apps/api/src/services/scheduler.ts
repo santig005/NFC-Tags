@@ -13,20 +13,20 @@
  * persists the answer.
  */
 
-import { and, count, desc, eq, isNull, lt, ne } from 'drizzle-orm';
-import { evaluateReminders, resolveLocalDate } from '@nfc-tags/core';
 import type { DueReminder } from '@nfc-tags/core';
+import { evaluateReminders, resolveLocalDate } from '@nfc-tags/core';
+import { and, count, desc, eq, isNull, lt, ne } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { devices, habits, reminders, users, windows } from '../db/schema.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
-import { toCoreHabit, toCoreWindow } from '../domain/mappers.js';
+import { devices, habits, reminders, users, windows } from '../db/schema.js';
+import { toCoreWindow } from '../domain/mappers.js';
 import { describeHabit } from '../domain/state.js';
 import { newId } from '../ids.js';
+import type { ReminderTransport } from '../notifications/delivery.js';
+import { consoleTransport } from '../notifications/delivery.js';
+import { buildReminderPayload } from '../notifications/payload.js';
 import { coreHabitOn } from './habitVersions.js';
 import { ensureWindows } from './windows.js';
-import { buildReminderPayload } from '../notifications/payload.js';
-import { consoleTransport } from '../notifications/delivery.js';
-import type { ReminderTransport } from '../notifications/delivery.js';
 
 export interface TickResult {
   closed: number;
@@ -133,8 +133,7 @@ function evaluateHabit(
     now,
     timezone: user.timezone,
     today: localDate,
-    quietHours:
-      user.quietFrom && user.quietTo ? { from: user.quietFrom, to: user.quietTo } : null,
+    quietHours: user.quietFrom && user.quietTo ? { from: user.quietFrom, to: user.quietTo } : null,
     sentToday: countSentToday(db, habit.id, localDate),
     ignoredStreak: countIgnoredStreak(db, habit.id),
     lastNudgeAt: lastReminderAt(db, habit.id),

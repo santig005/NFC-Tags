@@ -1,10 +1,10 @@
-import { describe, it, expect } from 'vitest';
-import { eq } from 'drizzle-orm';
-import { profileSchema } from '@nfc-tags/schemas';
 import type { CalendarResponse } from '@nfc-tags/schemas';
+import { profileSchema } from '@nfc-tags/schemas';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
 import { windows } from '../src/db/schema.js';
 import { seedProfile } from '../src/services/seedProfile.js';
-import { DATE, at, baseProfile, createHarness, nextClientEventId } from './helpers.js';
+import { at, baseProfile, createHarness, DATE, nextClientEventId } from './helpers.js';
 
 type Harness = ReturnType<typeof createHarness>;
 
@@ -33,7 +33,11 @@ describe('POST /v1/windows/:id/skip', () => {
     expect(body.status).toBe('skipped');
     expect(body.habit.key).toBe('hydration');
 
-    const row = h.db.select().from(windows).where(eq(windows.id, firstWindowId(h))).get();
+    const row = h.db
+      .select()
+      .from(windows)
+      .where(eq(windows.id, firstWindowId(h)))
+      .get();
     expect(row?.status).toBe('skipped');
   });
 

@@ -11,7 +11,6 @@
  *    no query relies on JSON operators.
  */
 
-import { sqliteTable, text, integer, real, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
 import type {
   AchievementCode,
   Allocation,
@@ -24,6 +23,7 @@ import type {
   WindowStatus,
 } from '@nfc-tags/core';
 import type { HabitPlan } from '@nfc-tags/schemas';
+import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(),
@@ -286,12 +286,7 @@ export const achievements = sqliteTable(
     unlockedAt: integer('unlocked_at').notNull(),
   },
   (table) => [
-    uniqueIndex('achievements_unique_idx').on(
-      table.userId,
-      table.habitId,
-      table.code,
-      table.scope,
-    ),
+    uniqueIndex('achievements_unique_idx').on(table.userId, table.habitId, table.code, table.scope),
     index('achievements_user_date_idx').on(table.userId, table.localDate),
   ],
 );

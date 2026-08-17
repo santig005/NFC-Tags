@@ -73,10 +73,7 @@ export async function saveBindings(db: SqlDatabase, tags: BindingRow[]): Promise
 }
 
 /** What this sticker means, or null when this phone has not been told yet. */
-export async function resolveBinding(
-  db: SqlDatabase,
-  tagId: string,
-): Promise<Binding | null> {
+export async function resolveBinding(db: SqlDatabase, tagId: string): Promise<Binding | null> {
   const rows = await db.all<{ tag_id: string; habit_key: string; value_override: number | null }>(
     `SELECT tag_id, habit_key, value_override FROM ${BINDINGS_TABLE}
       WHERE tag_id = ? AND active = 1`,

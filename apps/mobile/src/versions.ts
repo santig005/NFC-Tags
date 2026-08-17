@@ -16,8 +16,8 @@
  * fiction the whole design exists to stop.
  */
 
-import { toHabitPlan } from '@nfc-tags/schemas';
 import type { HabitDefinition, HabitPlan, HabitVersion } from '@nfc-tags/schemas';
+import { toHabitPlan } from '@nfc-tags/schemas';
 import { HABITS_TABLE, VERSIONS_TABLE, WINDOWS_TABLE } from './migrations';
 import type { SqlDatabase } from './sql';
 

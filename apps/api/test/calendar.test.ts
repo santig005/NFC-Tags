@@ -1,10 +1,10 @@
-import { describe, it, expect } from 'vitest';
-import { eq } from 'drizzle-orm';
-import { addDays, toInstant } from '@nfc-tags/core';
 import type { Weekday, WindowStatus } from '@nfc-tags/core';
+import { addDays, toInstant } from '@nfc-tags/core';
 import type { CalendarDay, CalendarHabit, CalendarResponse } from '@nfc-tags/schemas';
-import { habitVersions, habits, windows } from '../src/db/schema.js';
-import { DATE, TZ, at, createHarness, gymProfile } from './helpers.js';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
+import { habits, habitVersions, windows } from '../src/db/schema.js';
+import { at, createHarness, DATE, gymProfile, TZ } from './helpers.js';
 
 type Harness = ReturnType<typeof createHarness>;
 
@@ -358,7 +358,11 @@ describe('quota streaks', () => {
     const harness = gymHarness();
     // A weekend-only quota still owes one window per week. Excluding periods by
     // weekday would be meaningless, since a period is not a weekday.
-    harness.db.update(habits).set({ daysOfWeek: [6, 7] }).where(eq(habits.key, 'gym')).run();
+    harness.db
+      .update(habits)
+      .set({ daysOfWeek: [6, 7] })
+      .where(eq(habits.key, 'gym'))
+      .run();
     for (const week of [THIS_WEEK, LAST_WEEK, TWO_WEEKS_AGO]) {
       seedPeriod(harness, 'gym', week, { status: 'satisfied' });
     }

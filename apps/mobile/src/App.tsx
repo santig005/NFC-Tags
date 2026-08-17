@@ -13,21 +13,21 @@
  * when the app returns to the foreground.
  */
 
+import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
-import { StatusBar } from 'expo-status-bar';
-import { TodayScreen } from './screens/TodayScreen';
-import { HabitScreen } from './screens/HabitScreen';
-import { StickersScreen } from './screens/StickersScreen';
-import { HistoryScreen } from './screens/HistoryScreen';
-import { DayScreen } from './screens/DayScreen';
-import { SettingsScreen } from './screens/SettingsScreen';
-import { HabitsScreen } from './screens/HabitsScreen';
-import { HabitFormScreen } from './screens/HabitFormScreen';
-import { DiagnosticsScreen } from './screens/DiagnosticsScreen';
-import { syncNow } from './sync';
 import { prepareNotifications } from './notifications';
 import { ensureNotificationPermission } from './permissions';
+import { DayScreen } from './screens/DayScreen';
+import { DiagnosticsScreen } from './screens/DiagnosticsScreen';
+import { HabitFormScreen } from './screens/HabitFormScreen';
+import { HabitScreen } from './screens/HabitScreen';
+import { HabitsScreen } from './screens/HabitsScreen';
+import { HistoryScreen } from './screens/HistoryScreen';
+import { SettingsScreen } from './screens/SettingsScreen';
+import { StickersScreen } from './screens/StickersScreen';
+import { TodayScreen } from './screens/TodayScreen';
+import { syncNow } from './sync';
 import { colour } from './theme';
 
 type Tab = 'today' | 'history' | 'stickers' | 'settings';
@@ -39,7 +39,12 @@ type Stacked =
   | { screen: 'diagnostics' }
   | { screen: 'day'; localDate: string }
   /** Null `habitKey` means creating rather than editing. */
-  | { screen: 'habitForm'; habitKey: string | null; effectiveFrom?: string; from?: 'habits' | 'day' }
+  | {
+      screen: 'habitForm';
+      habitKey: string | null;
+      effectiveFrom?: string;
+      from?: 'habits' | 'day';
+    }
   | { screen: 'habits' }
   | null;
 
@@ -59,6 +64,15 @@ export function App() {
 
   const refresh = useCallback(() => setGeneration((value) => value + 1), []);
 
+  // Before the first sync, because that sync registers the day's alarms and an
+  // alarm posted into a channel that was never created is dropped in silence.
+  // Both are guarded: neither is a reason for the app not to open.
+  useEffect(() => {
+    void prepareNotifications()
+      .then(() => ensureNotificationPermission())
+      .catch(() => undefined);
+  }, []);
+
   // The moment a tap most often needs sending: the sticker was tapped, the
   // browser was never involved, and this is the first time JavaScript has run
   // since. Also the moment the dashboard is most likely to be wrong.
@@ -69,15 +83,6 @@ export function App() {
   // the app had been backgrounded and reopened at least once. That is precisely
   // the tap's own path — tap, spool, open the app — which meant the case this
   // was written for was the one it did not cover.
-  // Before the first sync, because that sync registers the day's alarms and an
-  // alarm posted into a channel that was never created is dropped in silence.
-  // Both are guarded: neither is a reason for the app not to open.
-  useEffect(() => {
-    void prepareNotifications()
-      .then(() => ensureNotificationPermission())
-      .catch(() => undefined);
-  }, []);
-
   useEffect(() => {
     const sync = () =>
       void syncNow()

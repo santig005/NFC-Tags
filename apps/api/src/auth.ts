@@ -9,8 +9,8 @@
 import { eq } from 'drizzle-orm';
 import { createMiddleware } from 'hono/factory';
 import type { Db } from './db/client.js';
-import { devices, users } from './db/schema.js';
 import type { DeviceRow, UserRow } from './db/schema.js';
+import { devices, users } from './db/schema.js';
 import { hashToken } from './ids.js';
 
 export interface AuthEnv {

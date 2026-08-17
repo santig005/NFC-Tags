@@ -1,8 +1,8 @@
-import { Hono } from 'hono';
 import { registerDeviceRequestSchema, updateDeviceRequestSchema } from '@nfc-tags/schemas';
-import type { Db } from '../db/client.js';
+import { Hono } from 'hono';
 import type { AuthEnv } from '../auth.js';
 import type { Clock } from '../clock.js';
+import type { Db } from '../db/client.js';
 import { listDevices, registerDevice, toDeviceView, updateDevice } from '../services/devices.js';
 
 export function devicesRoute(db: Db, clock: Clock) {

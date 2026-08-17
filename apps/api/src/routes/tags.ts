@@ -1,8 +1,8 @@
-import { Hono } from 'hono';
 import { bindTagRequestSchema, tagIdSchema } from '@nfc-tags/schemas';
-import type { Db } from '../db/client.js';
+import { Hono } from 'hono';
 import type { AuthEnv } from '../auth.js';
 import type { Clock } from '../clock.js';
+import type { Db } from '../db/client.js';
 import { bindTag, listTags, mintTag, unbindTag } from '../services/tags.js';
 
 export function tagsRoute(db: Db, clock: Clock) {

@@ -18,10 +18,9 @@
  *   server rejects.
  */
 
-import type { QueueStorage, QueuedEvent, QueuedStatus } from '@nfc-tags/client';
-import type { SqlDatabase, SqlValue } from './sql';
-
+import type { QueuedEvent, QueuedStatus, QueueStorage } from '@nfc-tags/client';
 import { QUEUE_TABLE as TABLE } from './migrations';
+import type { SqlDatabase, SqlValue } from './sql';
 
 interface Row {
   client_event_id: string;

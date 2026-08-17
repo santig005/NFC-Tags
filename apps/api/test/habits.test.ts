@@ -1,13 +1,18 @@
-import { describe, it, expect } from 'vitest';
-import { eq } from 'drizzle-orm';
 import { toInstant } from '@nfc-tags/core';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
 import { windows } from '../src/db/schema.js';
-import { runSchedulerTick } from '../src/services/scheduler.js';
 import { nullTransport } from '../src/notifications/delivery.js';
-import { TZ, at, createHarness, gymProfile, nextClientEventId } from './helpers.js';
+import { runSchedulerTick } from '../src/services/scheduler.js';
+import { at, createHarness, gymProfile, nextClientEventId, TZ } from './helpers.js';
 
 interface HabitStateResponse {
-  progress: { done: number; target: number | null; windows_total: number; remaining: number | null };
+  progress: {
+    done: number;
+    target: number | null;
+    windows_total: number;
+    remaining: number | null;
+  };
   message: string;
   streak_days: number;
 }

@@ -11,13 +11,21 @@
  * flags them rather than filtering them out.
  */
 
-import { useCallback, useEffect, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { EventEntry, TodayHabit } from '@nfc-tags/schemas';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { DayStrip } from '../components/DayStrip';
-import { clockOf, dayAxis, stripSaysSomething } from '../day';
-import type { Axis } from '../day';
 import { loadDay, loadEntries, loadToday, logCorrection, logManual, undoEntry } from '../dashboard';
+import type { Axis } from '../day';
+import { clockOf, dayAxis } from '../day';
 import { colour, space, tabular } from '../theme';
 
 export function HabitScreen({
@@ -174,15 +182,7 @@ export function HabitScreen({
   );
 }
 
-function Entry({
-  entry,
-  busy,
-  onUndo,
-}: {
-  entry: EventEntry;
-  busy: boolean;
-  onUndo: () => void;
-}) {
+function Entry({ entry, busy, onUndo }: { entry: EventEntry; busy: boolean; onUndo: () => void }) {
   const gone = entry.voided;
 
   return (

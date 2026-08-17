@@ -26,11 +26,11 @@ import type {
   VoidEventResponse,
 } from '@nfc-tags/schemas';
 import type { ApiClient } from './api.js';
-import { TransportError } from './outcome.js';
-import { voidEntryId } from './storage.js';
-import type { QueueStorage, QueuedEvent } from './storage.js';
-import { backoffDelay } from './backoff.js';
 import type { BackoffOptions } from './backoff.js';
+import { backoffDelay } from './backoff.js';
+import { TransportError } from './outcome.js';
+import type { QueuedEvent, QueueStorage } from './storage.js';
+import { voidEntryId } from './storage.js';
 
 /** The server's cap on one batch. */
 const MAX_BATCH = 200;
@@ -318,7 +318,12 @@ export class EventQueue {
       const at = this.now();
       const queued = await this.storage.due(at, MAX_BATCH);
       if (queued.length === 0) {
-        return { sent: 0, rejected: 0, remaining: await this.storage.pendingCount(), responses: [] };
+        return {
+          sent: 0,
+          rejected: 0,
+          remaining: await this.storage.pendingCount(),
+          responses: [],
+        };
       }
 
       // Reversals go one at a time: there is no batch endpoint for them, and
@@ -333,8 +338,7 @@ export class EventQueue {
       // entries. See goals-that-evolve decision 7.
       const due = queued.filter(
         (entry) =>
-          entry.kind !== 'void' &&
-          !(entry.habit_key !== undefined && held.has(entry.habit_key)),
+          entry.kind !== 'void' && !(entry.habit_key !== undefined && held.has(entry.habit_key)),
       );
       const reversed = await this.drainReversals(reversals, at);
 
@@ -492,7 +496,11 @@ export class EventQueue {
     return this.storage.prune(this.now() - olderThanMs);
   }
 
-  private async recordFailure(entry: QueuedEvent, error: TransportError, at: number): Promise<void> {
+  private async recordFailure(
+    entry: QueuedEvent,
+    error: TransportError,
+    at: number,
+  ): Promise<void> {
     const attempts = entry.attempts + 1;
 
     if (error.disposition === 'rejected') {

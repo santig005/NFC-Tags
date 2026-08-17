@@ -1,9 +1,8 @@
-import { describe, it, expect } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { devices } from '../src/db/schema.js';
+import { describe, expect, it } from 'vitest';
+import { devices, habits } from '../src/db/schema.js';
 import { createExpoTransport } from '../src/notifications/expo.js';
 import { buildReminderPayload } from '../src/notifications/payload.js';
-import { habits } from '../src/db/schema.js';
 import { at, createHarness } from './helpers.js';
 
 type Harness = ReturnType<typeof createHarness>;
@@ -68,7 +67,10 @@ describe('sending', () => {
     const expo = fakeExpo({ data: [{ status: 'ok', id: 'ticket-1' }] });
     const transport = createExpoTransport({ db: harness.db, fetch: expo.fetch });
 
-    const result = await transport.send(payloadFor(harness), withPushToken(harness, 'ExponentPushToken[abc]'));
+    const result = await transport.send(
+      payloadFor(harness),
+      withPushToken(harness, 'ExponentPushToken[abc]'),
+    );
 
     expect(result.delivered).toBe(true);
     expect(expo.sent[0]?.url).toBe('https://exp.host/--/api/v2/push/send');

@@ -41,7 +41,12 @@
       "type": "quota",
       "unit": "session",
       "step_value": 1,
-      "schedule": { "kind": "quota", "period": "week", "target_count": 3, "preferred_time": "18:00" },
+      "schedule": {
+        "kind": "quota",
+        "period": "week",
+        "target_count": 3,
+        "preferred_time": "18:00"
+      },
       "reminders": { "at": ["05:30"], "max_per_day": 1 }
     },
     {

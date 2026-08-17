@@ -16,9 +16,9 @@
 
 import { eq } from 'drizzle-orm';
 import { createDb, runMigrations } from '../src/db/client.js';
-import { devices, habits, users } from '../src/db/schema.js';
+import { habits, users } from '../src/db/schema.js';
 import { loadEnv } from '../src/env.js';
-import { registerDevice, listDevices } from '../src/services/devices.js';
+import { listDevices, registerDevice } from '../src/services/devices.js';
 
 const [, , label = 'Paired device', requestedUserId] = process.argv;
 
@@ -62,12 +62,7 @@ if (!account) {
 }
 
 const existing = listDevices(db, account);
-const { token } = registerDevice(
-  db,
-  account,
-  { platform: 'android', label },
-  Date.now(),
-);
+const { token } = registerDevice(db, account, { platform: 'android', label }, Date.now());
 
 console.log(`\nNew device token for ${account.id} (${account.timezone})`);
 console.log(`  label: ${label}`);

@@ -12,12 +12,12 @@
  */
 
 import { eq } from 'drizzle-orm';
-import { createMiddleware } from 'hono/factory';
-import { getCookie, setCookie } from 'hono/cookie';
 import type { Context } from 'hono';
+import { getCookie, setCookie } from 'hono/cookie';
+import { createMiddleware } from 'hono/factory';
 import type { Db } from './db/client.js';
-import { devices, users } from './db/schema.js';
 import type { DeviceRow, UserRow } from './db/schema.js';
+import { devices, users } from './db/schema.js';
 import { hashToken } from './ids.js';
 
 export const SESSION_COOKIE = 'nfc_session';
@@ -39,7 +39,11 @@ export interface Session {
 export function resolveSession(db: Db, token: string | undefined): Session | null {
   if (!token) return null;
 
-  const device = db.select().from(devices).where(eq(devices.tokenHash, hashToken(token))).get();
+  const device = db
+    .select()
+    .from(devices)
+    .where(eq(devices.tokenHash, hashToken(token)))
+    .get();
   if (!device) return null;
 
   const user = db.select().from(users).where(eq(users.id, device.userId)).get();

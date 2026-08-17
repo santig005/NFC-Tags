@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
-import type { Db } from '../db/client.js';
 import type { AuthEnv } from '../auth.js';
 import type { Clock } from '../clock.js';
+import type { Db } from '../db/client.js';
 import { getToday } from '../services/today.js';
 
 export function todayRoute(db: Db, clock: Clock) {

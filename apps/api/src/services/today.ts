@@ -1,9 +1,9 @@
-import { and, eq, isNull } from 'drizzle-orm';
 import { resolveLocalDate } from '@nfc-tags/core';
 import type { TodayResponse } from '@nfc-tags/schemas';
+import { and, eq, isNull } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { habits } from '../db/schema.js';
 import type { UserRow } from '../db/schema.js';
+import { habits } from '../db/schema.js';
 import { toProgressPayload, toWindowPayload } from '../domain/mappers.js';
 import { describeHabit } from '../domain/state.js';
 import { ensureWindows } from './windows.js';

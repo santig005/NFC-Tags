@@ -14,6 +14,7 @@ import {
   tagIdSchema,
   weekdaySchema,
 } from './common.js';
+import type { HabitDefinition } from './habit.js';
 import {
   eventSourceSchema,
   habitDefinitionSchema,
@@ -21,7 +22,6 @@ import {
   reminderConfigSchema,
   scheduleSchema,
 } from './habit.js';
-import type { HabitDefinition } from './habit.js';
 
 /**
  * The envelope that turns an old-dated entry into a deliberate edit.

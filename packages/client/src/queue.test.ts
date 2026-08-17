@@ -1,8 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { FakeServer } from './__fixtures__/server.js';
 import { ApiClient } from './api.js';
 import { EventQueue } from './queue.js';
 import { InMemoryQueueStorage } from './storage.js';
-import { FakeServer } from './__fixtures__/server.js';
 
 /** Frozen, and advanced explicitly — the same discipline the engine follows. */
 function harness(options: { offline?: boolean } = {}) {

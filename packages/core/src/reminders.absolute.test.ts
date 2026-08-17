@@ -1,9 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { gym, materialise, TZ_NO_DST } from './__fixtures__/habits.js';
 import { evaluateReminders } from './reminders.js';
-import { generateWindows } from './windows/generate.js';
-import { toInstant, DAY_MS } from './time.js';
-import { TZ_NO_DST, gym, materialise } from './__fixtures__/habits.js';
+import { DAY_MS, toInstant } from './time.js';
 import type { Habit, HabitWindow } from './types.js';
+import { generateWindows } from './windows/generate.js';
 
 const DATE = '2026-07-28';
 const MONDAY = '2026-07-27';

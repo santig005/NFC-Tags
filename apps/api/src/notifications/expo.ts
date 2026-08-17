@@ -20,11 +20,11 @@
  */
 
 import { eq } from 'drizzle-orm';
-import { devices } from '../db/schema.js';
 import type { Db } from '../db/client.js';
 import type { DeviceRow } from '../db/schema.js';
-import type { ReminderPayload } from './payload.js';
+import { devices } from '../db/schema.js';
 import type { DeliveryResult, ReminderTransport } from './delivery.js';
+import type { ReminderPayload } from './payload.js';
 
 const EXPO_SEND_URL = 'https://exp.host/--/api/v2/push/send';
 

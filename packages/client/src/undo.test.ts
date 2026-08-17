@@ -8,11 +8,11 @@
  * serving on the server for as long as the second half stayed queued.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { FakeServer } from './__fixtures__/server.js';
 import { ApiClient } from './api.js';
 import { EventQueue } from './queue.js';
 import { InMemoryQueueStorage, voidEntryId } from './storage.js';
-import { FakeServer } from './__fixtures__/server.js';
 
 const START = Date.UTC(2026, 6, 28, 12, 0, 0);
 

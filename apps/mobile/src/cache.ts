@@ -13,8 +13,8 @@
  * holds a photograph of the second one.
  */
 
-import type { SqlDatabase } from './sql';
 import { CACHE_TABLE } from './migrations';
+import type { SqlDatabase } from './sql';
 
 export interface Cached<T> {
   value: T;

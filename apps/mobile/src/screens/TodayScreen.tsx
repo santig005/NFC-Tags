@@ -9,6 +9,7 @@
  * already filled in, because a dashboard you can only read is a report.
  */
 
+import type { TodayHabit } from '@nfc-tags/schemas';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppState,
@@ -19,8 +20,10 @@ import {
   Text,
   View,
 } from 'react-native';
-import type { TodayHabit } from '@nfc-tags/schemas';
 import { DayStrip } from '../components/DayStrip';
+import type { Fetched } from '../dashboard';
+import { loadToday, logManual } from '../dashboard';
+import type { Axis, DayEntry, DayNotice, HabitState } from '../day';
 import {
   clockOf,
   dayAxis,
@@ -30,9 +33,6 @@ import {
   summariseDay,
   untilLabel,
 } from '../day';
-import type { Axis, DayEntry, DayNotice, HabitState } from '../day';
-import { loadToday, logManual } from '../dashboard';
-import type { Fetched } from '../dashboard';
 import { colour, space, tabular } from '../theme';
 
 export function TodayScreen({ onOpenHabit }: { onOpenHabit: (habitKey: string) => void }) {
@@ -122,11 +122,7 @@ export function TodayScreen({ onOpenHabit }: { onOpenHabit: (habitKey: string) =
       contentContainerStyle={styles.content}
       refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void refresh()} />}
     >
-      <Headline
-        date={state.value?.local_date ?? null}
-        day={day}
-        notice={noticeFor(freshness)}
-      />
+      <Headline date={state.value?.local_date ?? null} day={day} notice={noticeFor(freshness)} />
 
       {day.entries.length === 0 && !loading ? (
         <Text style={styles.empty}>

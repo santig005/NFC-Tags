@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
-import { UNSET, byMostRecent, medianOf, summarise } from './marks';
+import { describe, expect, it } from 'vitest';
 import type { MarkSet, MetricRecord } from './marks';
+import { byMostRecent, medianOf, summarise, UNSET } from './marks';
 
 /**
  * All instants are fixed. Nothing here reads a clock, which is the same rule the
@@ -106,7 +106,11 @@ describe('summarise', () => {
 
   it('reports missing application marks as unknown, which is how a broken manifest shows up', () => {
     const orphaned = summarise(
-      record({ attach_base_context: UNSET, application_on_create_entry: UNSET, application_on_create_exit: UNSET }),
+      record({
+        attach_base_context: UNSET,
+        application_on_create_entry: UNSET,
+        application_on_create_exit: UNSET,
+      }),
     );
 
     expect(orphaned.applicationOnCreateMs).toBeNull();

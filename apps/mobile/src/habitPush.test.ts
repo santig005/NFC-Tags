@@ -12,8 +12,11 @@
  * did not land holds its entries back behind it.
  */
 
-import { describe, expect, it, beforeEach } from 'vitest';
+import type { HabitDefinition } from '@nfc-tags/schemas';
 import Database from 'better-sqlite3';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { NOW, SNAPSHOT } from './__fixtures__/serverDay';
+import { listEntries } from './engine';
 import { migrate } from './migrations';
 import {
   importSnapshot,
@@ -22,11 +25,8 @@ import {
   setLocalArchived,
   writeLocalHabit,
 } from './snapshot';
-import { listEntries } from './engine';
-import { readVersions } from './versions';
-import { NOW, SNAPSHOT } from './__fixtures__/serverDay';
 import type { SqlDatabase, SqlValue } from './sql';
-import type { HabitDefinition } from '@nfc-tags/schemas';
+import { readVersions } from './versions';
 
 function inMemory(): SqlDatabase {
   const db = new Database(':memory:');

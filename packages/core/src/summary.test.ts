@@ -1,7 +1,7 @@
-import { describe, it, expect } from 'vitest';
-import { summariseWeek } from './summary.js';
-import type { PeriodTotals } from './summary.js';
+import { describe, expect, it } from 'vitest';
 import { caffeine, gym, hydration } from './__fixtures__/habits.js';
+import type { PeriodTotals } from './summary.js';
+import { summariseWeek } from './summary.js';
 
 const totals = (achieved: number, opportunities = 7, events = achieved): PeriodTotals => ({
   opportunities,

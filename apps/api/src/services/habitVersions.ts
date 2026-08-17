@@ -11,13 +11,13 @@
  * is the fiction versioning exists to remove.
  */
 
-import { and, asc, desc, eq, lte, notInArray } from 'drizzle-orm';
-import { toHabitPlan } from '@nfc-tags/schemas';
-import type { HabitPlan } from '@nfc-tags/schemas';
 import type { Habit, LocalDate } from '@nfc-tags/core';
+import type { HabitPlan } from '@nfc-tags/schemas';
+import { toHabitPlan } from '@nfc-tags/schemas';
+import { and, asc, desc, eq, lte, notInArray } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { habitVersions, habits } from '../db/schema.js';
 import type { HabitRow, HabitVersionRow } from '../db/schema.js';
+import { habits, habitVersions } from '../db/schema.js';
 import { toCoreHabit, toDefinition } from '../domain/mappers.js';
 import { newId } from '../ids.js';
 
@@ -196,18 +196,19 @@ export function coreHabitOn(db: Db, row: HabitRow, date: LocalDate): Habit {
 export function backfillVersions(db: Db, now: number): number {
   const versioned = db.selectDistinct({ habitId: habitVersions.habitId }).from(habitVersions).all();
 
-  const rows = versioned.length === 0
-    ? db.select().from(habits).all()
-    : db
-        .select()
-        .from(habits)
-        .where(
-          notInArray(
-            habits.id,
-            versioned.map((row) => row.habitId),
-          ),
-        )
-        .all();
+  const rows =
+    versioned.length === 0
+      ? db.select().from(habits).all()
+      : db
+          .select()
+          .from(habits)
+          .where(
+            notInArray(
+              habits.id,
+              versioned.map((row) => row.habitId),
+            ),
+          )
+          .all();
 
   for (const habit of rows) {
     upsertVersion(db, {

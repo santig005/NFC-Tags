@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
 import type { TagView } from '@nfc-tags/schemas';
-import { labelsFrom, refreshLabels } from './labels';
+import { describe, expect, it } from 'vitest';
 import type { LabelSink } from './labels';
+import { labelsFrom, refreshLabels } from './labels';
 
 // The contract's own shape, so a field added to it shows up here rather than in
 // a fake that quietly drifted away from what the server sends.
@@ -36,7 +36,12 @@ describe('labelsFrom', () => {
 describe('refreshLabels', () => {
   function sink(): LabelSink & { written: string[] } {
     const written: string[] = [];
-    return { written, async write(contents) { written.push(contents); } };
+    return {
+      written,
+      async write(contents) {
+        written.push(contents);
+      },
+    };
   }
 
   it('writes the flattened map and reports how many it named', async () => {
@@ -76,6 +81,8 @@ describe('refreshLabels', () => {
       },
     };
 
-    await expect(refreshLabels({ tags: async () => ({ tags: [tag()] }) }, failing)).resolves.toBeNull();
+    await expect(
+      refreshLabels({ tags: async () => ({ tags: [tag()] }) }, failing),
+    ).resolves.toBeNull();
   });
 });

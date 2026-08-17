@@ -1,7 +1,7 @@
-import { describe, it, expect } from 'vitest';
-import { evaluateAchievements } from './achievements.js';
-import type { EvaluateAchievementsOptions } from './achievements.js';
+import { describe, expect, it } from 'vitest';
 import { gym, hydration } from './__fixtures__/habits.js';
+import type { EvaluateAchievementsOptions } from './achievements.js';
+import { evaluateAchievements } from './achievements.js';
 import type { Progress } from './types.js';
 
 const progress = (overrides: Partial<Progress> = {}): Progress => ({

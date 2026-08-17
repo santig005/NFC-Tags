@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
-import { eq } from 'drizzle-orm';
 import type { DeviceView, RegisterDeviceResponse } from '@nfc-tags/schemas';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
 import { devices } from '../src/db/schema.js';
 import { at, createHarness } from './helpers.js';
 

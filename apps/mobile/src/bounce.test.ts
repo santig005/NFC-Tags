@@ -9,12 +9,12 @@
  * a superset of the phone's, broken from the other end.
  */
 
-import { describe, expect, it, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { NOW, SNAPSHOT } from './__fixtures__/serverDay';
+import { computeDay } from './engine';
 import { migrate } from './migrations';
 import { importSnapshot, recordLocalEvent, repairBouncedReads, voidLocalEvent } from './snapshot';
-import { computeDay } from './engine';
-import { NOW, SNAPSHOT } from './__fixtures__/serverDay';
 import type { SqlDatabase, SqlValue } from './sql';
 
 function inMemory(): SqlDatabase {

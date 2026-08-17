@@ -13,8 +13,8 @@
  * prerequisite rather than a follow-up.
  */
 
-import { describe, it, expect } from 'vitest';
 import { and, eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
 import { habits, windows } from '../src/db/schema.js';
 import { ensureWindows } from '../src/services/windows.js';
 import { at, createHarness } from './helpers.js';

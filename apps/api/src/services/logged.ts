@@ -14,12 +14,12 @@
  * express.
  */
 
-import { and, eq, gte, inArray, isNull, lte } from 'drizzle-orm';
-import { addDays, resolveLocalDate, toInstant, windowDateFor } from '@nfc-tags/core';
 import type { LocalDate } from '@nfc-tags/core';
+import { addDays, resolveLocalDate, toInstant, windowDateFor } from '@nfc-tags/core';
+import { and, eq, gte, inArray, isNull, lte } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { events } from '../db/schema.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
+import { events } from '../db/schema.js';
 import { coreHabitFrom, coreHabitOn, planAt, versionsOf } from './habitVersions.js';
 
 /**

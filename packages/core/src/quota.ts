@@ -11,8 +11,8 @@
  * just noise. That slack is what drives the reminder cadence.
  */
 
-import type { Habit, HabitWindow, LocalDate } from './types.js';
 import { addDays, weekdayOf } from './time.js';
+import type { Habit, HabitWindow, LocalDate } from './types.js';
 import { periodEndDate, windowDateFor } from './windows/generate.js';
 
 export type QuotaUrgency = 'complete' | 'relaxed' | 'tight' | 'critical' | 'lost';

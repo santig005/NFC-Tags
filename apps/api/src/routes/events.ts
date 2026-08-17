@@ -1,13 +1,13 @@
-import { Hono } from 'hono';
+import type { LogEventResponse } from '@nfc-tags/schemas';
 import {
   eventListQuerySchema,
   logEventBatchRequestSchema,
   logEventRequestSchema,
 } from '@nfc-tags/schemas';
-import type { LogEventResponse } from '@nfc-tags/schemas';
-import type { Db } from '../db/client.js';
+import { Hono } from 'hono';
 import type { AuthEnv } from '../auth.js';
 import type { Clock } from '../clock.js';
+import type { Db } from '../db/client.js';
 import { listEvents } from '../services/listEvents.js';
 import { logEvent } from '../services/logEvent.js';
 import { voidEvent } from '../services/voidEvent.js';
@@ -78,12 +78,7 @@ export function eventsRoute(db: Db, clock: Clock) {
 
     const { user } = c.get('auth');
     return c.json(
-      listEvents(
-        db,
-        user,
-        { date: parsed.data.date, habitKey: parsed.data.habit },
-        clock(),
-      ),
+      listEvents(db, user, { date: parsed.data.date, habitKey: parsed.data.habit }, clock()),
       200,
     );
   });

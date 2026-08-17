@@ -8,14 +8,14 @@
  * toast is on screen, which is half an escape hatch.
  */
 
-import { and, desc, eq, gte, lt } from 'drizzle-orm';
-import { addDays, resolveLocalDate, toInstant } from '@nfc-tags/core';
 import type { LocalDate } from '@nfc-tags/core';
+import { addDays, resolveLocalDate, toInstant } from '@nfc-tags/core';
 import type { EventEntry, EventListResponse } from '@nfc-tags/schemas';
+import { and, desc, eq, gte, lt } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { versionOn } from './habitVersions.js';
-import { events, habits } from '../db/schema.js';
 import type { UserRow } from '../db/schema.js';
+import { events, habits } from '../db/schema.js';
+import { versionOn } from './habitVersions.js';
 
 export interface ListEventsQuery {
   date?: LocalDate | undefined;

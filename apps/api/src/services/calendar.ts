@@ -7,7 +7,7 @@
  * through last year would rewrite that year's history.
  */
 
-import { and, eq, gte, inArray, isNull, lte } from 'drizzle-orm';
+import type { Habit, LocalDate } from '@nfc-tags/core';
 import {
   addDays,
   computeProgress,
@@ -16,11 +16,11 @@ import {
   toInstant,
   weekdayOf,
 } from '@nfc-tags/core';
-import type { Habit, LocalDate } from '@nfc-tags/core';
 import type { CalendarDay, CalendarQuery, CalendarResponse, DayStatus } from '@nfc-tags/schemas';
+import { and, eq, gte, inArray, isNull, lte } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { habits, windows } from '../db/schema.js';
 import type { HabitRow, UserRow, WindowRow } from '../db/schema.js';
+import { habits, windows } from '../db/schema.js';
 import { toCoreWindow } from '../domain/mappers.js';
 import { coreHabitFrom, planAt, versionsOf } from './habitVersions.js';
 import { loggedTotals } from './logged.js';

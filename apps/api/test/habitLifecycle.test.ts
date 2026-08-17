@@ -7,9 +7,9 @@
  * old id, unreachable. Goals are meant to grow, and the seed cannot grow them.
  */
 
-import { describe, it, expect } from 'vitest';
-import { eq } from 'drizzle-orm';
 import type { CreateHabitRequestInput } from '@nfc-tags/schemas';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
 import { events } from '../src/db/schema.js';
 import { createHarness } from './helpers.js';
 
@@ -50,7 +50,15 @@ describe('POST /v1/habits', () => {
 
   it('makes the new habit immediately usable, windows and all', async () => {
     const harness = createHarness();
-    await harness.post('/v1/habits', definition({ key: 'stretch', name: 'Stretch', type: 'deadline', schedule: { kind: 'deadline', opens_at: '09:00', due_at: '23:00' } }));
+    await harness.post(
+      '/v1/habits',
+      definition({
+        key: 'stretch',
+        name: 'Stretch',
+        type: 'deadline',
+        schedule: { kind: 'deadline', opens_at: '09:00', due_at: '23:00' },
+      }),
+    );
 
     const response = await harness.post('/v1/events', {
       client_event_id: 'created-habit-event-1',
@@ -61,7 +69,7 @@ describe('POST /v1/habits', () => {
     // Windows are materialised on first touch, so nothing had to be generated
     // when the habit was created.
     expect(response.status).toBe(201);
-    expect((await response.json() as { status: string }).status).toBe('applied');
+    expect(((await response.json()) as { status: string }).status).toBe('applied');
   });
 
   it('refuses a key that is already taken', async () => {
@@ -69,7 +77,7 @@ describe('POST /v1/habits', () => {
     const response = await harness.post('/v1/habits', definition({ key: 'hydration' }));
 
     expect(response.status).toBe(409);
-    expect((await response.json() as { error: string }).error).toBe('key_taken');
+    expect(((await response.json()) as { error: string }).error).toBe('key_taken');
   });
 
   it('refuses a definition whose type and schedule disagree', async () => {
@@ -109,7 +117,7 @@ describe('DELETE /v1/habits/:key', () => {
     const response = await harness.request('/v1/habits/hydration', { method: 'DELETE' });
 
     expect(response.status).toBe(200);
-    expect((await response.json() as { status: string }).status).toBe('archived');
+    expect(((await response.json()) as { status: string }).status).toBe('archived');
     // Gone from the account...
     expect(await keysOf(harness)).not.toContain('hydration');
     // ...but the event it recorded is still there, because that day happened.
@@ -127,7 +135,7 @@ describe('DELETE /v1/habits/:key', () => {
     const second = await harness.request('/v1/habits/hydration', { method: 'DELETE' });
 
     expect(second.status).toBe(200);
-    expect((await second.json() as { status: string }).status).toBe('archived');
+    expect(((await second.json()) as { status: string }).status).toBe('archived');
   });
 
   it('stops the archived habit producing reminders or appearing in the day', async () => {

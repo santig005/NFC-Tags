@@ -8,6 +8,7 @@
  * exact failure mode that makes people abandon habit trackers.
  */
 
+import { HOUR_MS } from '../time.js';
 import type {
   Allocation,
   ApplyResult,
@@ -18,7 +19,6 @@ import type {
   RecentEvent,
 } from '../types.js';
 import { DEFAULT_BACKFILL_HOURS, DELIBERATE_SOURCES } from '../types.js';
-import { HOUR_MS } from '../time.js';
 
 /** Tolerance for client clocks running ahead of the server. */
 const CLOCK_SKEW_TOLERANCE_MS = 2 * 60_000;

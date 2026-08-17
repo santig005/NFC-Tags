@@ -1,12 +1,12 @@
-import { Hono } from 'hono';
-import { and, eq, isNull } from 'drizzle-orm';
 import { resolveLocalDate } from '@nfc-tags/core';
 import { createHabitRequestSchema, updateHabitRequestSchema } from '@nfc-tags/schemas';
-import type { Db } from '../db/client.js';
+import { and, eq, isNull } from 'drizzle-orm';
+import { Hono } from 'hono';
 import type { AuthEnv } from '../auth.js';
 import type { Clock } from '../clock.js';
-import { habits } from '../db/schema.js';
+import type { Db } from '../db/client.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
+import { habits } from '../db/schema.js';
 import { toProgressPayload } from '../domain/mappers.js';
 import { describeHabit } from '../domain/state.js';
 import { archiveHabit, createHabit, restoreHabit, updateHabit } from '../services/habits.js';

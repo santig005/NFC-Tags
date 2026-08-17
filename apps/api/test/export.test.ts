@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
-import { exportResponseSchema } from '@nfc-tags/schemas';
 import type { ExportResponse } from '@nfc-tags/schemas';
+import { exportResponseSchema } from '@nfc-tags/schemas';
+import { describe, expect, it } from 'vitest';
 import { at, baseProfile, createHarness, nextClientEventId } from './helpers.js';
 
 type Harness = ReturnType<typeof createHarness>;

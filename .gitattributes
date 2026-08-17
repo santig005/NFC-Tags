@@ -1,0 +1,14 @@
+# The repository stores LF, and so should the working tree.
+#
+# Without this, a checkout on Windows converts to CRLF while the committed
+# content stays LF — which is invisible to git and very visible to every other
+# tool. The formatter reads the working tree, sees CRLF, and reports all 194
+# files as needing changes when not one line of style differs.
+* text=auto eol=lf
+
+# Binary, byte for byte.
+*.png binary
+*.jpg binary
+*.keystore binary
+*.hbc binary
+*.bin binary

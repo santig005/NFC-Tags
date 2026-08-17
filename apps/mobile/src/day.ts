@@ -8,8 +8,8 @@
  * would otherwise be buried in a component.
  */
 
-import { DEFAULT_BACKFILL_HOURS, addDays, resolveLocalDate, toInstant } from '@nfc-tags/core';
 import type { LocalDate } from '@nfc-tags/core';
+import { addDays, DEFAULT_BACKFILL_HOURS, resolveLocalDate, toInstant } from '@nfc-tags/core';
 import type { TodayHabit, TodayResponse, TodayWindow } from '@nfc-tags/schemas';
 
 /**
@@ -67,7 +67,9 @@ export function summariseDay(today: TodayResponse | null, now: number): DaySumma
 
   const deadlines = applicable
     .filter((row) => row.state !== 'done')
-    .map((row) => (row.entry.progress.next_due_at === null ? null : Date.parse(row.entry.progress.next_due_at)))
+    .map((row) =>
+      row.entry.progress.next_due_at === null ? null : Date.parse(row.entry.progress.next_due_at),
+    )
     .filter((instant): instant is number => instant !== null);
 
   return {

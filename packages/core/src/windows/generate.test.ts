@@ -1,17 +1,17 @@
-import { describe, it, expect } from 'vitest';
-import { generateWindows, previousWindowDate } from './generate.js';
-import { toInstant, MINUTE_MS } from '../time.js';
+import { describe, expect, it } from 'vitest';
 import {
-  TZ_NO_DST,
-  TZ_WITH_DST,
   bedsheets,
   caffeine,
   gym,
   hydration,
   medication,
+  TZ_NO_DST,
+  TZ_WITH_DST,
   windDown,
 } from '../__fixtures__/habits.js';
+import { MINUTE_MS, toInstant } from '../time.js';
 import type { Habit } from '../types.js';
+import { generateWindows, previousWindowDate } from './generate.js';
 
 const DATE = '2026-07-28'; // a Tuesday
 const at = (time: string): number => toInstant(DATE, time, TZ_NO_DST);

@@ -185,9 +185,7 @@ function withSpikeManifest(config) {
 function addPermissions(manifest, names) {
   manifest['uses-permission'] = manifest['uses-permission'] ?? [];
   for (const name of names) {
-    const already = manifest['uses-permission'].some(
-      (entry) => entry.$?.['android:name'] === name,
-    );
+    const already = manifest['uses-permission'].some((entry) => entry.$?.['android:name'] === name);
     if (!already) manifest['uses-permission'].push({ $: { 'android:name': name } });
   }
 }

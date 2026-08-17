@@ -6,7 +6,7 @@
  * in it. Progress and quota logic were covered, and the wording was not.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { buildProgressMessage, buildQuotaMessage, formatQuantity } from './message.js';
 import type { Progress } from './types.js';
 
@@ -96,9 +96,9 @@ describe('buildProgressMessage', () => {
   });
 
   it('counts without judging when there is no target', () => {
-    expect(buildProgressMessage({ progress: progress({ done: 2, target: null, unit: 'page' }) })).toBe(
-      '2 pages logged',
-    );
+    expect(
+      buildProgressMessage({ progress: progress({ done: 2, target: null, unit: 'page' }) }),
+    ).toBe('2 pages logged');
   });
 
   it('says plainly when a ceiling has been passed', () => {
@@ -125,7 +125,9 @@ describe('buildQuotaMessage', () => {
     }) as Parameters<typeof buildQuotaMessage>[0]['pace'];
 
   it('counts days, and counts one correctly', () => {
-    expect(buildQuotaMessage({ pace: pace(), period: 'week' })).toBe('1 of 3 this week · 4 days left');
+    expect(buildQuotaMessage({ pace: pace(), period: 'week' })).toBe(
+      '1 of 3 this week · 4 days left',
+    );
     expect(buildQuotaMessage({ pace: pace({ days_remaining: 1 }), period: 'week' })).toBe(
       '1 of 3 this week · 1 day left',
     );

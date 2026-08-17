@@ -15,13 +15,13 @@
  * `LabelSink` and `SpoolSource`.
  */
 
-import { planReminders, resolveLocalDate } from '@nfc-tags/core';
 import type { PlannedReminder } from '@nfc-tags/core';
+import { planReminders, resolveLocalDate } from '@nfc-tags/core';
 import type { TodayResponse } from '@nfc-tags/schemas';
 import { computeToday, schedulableWindows, toCoreHabit } from './engine';
 import { readHabits, readProfile } from './snapshot';
-import { planAt, readVersions } from './versions';
 import type { SqlDatabase } from './sql';
+import { planAt, readVersions } from './versions';
 
 /** One alarm. Flat on purpose: the port hands it straight to the platform. */
 export interface ReminderEntry {

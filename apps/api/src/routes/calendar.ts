@@ -1,8 +1,8 @@
-import { Hono } from 'hono';
 import { calendarQuerySchema } from '@nfc-tags/schemas';
-import type { Db } from '../db/client.js';
+import { Hono } from 'hono';
 import type { AuthEnv } from '../auth.js';
 import type { Clock } from '../clock.js';
+import type { Db } from '../db/client.js';
 import { getCalendar } from '../services/calendar.js';
 
 export function calendarRoute(db: Db, clock: Clock) {

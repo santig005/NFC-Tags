@@ -7,6 +7,7 @@
  * shortfall, which is the only branch in the whole shape.
  */
 
+import type { LocalDate, Progress, QuotaPace } from '@nfc-tags/core';
 import {
   buildProgressMessage,
   buildQuotaMessage,
@@ -14,14 +15,13 @@ import {
   computeQuotaPace,
   isCurrentPeriod,
 } from '@nfc-tags/core';
-import type { LocalDate, Progress, QuotaPace } from '@nfc-tags/core';
 import type { Db } from '../db/client.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
-import { toCoreHabit, toCoreWindow } from './mappers.js';
 import { coreHabitOn } from '../services/habitVersions.js';
-import { findWindows } from '../services/windows.js';
 import { localDayRange, loggedTotal, rangeOf } from '../services/logged.js';
 import { computeStreak } from '../services/streak.js';
+import { findWindows } from '../services/windows.js';
+import { toCoreWindow } from './mappers.js';
 
 export interface HabitState {
   progress: Progress;

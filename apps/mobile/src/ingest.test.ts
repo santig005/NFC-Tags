@@ -5,11 +5,11 @@
  * making the storage fail mid-run and asserting the file is still on disk.
  */
 
-import { describe, expect, it } from 'vitest';
-import { InMemoryQueueStorage } from '@nfc-tags/client';
 import type { QueuedEvent } from '@nfc-tags/client';
-import { ingestSpool, parseSpoolEntry, toQueuedEvent } from './ingest';
+import { InMemoryQueueStorage } from '@nfc-tags/client';
+import { describe, expect, it } from 'vitest';
 import type { SpoolSource } from './ingest';
+import { ingestSpool, parseSpoolEntry, toQueuedEvent } from './ingest';
 
 function spool(files: Record<string, string>): SpoolSource & { files: Record<string, string> } {
   const state = { ...files };

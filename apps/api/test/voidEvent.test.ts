@@ -8,9 +8,9 @@
  * tests check the reversal *and* that the day goes back to nagging.
  */
 
-import { describe, it, expect } from 'vitest';
-import { eq } from 'drizzle-orm';
 import type { LogEventResponse, VoidEventResponse } from '@nfc-tags/schemas';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
 import { windows } from '../src/db/schema.js';
 import { at, createHarness, gymProfile, nextClientEventId } from './helpers.js';
 

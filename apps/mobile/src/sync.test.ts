@@ -13,8 +13,8 @@
  * so the migration that runs during the open is the migration that ships.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SqlValue } from './sql';
 
 /** Counts opens across a test, and lets one be held mid-flight. */

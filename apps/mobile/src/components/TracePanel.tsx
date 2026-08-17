@@ -9,8 +9,8 @@
 
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { clearSpans, recentSpans, slowestByTotal } from '../trace';
 import { colour, space, tabular } from '../theme';
+import { clearSpans, recentSpans, slowestByTotal } from '../trace';
 
 /** Anything slower than this is worth looking at rather than scrolling past. */
 const NOTABLE_MS = 400;
@@ -26,8 +26,8 @@ export function TracePanel() {
     <View style={styles.card}>
       <Text style={styles.cardTitle}>Where the time goes</Text>
       <Text style={styles.hint}>
-        Every request, engine pass and database open since the app started. Open a slow screen,
-        then come back here.
+        Every request, engine pass and database open since the app started. Open a slow screen, then
+        come back here.
       </Text>
 
       {totals.length === 0 ? (
@@ -50,10 +50,7 @@ export function TracePanel() {
           <Text style={styles.section}>Most recent, in order</Text>
           {recent.map((span, index) => (
             <View key={`${span.at}-${index}`} style={styles.row}>
-              <Text
-                style={[styles.name, span.failed ? styles.failed : null]}
-                numberOfLines={1}
-              >
+              <Text style={[styles.name, span.failed ? styles.failed : null]} numberOfLines={1}>
                 {'· '.repeat(span.depth)}
                 {span.name}
                 {span.failed ? ` — ${span.failed}` : ''}

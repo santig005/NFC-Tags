@@ -11,9 +11,9 @@
  * what says the ordinary path was not touched.
  */
 
-import { describe, it, expect } from 'vitest';
-import { eq } from 'drizzle-orm';
 import type { EventListResponse, ExportResponse, LogEventResponse } from '@nfc-tags/schemas';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
 import { events, habits, users, windows } from '../src/db/schema.js';
 import { closeExpiredWindows } from '../src/services/scheduler.js';
 import { ensureWindows } from '../src/services/windows.js';
@@ -71,7 +71,12 @@ function livedAndMissed(h: Harness, localDate: string): void {
 }
 
 function windowsOn(h: Harness, localDate: string) {
-  return h.db.select().from(windows).where(eq(windows.localDate, localDate)).orderBy(windows.idx).all();
+  return h.db
+    .select()
+    .from(windows)
+    .where(eq(windows.localDate, localDate))
+    .orderBy(windows.idx)
+    .all();
 }
 
 describe('the backfill horizon, without an envelope', () => {
@@ -259,7 +264,9 @@ describe('a deliberate edit', () => {
       source: 'manual',
     });
 
-    const list = (await (await h.request('/v1/events?habit=hydration')).json()) as EventListResponse;
+    const list = (await (
+      await h.request('/v1/events?habit=hydration')
+    ).json()) as EventListResponse;
     const entry = list.entries.find((candidate) => candidate.client_event_id === clientEventId);
 
     expect(entry?.corrected_for).toBeNull();

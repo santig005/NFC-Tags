@@ -1,12 +1,11 @@
-import { describe, it, expect } from 'vitest';
-import { desc, eq } from 'drizzle-orm';
 import { toInstant } from '@nfc-tags/core';
-import { reminders, windows } from '../src/db/schema.js';
-import { runSchedulerTick, closeExpiredWindows } from '../src/services/scheduler.js';
+import { desc, eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
+import { habits, reminders, windows } from '../src/db/schema.js';
 import { nullTransport } from '../src/notifications/delivery.js';
 import { buildReminderPayload } from '../src/notifications/payload.js';
-import { habits } from '../src/db/schema.js';
-import { TZ, at, createHarness, gymProfile, nextClientEventId } from './helpers.js';
+import { closeExpiredWindows, runSchedulerTick } from '../src/services/scheduler.js';
+import { at, createHarness, gymProfile, nextClientEventId, TZ } from './helpers.js';
 
 const MONDAY = '2026-07-27';
 const TUESDAY = '2026-07-28';
@@ -105,11 +104,7 @@ describe('closing windows', () => {
     await harness.request('/v1/today');
 
     expect(closeExpiredWindows(harness.db, at('14:00'))).toBeGreaterThan(0);
-    const closed = harness.db
-      .select()
-      .from(windows)
-      .where(eq(windows.status, 'missed'))
-      .all();
+    const closed = harness.db.select().from(windows).where(eq(windows.status, 'missed')).all();
     expect(closed.length).toBeGreaterThan(0);
   });
 

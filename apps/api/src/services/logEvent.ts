@@ -5,19 +5,19 @@
  * tapped, feeds the engine, and persists the answer atomically.
  */
 
-import { and, eq, gte, isNull, lte } from 'drizzle-orm';
-import { applyEvent, resolveLocalDate, SPOOLED_SOURCES } from '@nfc-tags/core';
 import type { EventSource, RecentEvent } from '@nfc-tags/core';
+import { applyEvent, resolveLocalDate, SPOOLED_SOURCES } from '@nfc-tags/core';
 import type { AchievementPayload, LogEventRequest, LogEventResponse } from '@nfc-tags/schemas';
+import { and, eq, gte, isNull, lte } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { events, habits, reminders, tagBindings, windows } from '../db/schema.js';
 import type { DeviceRow, HabitRow, UserRow } from '../db/schema.js';
+import { events, habits, reminders, tagBindings, windows } from '../db/schema.js';
 import { toCoreWindow, toProgressPayload } from '../domain/mappers.js';
-import { coreHabitOn } from './habitVersions.js';
 import { describeHabit } from '../domain/state.js';
 import { newId } from '../ids.js';
-import { ensureWindows } from './windows.js';
 import { unlockAchievements } from './achievements.js';
+import { coreHabitOn } from './habitVersions.js';
+import { ensureWindows } from './windows.js';
 
 export interface LogEventContext {
   db: Db;

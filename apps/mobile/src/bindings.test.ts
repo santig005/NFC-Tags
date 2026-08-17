@@ -1,8 +1,8 @@
-import { describe, expect, it, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';
-import { migrate } from './migrations';
-import { resolveBinding, saveBindings } from './bindings';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { BindingRow } from './bindings';
+import { resolveBinding, saveBindings } from './bindings';
+import { migrate } from './migrations';
 import type { SqlDatabase, SqlValue } from './sql';
 
 function inMemory(): SqlDatabase {

@@ -20,8 +20,13 @@ import type {
 } from '@nfc-tags/core';
 import type { z } from 'zod';
 import type { attentionLevelSchema, weeklyTrendSchema } from './api.js';
-import type { eventSourceSchema, habitTypeSchema, windowStatusSchema } from './habit.js';
-import type { HabitDefinition, Schedule } from './habit.js';
+import type {
+  eventSourceSchema,
+  HabitDefinition,
+  habitTypeSchema,
+  Schedule,
+  windowStatusSchema,
+} from './habit.js';
 
 type Assert<T extends true> = T;
 
@@ -31,7 +36,9 @@ type Exactly<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type Extends<A, B> = A extends B ? true : false;
 
 export type _HabitTypesMatch = Assert<Exactly<z.infer<typeof habitTypeSchema>, CoreHabitType>>;
-export type _EventSourcesMatch = Assert<Exactly<z.infer<typeof eventSourceSchema>, CoreEventSource>>;
+export type _EventSourcesMatch = Assert<
+  Exactly<z.infer<typeof eventSourceSchema>, CoreEventSource>
+>;
 export type _WindowStatusesMatch = Assert<
   Exactly<z.infer<typeof windowStatusSchema>, CoreWindowStatus>
 >;
@@ -40,7 +47,9 @@ export type _WindowStatusesMatch = Assert<
  * The weekly verdict is decided by the engine, so the wire cannot drift into
  * offering a trend or an urgency the engine never produces.
  */
-export type _WeeklyTrendsMatch = Assert<Exactly<z.infer<typeof weeklyTrendSchema>, CoreWeeklyTrend>>;
+export type _WeeklyTrendsMatch = Assert<
+  Exactly<z.infer<typeof weeklyTrendSchema>, CoreWeeklyTrend>
+>;
 export type _AttentionLevelsMatch = Assert<
   Exactly<z.infer<typeof attentionLevelSchema>, CoreAttentionLevel>
 >;

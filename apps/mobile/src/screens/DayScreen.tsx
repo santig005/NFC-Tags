@@ -20,13 +20,13 @@
  * machinery of its own once versions existed (goals-that-evolve §4).
  */
 
+import type { TodayResponse } from '@nfc-tags/schemas';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { TodayResponse } from '@nfc-tags/schemas';
-import { loadBackfillPolicies, loadDay } from '../dashboard';
 import type { Fetched } from '../dashboard';
-import { editabilityOf, noticeShape } from '../day';
+import { loadBackfillPolicies, loadDay } from '../dashboard';
 import type { BackfillPolicy, DayEditability } from '../day';
+import { editabilityOf, noticeShape } from '../day';
 import { colour, space, tabular } from '../theme';
 
 export function DayScreen({
@@ -149,7 +149,8 @@ export function DayScreen({
       {applicable.length > 0 ? (
         <Text style={styles.footnote}>
           {notice.shared === null ? '' : `${label(notice.shared)} `}
-          {notice.shared === 'correction' || (notice.perCard && Object.values(modes).includes('correction'))
+          {notice.shared === 'correction' ||
+          (notice.perCard && Object.values(modes).includes('correction'))
             ? 'Anything added is dated to this day and marked as entered by hand, permanently. '
             : ''}
           Tap a habit to add or remove entries on this day.
@@ -167,7 +168,8 @@ export function DayScreen({
  */
 function label(mode: DayEditability): string {
   if (mode === 'not-yet') return 'Not yet — this day has not happened.';
-  if (mode === 'correction') return 'Past its backfill window — a change here would be a correction.';
+  if (mode === 'correction')
+    return 'Past its backfill window — a change here would be a correction.';
   return 'Still inside its backfill window.';
 }
 

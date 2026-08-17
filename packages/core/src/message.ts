@@ -6,8 +6,8 @@
  * wording for free.
  */
 
-import type { Progress } from './types.js';
 import type { QuotaPace } from './quota.js';
+import type { Progress } from './types.js';
 
 /**
  * Units of measurement, which never take a plural.

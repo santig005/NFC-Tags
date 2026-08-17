@@ -10,8 +10,8 @@
  * tapping a sticker can answer "7 days in a row 🔥" without opening anything.
  */
 
-import type { Habit, LocalDate, Progress } from './types.js';
 import type { QuotaPace } from './quota.js';
+import type { Habit, LocalDate, Progress } from './types.js';
 import { windowDateFor } from './windows/generate.js';
 
 export type AchievementCode =

@@ -22,6 +22,7 @@
  * unambiguously Hermes rather than a typo in this file.
  */
 
+import type { Habit, HabitWindow } from '@nfc-tags/core';
 import {
   applyEvent,
   buildProgressMessage,
@@ -33,7 +34,6 @@ import {
   toInstant,
   wallClockAt,
 } from '@nfc-tags/core';
-import type { Habit, HabitWindow } from '@nfc-tags/core';
 
 export interface Check {
   name: string;
@@ -83,7 +83,13 @@ function check(name: string, why: string, expected: unknown, actual: () => unkno
     // Intl omits a part, and an unknown zone throws inside the constructor.
     actualText = `threw: ${error instanceof Error ? error.message : String(error)}`;
   }
-  return { name, why, expected: expectedText, actual: actualText, passed: actualText === expectedText };
+  return {
+    name,
+    why,
+    expected: expectedText,
+    actual: actualText,
+    passed: actualText === expectedText,
+  };
 }
 
 export function runEngineSpike(): SpikeReport {
@@ -133,7 +139,10 @@ export function runEngineSpike(): SpikeReport {
       'offset follows DST across the year',
       'Madrid is +2 in August and +1 in January. A build with stale tz data returns the same number twice.',
       [7200000, 3600000],
-      () => [timeZoneOffset(INSTANT, DST_TZ), timeZoneOffset(Date.UTC(2026, 0, 15, 12, 0, 0), DST_TZ)],
+      () => [
+        timeZoneOffset(INSTANT, DST_TZ),
+        timeZoneOffset(Date.UTC(2026, 0, 15, 12, 0, 0), DST_TZ),
+      ],
     ),
   );
 
@@ -232,7 +241,10 @@ export function runEngineSpike(): SpikeReport {
           now: secondAt + 10000,
           recentEvents: [{ client_event_id: 'e2', source: 'nfc', occurred_at: secondAt }],
         });
-        return { status: result.status, reason: result.status === 'duplicate' ? result.reason : null };
+        return {
+          status: result.status,
+          reason: result.status === 'duplicate' ? result.reason : null,
+        };
       },
     ),
   );
@@ -297,13 +309,16 @@ export function logEngineSpike(): void {
 
   for (const check of report.checks) {
     if (check.passed) continue;
-    console.log(`[engine-spike] ✗ ${check.name} · expected ${check.expected} · got ${check.actual}`);
+    console.log(
+      `[engine-spike] ✗ ${check.name} · expected ${check.expected} · got ${check.actual}`,
+    );
   }
 }
 
 function describeRuntime(): string {
-  const hermes = (globalThis as { HermesInternal?: { getRuntimeProperties?: () => Record<string, string> } })
-    .HermesInternal;
+  const hermes = (
+    globalThis as { HermesInternal?: { getRuntimeProperties?: () => Record<string, string> } }
+  ).HermesInternal;
   if (!hermes) return 'not Hermes (Node or JSC)';
   const properties = hermes.getRuntimeProperties?.() ?? {};
   const version = properties['OSS Release Version'] ?? 'unknown';

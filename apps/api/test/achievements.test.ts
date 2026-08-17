@@ -1,9 +1,9 @@
-import { describe, it, expect } from 'vitest';
-import { eq } from 'drizzle-orm';
-import type { LogEventResponse } from '@nfc-tags/schemas';
 import { toInstant } from '@nfc-tags/core';
+import type { LogEventResponse } from '@nfc-tags/schemas';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
 import { achievements, habits } from '../src/db/schema.js';
-import { TZ, at, createHarness, gymProfile, nextClientEventId } from './helpers.js';
+import { at, createHarness, gymProfile, nextClientEventId, TZ } from './helpers.js';
 
 const DATE = '2026-07-28';
 const on = (date: string, time: string): number => toInstant(date, time, TZ);
@@ -27,7 +27,9 @@ describe('instant recognition', () => {
     const payload = await logHydration(harness);
 
     expect(payload.unlocked.map((item) => item.code)).toContain('first_log');
-    expect(payload.unlocked.find((item) => item.code === 'first_log')?.title).toBe('First one down');
+    expect(payload.unlocked.find((item) => item.code === 'first_log')?.title).toBe(
+      'First one down',
+    );
   });
 
   it('stays quiet on an ordinary tap', async () => {

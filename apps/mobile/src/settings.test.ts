@@ -1,5 +1,5 @@
-import { describe, expect, it, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { migrate } from './migrations';
 import { normaliseBaseUrl, readSettings, writeSettings } from './settings';
 import type { SqlDatabase, SqlValue } from './sql';

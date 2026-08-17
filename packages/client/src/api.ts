@@ -7,18 +7,18 @@
  */
 
 import type {
-  CreateHabitRequestInput,
-  HabitListResponse,
-  UpdateHabitRequestInput,
   CalendarResponse,
+  CreateHabitRequestInput,
   DeviceView,
   EventListResponse,
   ExportResponse,
+  HabitListResponse,
   LogEventRequestInput,
   LogEventResponse,
   TagListResponse,
   TagView,
   TodayResponse,
+  UpdateHabitRequestInput,
   VoidEventResponse,
   WeeklySummaryResponse,
 } from '@nfc-tags/schemas';
@@ -154,7 +154,11 @@ export class ApiClient {
     tagId: string,
     body: { habit_key: string; label?: string; value_override?: number },
   ): Promise<{ tag: TagView }> {
-    return this.request<{ tag: TagView }>('POST', `/v1/tags/${encodeURIComponent(tagId)}/bind`, body);
+    return this.request<{ tag: TagView }>(
+      'POST',
+      `/v1/tags/${encodeURIComponent(tagId)}/bind`,
+      body,
+    );
   }
 
   /** Retires a binding. The tag keeps its name on everything already recorded. */
@@ -240,13 +244,21 @@ export class ApiClient {
     const text = await response.text();
 
     if (!response.ok) {
-      throw new TransportError('server', `${method} ${path} failed: ${text.slice(0, 200)}`, response.status);
+      throw new TransportError(
+        'server',
+        `${method} ${path} failed: ${text.slice(0, 200)}`,
+        response.status,
+      );
     }
 
     try {
       return JSON.parse(text) as T;
     } catch {
-      throw new TransportError('malformed', `${method} ${path} returned invalid JSON`, response.status);
+      throw new TransportError(
+        'malformed',
+        `${method} ${path} returned invalid JSON`,
+        response.status,
+      );
     }
   }
 }

@@ -1,0 +1,78 @@
+# The two checks that cost minutes rather than seconds.
+#
+# Deliberately not on every push. The Gradle build takes about eight minutes
+# with the NDK and CMake, and bundle:check costs a full Metro export — running
+# either on every commit would make CI something you route around.
+#
+# bundle:check runs when the things it exists to catch actually change: a
+# package's exports, a dependency, the Metro config. That is the class of
+# breakage `tsc` cannot see (docs/status.md §5).
+#
+# The release build is manual. Nothing it would catch is invisible until then,
+# and the measurements that matter — the tap's 109 ms of a 300 ms budget — need
+# a physical phone and live in Settings → Diagnostics, not here.
+name: Native
+
+on:
+  push:
+    paths:
+      - '**/package.json'
+      - 'pnpm-lock.yaml'
+      - 'apps/mobile/metro.config.js'
+      - 'apps/mobile/babel.config.js'
+      - 'apps/mobile/app.config.ts'
+      - 'apps/mobile/plugins/**'
+  workflow_dispatch:
+    inputs:
+      apk:
+        description: 'Also assemble the release APK'
+        type: boolean
+        default: false
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Metro bundle
+        env:
+          # Only the intent filter is built from this, and nothing here taps a
+          # sticker — any well-formed origin bundles identically.
+          NFC_TAGS_TAP_ORIGIN: http://ci.invalid:8787
+        run: pnpm --filter @nfc-tags/mobile bundle:check
+
+  apk:
+    if: github.event_name == 'workflow_dispatch' && inputs.apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - run: pnpm install --frozen-lockfile
+      - name: Prebuild
+        env:
+          NFC_TAGS_TAP_ORIGIN: http://ci.invalid:8787
+        run: pnpm --filter @nfc-tags/mobile prebuild
+      - name: Assemble release
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-release
+          path: apps/mobile/android/app/build/outputs/apk/release/*.apk

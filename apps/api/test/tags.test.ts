@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
 import type { TagListResponse, TagView } from '@nfc-tags/schemas';
+import { describe, expect, it } from 'vitest';
 import { events } from '../src/db/schema.js';
 import { at, createHarness, nextClientEventId } from './helpers.js';
 
@@ -132,9 +132,9 @@ describe('POST /v1/tags/:id/bind', () => {
   });
 
   it('refuses an id that could never be on a sticker', async () => {
-    expect((await harness().post('/v1/tags/NOT VALID!/bind', { habit_key: 'hydration' })).status).toBe(
-      400,
-    );
+    expect(
+      (await harness().post('/v1/tags/NOT VALID!/bind', { habit_key: 'hydration' })).status,
+    ).toBe(400);
   });
 
   it('refuses to bind to a habit that does not exist', async () => {

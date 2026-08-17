@@ -7,12 +7,12 @@
  * being awake at the moment it fires.
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { hydration, materialise, TZ_NO_DST, windDown } from './__fixtures__/habits.js';
 import { planReminders } from './schedule.js';
-import { generateWindows } from './windows/generate.js';
 import { toInstant } from './time.js';
-import { TZ_NO_DST, hydration, materialise, windDown } from './__fixtures__/habits.js';
 import type { Habit, HabitWindow } from './types.js';
+import { generateWindows } from './windows/generate.js';
 
 const DATE = '2026-07-28';
 const at = (time: string, date = DATE): number => toInstant(date, time, TZ_NO_DST);
@@ -78,7 +78,10 @@ describe('planning a day', () => {
   });
 
   it('says nothing for a paused habit', () => {
-    const habit = withReminders({ ...windDown, active: false }, { at: ['20:00'], offsets_minutes: [0] });
+    const habit = withReminders(
+      { ...windDown, active: false },
+      { at: ['20:00'], offsets_minutes: [0] },
+    );
     expect(plan(habit, at('08:00'))).toEqual([]);
   });
 });

@@ -46,12 +46,7 @@ export const DELIBERATE_SOURCES: readonly EventSource[] = ['manual', 'widget', '
  * Being on this list is not an upgrade to a correction. A stale tap stays a
  * stale tap: it keeps its own timestamp and is never marked as entered by hand.
  */
-export const SPOOLED_SOURCES: readonly EventSource[] = [
-  'nfc',
-  'widget',
-  'notification',
-  'manual',
-];
+export const SPOOLED_SOURCES: readonly EventSource[] = ['nfc', 'widget', 'notification', 'manual'];
 
 /**
  * How far back the ordinary logging path still accepts an entry, in hours.

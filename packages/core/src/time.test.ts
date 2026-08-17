@@ -1,16 +1,16 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { TZ_NO_DST, TZ_WITH_DST } from './__fixtures__/habits.js';
 import {
   addDays,
   daysBetween,
+  HOUR_MS,
   localDateAt,
   minutesOfDay,
   parseLocalTime,
   resolveLocalDate,
   toInstant,
   weekdayOf,
-  HOUR_MS,
 } from './time.js';
-import { TZ_NO_DST, TZ_WITH_DST } from './__fixtures__/habits.js';
 
 describe('toInstant', () => {
   it('resolves a wall clock in a fixed-offset zone', () => {

@@ -1,10 +1,10 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { materialise, TZ_NO_DST } from './__fixtures__/habits.js';
 import { computeQuotaPace } from './quota.js';
 import { evaluateReminders } from './reminders.js';
-import { generateWindows } from './windows/generate.js';
-import { toInstant, DAY_MS } from './time.js';
-import { TZ_NO_DST, materialise } from './__fixtures__/habits.js';
+import { DAY_MS, toInstant } from './time.js';
 import type { Habit, HabitWindow } from './types.js';
+import { generateWindows } from './windows/generate.js';
 
 // The week of 2026-07-27: Monday the 27th through Sunday the 2nd of August.
 const MONDAY = '2026-07-27';

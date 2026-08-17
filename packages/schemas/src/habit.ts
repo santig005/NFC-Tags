@@ -103,7 +103,10 @@ export const SCHEDULE_KIND_BY_HABIT_TYPE = {
   limit: 'limit',
   periodic: 'periodic',
   quota: 'quota',
-} as const satisfies Record<z.infer<typeof habitTypeSchema>, z.infer<typeof scheduleSchema>['kind']>;
+} as const satisfies Record<
+  z.infer<typeof habitTypeSchema>,
+  z.infer<typeof scheduleSchema>['kind']
+>;
 
 export const habitDefinitionSchema = z
   .object({

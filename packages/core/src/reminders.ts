@@ -14,14 +14,14 @@
  * became counterproductive; that is the failure mode being designed against.
  */
 
-import type { Habit, HabitWindow, Instant, LocalDate, LocalTime, ReminderConfig } from './types.js';
-import { DAY_MS, MINUTE_MS, isWithinLocalRange, minutesOfDay, toInstant } from './time.js';
 import {
   appliesOnDate,
   computeQuotaPace,
   isCurrentPeriod,
   quotaNudgeIntervalDays,
 } from './quota.js';
+import { DAY_MS, isWithinLocalRange, MINUTE_MS, minutesOfDay, toInstant } from './time.js';
+import type { Habit, HabitWindow, Instant, LocalDate, LocalTime, ReminderConfig } from './types.js';
 
 export type ReminderReason = 'due_soon' | 'overdue' | 'quota_pace';
 
@@ -159,10 +159,7 @@ function windowReminder(
   };
 }
 
-function quotaNudge(
-  options: EvaluateRemindersOptions,
-  config: ReminderConfig,
-): DueReminder | null {
+function quotaNudge(options: EvaluateRemindersOptions, config: ReminderConfig): DueReminder | null {
   const { habit, windows, now, timezone, today, lastNudgeAt } = options;
   if (habit.schedule.kind !== 'quota') return null;
 
@@ -182,8 +179,7 @@ function quotaNudge(
   // Anchored to a wall-clock time so the nudge lands when acting is realistic,
   // not at whatever minute the scheduler happens to tick. An explicit reminder
   // time wins — that is how "tell me at 05:30 so I can plan the day" is said.
-  const anchorTime =
-    config.at?.[0] ?? habit.schedule.preferred_time ?? '18:00';
+  const anchorTime = config.at?.[0] ?? habit.schedule.preferred_time ?? '18:00';
   const anchor = toInstant(today, anchorTime, timezone);
   if (now < anchor || now > anchor + MAX_LATENESS_MS) return null;
 

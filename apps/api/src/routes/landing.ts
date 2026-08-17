@@ -13,17 +13,17 @@
  * renders, and the page posts.
  */
 
-import { Hono } from 'hono';
-import { and, eq } from 'drizzle-orm';
 import { logEventRequestSchema } from '@nfc-tags/schemas';
+import { and, eq } from 'drizzle-orm';
+import { Hono } from 'hono';
 import { z } from 'zod';
-import type { Db } from '../db/client.js';
 import type { Clock } from '../clock.js';
+import type { Db } from '../db/client.js';
 import { tagBindings } from '../db/schema.js';
-import { issueSession, isSameOrigin, resolveSession, sessionMiddleware } from '../session.js';
-import type { SessionEnv } from '../session.js';
 import { renderLanding } from '../landing/page.js';
 import { logEvent } from '../services/logEvent.js';
+import type { SessionEnv } from '../session.js';
+import { isSameOrigin, issueSession, resolveSession, sessionMiddleware } from '../session.js';
 
 const logRequestSchema = z.object({
   client_event_id: z.string().min(8).max(128),

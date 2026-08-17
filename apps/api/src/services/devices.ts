@@ -11,11 +11,11 @@
  * updating one is the warm path that keeps its push token current.
  */
 
+import type { DeviceView } from '@nfc-tags/schemas';
 import { eq } from 'drizzle-orm';
-import { devices } from '../db/schema.js';
 import type { Db } from '../db/client.js';
 import type { DeviceRow, UserRow } from '../db/schema.js';
-import type { DeviceView } from '@nfc-tags/schemas';
+import { devices } from '../db/schema.js';
 import { hashToken, newDeviceToken, newId } from '../ids.js';
 
 export interface RegisterDeviceInput {
@@ -76,14 +76,16 @@ export function updateDevice(db: Db, device: DeviceRow, patch: UpdateDeviceInput
 }
 
 export function listDevices(db: Db, user: UserRow): DeviceRow[] {
-  return db
-    .select()
-    .from(devices)
-    .where(eq(devices.userId, user.id))
-    // `id` breaks the tie: two devices registered in the same millisecond are
-    // ordinary once a client registers one programmatically.
-    .orderBy(devices.createdAt, devices.id)
-    .all();
+  return (
+    db
+      .select()
+      .from(devices)
+      .where(eq(devices.userId, user.id))
+      // `id` breaks the tie: two devices registered in the same millisecond are
+      // ordinary once a client registers one programmatically.
+      .orderBy(devices.createdAt, devices.id)
+      .all()
+  );
 }
 
 /** Never echoes the push token — only whether one is there to push to. */

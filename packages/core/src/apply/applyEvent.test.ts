@@ -1,16 +1,16 @@
-import { describe, it, expect } from 'vitest';
-import { applyEvent } from './applyEvent.js';
-import { generateWindows } from '../windows/generate.js';
-import { toInstant, HOUR_MS } from '../time.js';
+import { describe, expect, it } from 'vitest';
 import {
-  TZ_NO_DST,
   caffeine,
   hydration,
   materialise,
   medication,
+  TZ_NO_DST,
   windDown,
 } from '../__fixtures__/habits.js';
+import { HOUR_MS, toInstant } from '../time.js';
 import type { EventInput, Habit, HabitWindow } from '../types.js';
+import { generateWindows } from '../windows/generate.js';
+import { applyEvent } from './applyEvent.js';
 
 const DATE = '2026-07-28';
 const at = (time: string): number => toInstant(DATE, time, TZ_NO_DST);

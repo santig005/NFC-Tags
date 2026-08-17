@@ -6,15 +6,14 @@
  * the API correct even if the scheduler is down.
  */
 
-import { and, desc, eq, lt } from 'drizzle-orm';
-import { generateWindows, windowDateFor } from '@nfc-tags/core';
 import type { LocalDate } from '@nfc-tags/core';
+import { generateWindows, windowDateFor } from '@nfc-tags/core';
+import { and, desc, eq, lt } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { windows } from '../db/schema.js';
 import type { HabitRow, UserRow, WindowRow } from '../db/schema.js';
-import { toCoreHabit } from '../domain/mappers.js';
-import { coreHabitOn } from './habitVersions.js';
+import { windows } from '../db/schema.js';
 import { newId } from '../ids.js';
+import { coreHabitOn } from './habitVersions.js';
 
 /**
  * Looks up the windows covering `localDate`. Day-scoped habits are filed under

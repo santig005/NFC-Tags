@@ -7,9 +7,9 @@
  * the wrong column.
  */
 
-import { describe, expect, it, beforeEach } from 'vitest';
-import Database from 'better-sqlite3';
 import type { QueuedEvent } from '@nfc-tags/client';
+import Database from 'better-sqlite3';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { migrate } from './migrations';
 import { SqliteQueueStorage } from './queueStorage';
 import type { SqlDatabase, SqlValue } from './sql';
@@ -217,7 +217,10 @@ describe('the correction envelope', () => {
   it('treats an unreadable envelope as absent rather than failing the drain', async () => {
     // One row this app cannot parse must not strand every tap behind it.
     await storage.append(tap({ client_event_id: 'corrupt' }));
-    await db.run('UPDATE queue SET correction = ? WHERE client_event_id = ?', ['{not json', 'corrupt']);
+    await db.run('UPDATE queue SET correction = ? WHERE client_event_id = ?', [
+      '{not json',
+      'corrupt',
+    ]);
 
     expect((await storage.find('corrupt'))?.correction).toBeUndefined();
   });

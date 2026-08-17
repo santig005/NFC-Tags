@@ -12,13 +12,21 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { database, syncNow } from './sync';
-import type { SyncOutcome } from './sync';
-import { readSettings, writeSettings } from './settings';
-import type { Settings } from './settings';
+import {
+  ActivityIndicator,
+  AppState,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { ensureBackgroundSync } from './background';
 import { ensureNotificationPermission } from './permissions';
+import type { Settings } from './settings';
+import { readSettings, writeSettings } from './settings';
+import type { SyncOutcome } from './sync';
+import { database, syncNow } from './sync';
 
 type Phase = 'loading' | 'setup' | 'ready';
 
@@ -236,8 +244,9 @@ function Outcome({ outcome }: { outcome: SyncOutcome }) {
 
       {outcome.stalled > 0 ? (
         <Text style={styles.warning}>
-          {outcome.stalled} {outcome.stalled === 1 ? 'entry the server has' : 'entries the server has'}{' '}
-          never heard. This phone stopped retrying them; the next sync tries again.
+          {outcome.stalled}{' '}
+          {outcome.stalled === 1 ? 'entry the server has' : 'entries the server has'} never heard.
+          This phone stopped retrying them; the next sync tries again.
         </Text>
       ) : null}
 

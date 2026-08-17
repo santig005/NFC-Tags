@@ -8,8 +8,8 @@
  * dates, and what a draft has to look like before it can be saved.
  */
 
-import { habitDefinitionSchema } from '@nfc-tags/schemas';
 import type { HabitDefinition, HabitPlan } from '@nfc-tags/schemas';
+import { habitDefinitionSchema } from '@nfc-tags/schemas';
 
 export type HabitType = HabitDefinition['type'];
 
@@ -46,17 +46,59 @@ export interface FieldSet {
 export function fieldsFor(type: HabitType): FieldSet {
   switch (type) {
     case 'count':
-      return { unit: true, target: true, step: true, hours: true, daysOfWeek: true, interval: false };
+      return {
+        unit: true,
+        target: true,
+        step: true,
+        hours: true,
+        daysOfWeek: true,
+        interval: false,
+      };
     case 'limit':
-      return { unit: true, target: true, step: true, hours: true, daysOfWeek: true, interval: false };
+      return {
+        unit: true,
+        target: true,
+        step: true,
+        hours: true,
+        daysOfWeek: true,
+        interval: false,
+      };
     case 'deadline':
-      return { unit: false, target: false, step: false, hours: true, daysOfWeek: true, interval: false };
+      return {
+        unit: false,
+        target: false,
+        step: false,
+        hours: true,
+        daysOfWeek: true,
+        interval: false,
+      };
     case 'fixed_times':
-      return { unit: true, target: false, step: true, hours: false, daysOfWeek: true, interval: false };
+      return {
+        unit: true,
+        target: false,
+        step: true,
+        hours: false,
+        daysOfWeek: true,
+        interval: false,
+      };
     case 'periodic':
-      return { unit: true, target: false, step: true, hours: false, daysOfWeek: false, interval: true };
+      return {
+        unit: true,
+        target: false,
+        step: true,
+        hours: false,
+        daysOfWeek: false,
+        interval: true,
+      };
     case 'quota':
-      return { unit: true, target: false, step: true, hours: false, daysOfWeek: true, interval: true };
+      return {
+        unit: true,
+        target: false,
+        step: true,
+        hours: false,
+        daysOfWeek: true,
+        interval: true,
+      };
   }
 }
 
@@ -235,9 +277,14 @@ export function toDraft(definition: HabitDefinition): HabitDraft {
     type: definition.type,
     unit: definition.unit ?? '',
     // A ceiling reads back out of the schedule, since that is where it lives.
-    targetValue: text(definition.target_value ?? (definition.schedule as Record<string, unknown>)['max_value']),
+    targetValue: text(
+      definition.target_value ?? (definition.schedule as Record<string, unknown>)['max_value'],
+    ),
     stepValue: text(definition.step_value),
-    opensAt: text(schedule['start'] ?? schedule['opens_at'] ?? schedule['from'] ?? schedule['preferred_time']) || '08:00',
+    opensAt:
+      text(
+        schedule['start'] ?? schedule['opens_at'] ?? schedule['from'] ?? schedule['preferred_time'],
+      ) || '08:00',
     dueAt: text(schedule['end'] ?? schedule['due_at']) || '20:00',
     times: Array.isArray(schedule['times']) ? (schedule['times'] as string[]).join(', ') : '',
     everyDays: text(schedule['every_days']),

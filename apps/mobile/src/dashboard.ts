@@ -9,16 +9,16 @@
 
 import { resolveLocalDate, toInstant } from '@nfc-tags/core';
 import type { EventEntry, HabitDefinition, TagView, TodayResponse } from '@nfc-tags/schemas';
-import { readCache, writeCache } from './cache';
 import type { Cached } from './cache';
-import { readSettings } from './settings';
-import type { Settings } from './settings';
-import { buildApi, buildQueue, database, replanReminders } from './sync';
-import { computeDay, computeHistory, computeToday, listEntries } from './engine';
-import type { DayRollup } from './engine';
+import { readCache, writeCache } from './cache';
 import type { BackfillPolicy } from './day';
+import type { DayRollup } from './engine';
+import { computeDay, computeHistory, computeToday, listEntries } from './engine';
 import { rangeFor } from './month';
-import { traced } from './trace';
+import { SqliteQueueStorage } from './queueStorage';
+import type { Settings } from './settings';
+import { readSettings } from './settings';
+import type { StoredHabit } from './snapshot';
 import {
   occurredAtOf,
   readHabits,
@@ -28,10 +28,10 @@ import {
   voidLocalEvent,
   writeLocalHabit,
 } from './snapshot';
-import type { StoredHabit } from './snapshot';
-import { versionOn } from './versions';
-import { SqliteQueueStorage } from './queueStorage';
 import type { SqlDatabase } from './sql';
+import { buildApi, buildQueue, database, replanReminders } from './sync';
+import { traced } from './trace';
+import { versionOn } from './versions';
 
 const TODAY_KEY = 'today';
 const TAGS_KEY = 'tags';
@@ -309,8 +309,7 @@ export async function undoEntry(clientEventId: string): Promise<LogOutcome> {
   return { synced: false };
 }
 
-const NOT_SYNCED =
-  'Nothing to show yet — this phone has not taken a copy from the server.';
+const NOT_SYNCED = 'Nothing to show yet — this phone has not taken a copy from the server.';
 
 const NOT_SET_UP = 'Not set up yet — add the server address and a device token in Settings.';
 
@@ -512,8 +511,7 @@ export async function loadMonth(month: string): Promise<Fetched<MonthView>> {
 
     // A month entirely ahead of today has nothing to roll up, and asking for it
     // would run the range backwards.
-    const days =
-      range.from > range.to ? [] : await computeHistory(db, range.from, range.to, now);
+    const days = range.from > range.to ? [] : await computeHistory(db, range.from, range.to, now);
 
     return {
       value: {

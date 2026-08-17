@@ -15,12 +15,12 @@
  * ignore it.
  */
 
-import { and, eq, gte } from 'drizzle-orm';
-import { addDays, previousWindowDate, weekdayOf, windowDateFor } from '@nfc-tags/core';
 import type { Habit, LocalDate } from '@nfc-tags/core';
+import { addDays, previousWindowDate, weekdayOf, windowDateFor } from '@nfc-tags/core';
+import { and, eq, gte } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { windows } from '../db/schema.js';
 import type { HabitRow } from '../db/schema.js';
+import { windows } from '../db/schema.js';
 import { coreHabitFrom, planAt, versionsOf } from './habitVersions.js';
 
 const LOOKBACK_DAYS = 400;

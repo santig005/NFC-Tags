@@ -12,9 +12,9 @@
 
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { runEngineSpike } from './engineOnDevice';
-import type { Check } from './engineOnDevice';
 import { colour, space, tabular } from '../theme';
+import type { Check } from './engineOnDevice';
+import { runEngineSpike } from './engineOnDevice';
 
 export function EngineSpikePanel() {
   const [report, setReport] = useState(() => runEngineSpike());

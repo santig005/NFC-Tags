@@ -1,11 +1,11 @@
-import { describe, it, expect } from 'vitest';
-import { computeProgress } from './progress.js';
-import { buildProgressMessage, formatQuantity } from './message.js';
+import { describe, expect, it } from 'vitest';
+import { caffeine, hydration, materialise, TZ_NO_DST } from './__fixtures__/habits.js';
 import { applyEvent } from './apply/applyEvent.js';
-import { generateWindows } from './windows/generate.js';
+import { buildProgressMessage, formatQuantity } from './message.js';
+import { computeProgress } from './progress.js';
 import { toInstant } from './time.js';
-import { TZ_NO_DST, caffeine, hydration, materialise } from './__fixtures__/habits.js';
 import type { HabitWindow } from './types.js';
+import { generateWindows } from './windows/generate.js';
 
 const DATE = '2026-07-28';
 const at = (time: string): number => toInstant(DATE, time, TZ_NO_DST);
@@ -19,7 +19,11 @@ const freshWindows = (): HabitWindow[] =>
 
 describe('computeProgress', () => {
   it('reports nothing done at the start of the day', () => {
-    const progress = computeProgress({ habit: hydration, windows: freshWindows(), now: at('07:30') });
+    const progress = computeProgress({
+      habit: hydration,
+      windows: freshWindows(),
+      now: at('07:30'),
+    });
 
     expect(progress).toMatchObject({
       done: 0,
@@ -35,7 +39,11 @@ describe('computeProgress', () => {
 
   it('counts expired unsatisfied windows as behind', () => {
     // 12:30: windows 0 and 1 are both past due and untouched.
-    const progress = computeProgress({ habit: hydration, windows: freshWindows(), now: at('12:30') });
+    const progress = computeProgress({
+      habit: hydration,
+      windows: freshWindows(),
+      now: at('12:30'),
+    });
 
     expect(progress.behind_by).toBe(1000);
     expect(progress.next_due_at).toBe(at('14:48'));
@@ -82,7 +90,11 @@ describe('computeProgress', () => {
   });
 
   it('returns no next deadline once the day is over', () => {
-    const progress = computeProgress({ habit: hydration, windows: freshWindows(), now: at('21:00') });
+    const progress = computeProgress({
+      habit: hydration,
+      windows: freshWindows(),
+      now: at('21:00'),
+    });
     expect(progress.next_due_at).toBeNull();
     expect(progress.behind_by).toBe(2500);
   });
@@ -131,7 +143,11 @@ describe('going past the goal', () => {
   });
 
   it('falls back to the windows when no total is supplied', () => {
-    const progress = computeProgress({ habit: hydration, windows: sixServings(), now: at('20:30') });
+    const progress = computeProgress({
+      habit: hydration,
+      windows: sixServings(),
+      now: at('20:30'),
+    });
     expect(progress.done).toBe(2500);
   });
 
@@ -189,7 +205,11 @@ describe('messages', () => {
   });
 
   it('says how far behind the user is', () => {
-    const progress = computeProgress({ habit: hydration, windows: freshWindows(), now: at('12:30') });
+    const progress = computeProgress({
+      habit: hydration,
+      windows: freshWindows(),
+      now: at('12:30'),
+    });
     expect(buildProgressMessage({ progress })).toBe('0 ml of 2.5 L · 1 L behind');
   });
 
@@ -214,7 +234,11 @@ describe('messages', () => {
   });
 
   it('warns when a limit has been exceeded', () => {
-    const progress = computeProgress({ habit: hydration, windows: freshWindows(), now: at('08:00') });
+    const progress = computeProgress({
+      habit: hydration,
+      windows: freshWindows(),
+      now: at('08:00'),
+    });
     expect(buildProgressMessage({ progress, overLimit: true })).toContain('over your limit');
   });
 });

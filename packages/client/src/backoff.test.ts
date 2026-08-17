@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { backoffDelay } from './backoff.js';
-import { TransportError, dispositionOfStatus } from './outcome.js';
+import { dispositionOfStatus, TransportError } from './outcome.js';
 
 describe('backoff', () => {
   it('doubles each time', () => {

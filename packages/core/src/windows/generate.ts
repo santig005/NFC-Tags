@@ -9,18 +9,18 @@
  * when a goal changes later.
  */
 
-import type { Habit, LocalDate, LocalTime, Schedule, WindowPlan } from '../types.js';
 import {
-  MINUTE_MS,
-  toInstant,
-  minutesOfDay,
   addDays,
   daysBetween,
-  weekdayOf,
-  startOfWeek,
+  MINUTE_MS,
+  minutesOfDay,
   startOfMonth,
   startOfNextMonth,
+  startOfWeek,
+  toInstant,
+  weekdayOf,
 } from '../time.js';
+import type { Habit, LocalDate, LocalTime, Schedule, WindowPlan } from '../types.js';
 
 /**
  * The logical date a habit's windows are filed under.
@@ -53,9 +53,7 @@ export function periodEndDate(habit: Habit, localDate: LocalDate): LocalDate {
 export function previousWindowDate(habit: Habit, localDate: LocalDate): LocalDate {
   const start = windowDateFor(habit, localDate);
   if (habit.schedule.kind !== 'quota') return addDays(start, -1);
-  return habit.schedule.period === 'week'
-    ? addDays(start, -7)
-    : startOfMonth(addDays(start, -1));
+  return habit.schedule.period === 'week' ? addDays(start, -7) : startOfMonth(addDays(start, -1));
 }
 
 /** Upper bound on windows per habit per day — a guard against absurd configs. */

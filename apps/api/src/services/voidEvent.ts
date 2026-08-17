@@ -22,19 +22,19 @@
  * never happened.
  */
 
-import { and, eq } from 'drizzle-orm';
-import { applyEvent, resolveLocalDate } from '@nfc-tags/core';
 import type { LocalDate } from '@nfc-tags/core';
+import { applyEvent, resolveLocalDate } from '@nfc-tags/core';
 import type { VoidEventResponse } from '@nfc-tags/schemas';
+import { and, eq } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { events, habits, windows } from '../db/schema.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
-import { toCoreHabit, toCoreWindow, toProgressPayload } from '../domain/mappers.js';
+import { events, habits, windows } from '../db/schema.js';
+import { toCoreWindow, toProgressPayload } from '../domain/mappers.js';
 import { describeHabit } from '../domain/state.js';
 import { newId } from '../ids.js';
 import { coreHabitOn } from './habitVersions.js';
-import { closeExpiredWindows } from './scheduler.js';
 import { localDayRange, loggedTotal, rangeOf } from './logged.js';
+import { closeExpiredWindows } from './scheduler.js';
 import { findWindows } from './windows.js';
 
 export interface VoidEventContext {
@@ -76,7 +76,10 @@ export function voidEvent(ctx: VoidEventContext, clientEventId: string): VoidEve
   // Already undone: report the current state rather than an error. A retried
   // request or a double-pressed button wants the same answer twice.
   if (event.voidedAt !== null) {
-    return { status: 'already_voided', response: describe(ctx, habit, localDate, 'already_voided') };
+    return {
+      status: 'already_voided',
+      response: describe(ctx, habit, localDate, 'already_voided'),
+    };
   }
 
   db.transaction((tx) => {

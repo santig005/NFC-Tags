@@ -13,12 +13,20 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { byMostRecent, medianOf, summarise } from '../marks';
-import type { MetricRecord, Summary } from '../marks';
-import { clearSamples, pendingSpoolCount, readSamples } from '../spool';
-import { EngineSpikePanel } from '../spikes/EngineSpikePanel';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { TracePanel } from '../components/TracePanel';
+import type { MetricRecord, Summary } from '../marks';
+import { byMostRecent, medianOf, summarise } from '../marks';
+import { EngineSpikePanel } from '../spikes/EngineSpikePanel';
+import { clearSamples, pendingSpoolCount, readSamples } from '../spool';
 import { colour, space, tabular } from '../theme';
 
 /** Agreed before measuring, so the number arrives as a verdict and not a debate. */
@@ -114,7 +122,15 @@ export function DiagnosticsScreen({ onBack }: { onBack: () => void }) {
   );
 }
 
-function Medians({ label, records, hint }: { label: string; records: MetricRecord[]; hint: string }) {
+function Medians({
+  label,
+  records,
+  hint,
+}: {
+  label: string;
+  records: MetricRecord[];
+  hint: string;
+}) {
   if (records.length === 0) return null;
 
   const summaries = records.map(summarise);

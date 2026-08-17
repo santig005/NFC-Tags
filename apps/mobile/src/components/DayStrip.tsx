@@ -12,8 +12,8 @@
  * end of its day, a weekly quota is a week with sessions where they happened.
  */
 
-import { StyleSheet, Text, View } from 'react-native';
 import type { TodayWindow } from '@nfc-tags/schemas';
+import { StyleSheet, Text, View } from 'react-native';
 import type { Axis } from '../day';
 import { colour, tabular } from '../theme';
 

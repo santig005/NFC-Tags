@@ -7,16 +7,10 @@
  * it can be saved.
  */
 
-import { describe, expect, it } from 'vitest';
-import {
-  fieldsFor,
-  keyFrom,
-  toDefinition,
-  toDraft,
-  touchesPlan,
-} from './habitForm';
-import type { HabitDraft } from './habitForm';
 import type { HabitDefinition } from '@nfc-tags/schemas';
+import { describe, expect, it } from 'vitest';
+import type { HabitDraft } from './habitForm';
+import { fieldsFor, keyFrom, toDefinition, toDraft, touchesPlan } from './habitForm';
 
 const draft = (over: Partial<HabitDraft> = {}): HabitDraft => ({
   key: 'water',

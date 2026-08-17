@@ -7,17 +7,16 @@
  * again on the eighth tap of the seventh day.
  */
 
-import { and, count, desc, eq, lt } from 'drizzle-orm';
-import { evaluateAchievements, resolveLocalDate } from '@nfc-tags/core';
 import type { LocalDate, Progress, QuotaPace } from '@nfc-tags/core';
+import { daysBetween, evaluateAchievements, resolveLocalDate } from '@nfc-tags/core';
 import type { AchievementPayload } from '@nfc-tags/schemas';
+import { and, count, desc, eq, lt } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { achievements, events } from '../db/schema.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
+import { achievements, events } from '../db/schema.js';
+import { newId } from '../ids.js';
 import { coreHabitOn } from './habitVersions.js';
 import { summariseStreaks } from './streak.js';
-import { newId } from '../ids.js';
-import { daysBetween } from '@nfc-tags/core';
 
 export interface UnlockOptions {
   user: UserRow;

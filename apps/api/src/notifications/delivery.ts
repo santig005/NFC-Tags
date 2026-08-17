@@ -6,8 +6,8 @@
  * transport for Expo Push (which wraps FCM and APNs) touches only this file.
  */
 
-import type { ReminderPayload } from './payload.js';
 import type { DeviceRow } from '../db/schema.js';
+import type { ReminderPayload } from './payload.js';
 
 export interface DeliveryResult {
   delivered: boolean;
@@ -25,7 +25,10 @@ export const consoleTransport: ReminderTransport = {
     console.log(
       `[reminder] ${payload.title} — ${payload.body} (${targets} device${targets === 1 ? '' : 's'})`,
     );
-    return { delivered: targets > 0, detail: targets === 0 ? 'no push tokens registered' : undefined };
+    return {
+      delivered: targets > 0,
+      detail: targets === 0 ? 'no push tokens registered' : undefined,
+    };
   },
 };
 

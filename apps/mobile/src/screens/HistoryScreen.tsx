@@ -17,16 +17,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { loadMonth } from '../dashboard';
 import type { Fetched, MonthView } from '../dashboard';
-import {
-  addMonths,
-  boundsFor,
-  canGoBack,
-  canGoForward,
-  monthCells,
-  monthOf,
-} from '../month';
+import { loadMonth } from '../dashboard';
+import { addMonths, boundsFor, canGoBack, canGoForward, monthCells, monthOf } from '../month';
 import { colour, space, tabular } from '../theme';
 
 const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -74,7 +67,9 @@ export function HistoryScreen({ onOpenDay }: { onOpenDay: (localDate: string) =>
           disabled={!canGoBack(shown, bounds)}
           onPress={() => setMonth(addMonths(shown, -1))}
         >
-          <Text style={[styles.arrowText, canGoBack(shown, bounds) ? null : styles.arrowOff]}>‹</Text>
+          <Text style={[styles.arrowText, canGoBack(shown, bounds) ? null : styles.arrowOff]}>
+            ‹
+          </Text>
         </Pressable>
 
         <Text style={styles.title}>{monthName(shown)}</Text>
@@ -146,7 +141,9 @@ export function HistoryScreen({ onOpenDay }: { onOpenDay: (localDate: string) =>
  * blank, which is the point: this grid says what happened, and "no record" is
  * not a verdict.
  */
-function pipColour(day: { applicable: number; done: number; anyLogged: boolean } | undefined): string {
+function pipColour(
+  day: { applicable: number; done: number; anyLogged: boolean } | undefined,
+): string {
   if (!day || day.applicable === 0) return 'transparent';
   if (day.done === day.applicable) return colour.done;
   if (day.done > 0 || day.anyLogged) return colour.behind;

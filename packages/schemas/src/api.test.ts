@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import type { LogEventRequestInput } from './api.js';
 import {
   eventEntrySchema,
   exportedEventSchema,
@@ -6,7 +7,6 @@ import {
   logEventRequestSchema,
   logEventResponseSchema,
 } from './api.js';
-import type { LogEventRequestInput } from './api.js';
 
 function request(overrides: Partial<LogEventRequestInput> = {}): LogEventRequestInput {
   return { client_event_id: '01J8XABCDEF0', tag_id: 'k3n9fj2mq7x1', ...overrides };
@@ -30,14 +30,18 @@ describe('log event request', () => {
   });
 
   it('requires exactly one of tag_id or habit_key', () => {
-    expect(logEventRequestSchema.safeParse(request({ habit_key: 'hydration' })).success).toBe(false);
+    expect(logEventRequestSchema.safeParse(request({ habit_key: 'hydration' })).success).toBe(
+      false,
+    );
     expect(
       logEventRequestSchema.safeParse(request({ tag_id: undefined, habit_key: undefined })).success,
     ).toBe(false);
   });
 
   it('requires an idempotency key long enough to be unique', () => {
-    expect(logEventRequestSchema.safeParse(request({ client_event_id: 'abc' })).success).toBe(false);
+    expect(logEventRequestSchema.safeParse(request({ client_event_id: 'abc' })).success).toBe(
+      false,
+    );
   });
 
   it('rejects a non-positive value', () => {
@@ -48,7 +52,8 @@ describe('log event request', () => {
   it('requires an explicit offset on timestamps', () => {
     // A bare local timestamp cannot be placed on a timeline.
     expect(
-      logEventRequestSchema.safeParse(request({ occurred_at: '2026-07-28T14:03:11-05:00' })).success,
+      logEventRequestSchema.safeParse(request({ occurred_at: '2026-07-28T14:03:11-05:00' }))
+        .success,
     ).toBe(true);
     expect(
       logEventRequestSchema.safeParse(request({ occurred_at: '2026-07-28T14:03:11' })).success,
@@ -169,7 +174,10 @@ describe('the marks a correction leaves', () => {
 describe('batch ingest', () => {
   it('accepts an offline queue drain', () => {
     const parsed = logEventBatchRequestSchema.parse({
-      events: [request({ client_event_id: '01J8XAAAAAA0' }), request({ client_event_id: '01J8XBBBBBB0' })],
+      events: [
+        request({ client_event_id: '01J8XAAAAAA0' }),
+        request({ client_event_id: '01J8XBBBBBB0' }),
+      ],
     });
     expect(parsed.events).toHaveLength(2);
   });

@@ -1,6 +1,6 @@
-import { profileSchema } from '@nfc-tags/schemas';
-import type { ProfileInput } from '@nfc-tags/schemas';
 import { toInstant } from '@nfc-tags/core';
+import type { ProfileInput } from '@nfc-tags/schemas';
+import { profileSchema } from '@nfc-tags/schemas';
 import { createApp } from '../src/app.js';
 import { fixedClock } from '../src/clock.js';
 import { createDb, runMigrations } from '../src/db/client.js';

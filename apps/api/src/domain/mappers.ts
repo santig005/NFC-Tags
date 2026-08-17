@@ -95,7 +95,8 @@ export function toProgressPayload(progress: Progress): ProgressPayload {
     unit: progress.unit,
     behind_by: progress.behind_by,
     remaining: progress.remaining,
-    next_due_at: progress.next_due_at === null ? null : new Date(progress.next_due_at).toISOString(),
+    next_due_at:
+      progress.next_due_at === null ? null : new Date(progress.next_due_at).toISOString(),
     windows_satisfied: progress.windows_satisfied,
     windows_total: progress.windows_total,
   };

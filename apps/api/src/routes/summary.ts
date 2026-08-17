@@ -1,8 +1,8 @@
-import { Hono } from 'hono';
 import { summaryQuerySchema } from '@nfc-tags/schemas';
-import type { Db } from '../db/client.js';
+import { Hono } from 'hono';
 import type { AuthEnv } from '../auth.js';
 import type { Clock } from '../clock.js';
+import type { Db } from '../db/client.js';
 import { getWeeklySummary } from '../services/summary.js';
 
 export function summaryRoute(db: Db, clock: Clock) {

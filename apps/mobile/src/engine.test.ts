@@ -14,15 +14,15 @@
  * about what the server would have said.
  */
 
-import { describe, expect, it, beforeEach } from 'vitest';
-import Database from 'better-sqlite3';
-import { migrate } from './migrations';
-import { computeDay, computeHistory, computeToday, schedulableWindows } from './engine';
-import { importSnapshot } from './snapshot';
-import { BACKFILL_EFFECTIVE_FROM, upsertVersion } from './versions';
-import { NOW, SERVER_TODAY, SNAPSHOT } from './__fixtures__/serverDay';
-import type { SqlDatabase, SqlValue } from './sql';
 import type { TodayHabit, TodayResponse } from '@nfc-tags/schemas';
+import Database from 'better-sqlite3';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { NOW, SERVER_TODAY, SNAPSHOT } from './__fixtures__/serverDay';
+import { computeDay, computeHistory, computeToday, schedulableWindows } from './engine';
+import { migrate } from './migrations';
+import { importSnapshot } from './snapshot';
+import type { SqlDatabase, SqlValue } from './sql';
+import { BACKFILL_EFFECTIVE_FROM, upsertVersion } from './versions';
 
 function inMemory(): SqlDatabase {
   const db = new Database(':memory:');
@@ -226,11 +226,7 @@ describe('history', () => {
   it('rolls a range up into one row per day', async () => {
     const history = await computeHistory(db, '2026-07-26', '2026-07-28', NOW);
 
-    expect(history.map((row) => row.localDate)).toEqual([
-      '2026-07-26',
-      '2026-07-27',
-      '2026-07-28',
-    ]);
+    expect(history.map((row) => row.localDate)).toEqual(['2026-07-26', '2026-07-27', '2026-07-28']);
     // Nothing applied before the habits existed, which is different from
     // everything having been missed.
     expect(history[0]?.applicable).toBe(0);

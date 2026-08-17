@@ -1,12 +1,12 @@
 import { Hono } from 'hono';
-import type { Db } from './db/client.js';
 import { authMiddleware } from './auth.js';
-import { systemClock } from './clock.js';
 import type { Clock } from './clock.js';
+import { systemClock } from './clock.js';
+import type { Db } from './db/client.js';
 import { calendarRoute } from './routes/calendar.js';
-import { exportRoute } from './routes/export.js';
 import { devicesRoute } from './routes/devices.js';
 import { eventsRoute } from './routes/events.js';
+import { exportRoute } from './routes/export.js';
 import { habitsRoute } from './routes/habits.js';
 import { landingRoute } from './routes/landing.js';
 import { summaryRoute } from './routes/summary.js';

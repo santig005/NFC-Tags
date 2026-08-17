@@ -7,7 +7,13 @@
  */
 
 import { z } from 'zod';
-import { localTimeSchema, quietHoursSchema, slugSchema, tagIdSchema, timeZoneSchema } from './common.js';
+import {
+  localTimeSchema,
+  quietHoursSchema,
+  slugSchema,
+  tagIdSchema,
+  timeZoneSchema,
+} from './common.js';
 import { habitDefinitionSchema } from './habit.js';
 
 export const tagBindingSeedSchema = z.object({

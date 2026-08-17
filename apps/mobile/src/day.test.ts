@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
 import type { TodayHabit, TodayWindow } from '@nfc-tags/schemas';
+import { describe, expect, it } from 'vitest';
 import {
   dayAxis,
   editabilityOf,
@@ -183,7 +183,10 @@ describe('dayAxis', () => {
   it('stretches to keep now on the ruler', () => {
     // 23:00 with everything closed at 20:00. A marker at the right edge says
     // the day is behind you; no marker looks like a rendering fault.
-    const axis = dayAxis(today([habit({ key: 'water', windows: [window(0, at(7), at(20))] })]), at(23));
+    const axis = dayAxis(
+      today([habit({ key: 'water', windows: [window(0, at(7), at(20))] })]),
+      at(23),
+    );
     expect(axis).toEqual({ from: at(7), to: at(23) });
   });
 

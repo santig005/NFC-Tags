@@ -12,8 +12,8 @@
 
 import { Directory, File, Paths } from 'expo-file-system';
 import type { SpoolSource } from './ingest';
-import { LABELS_FILE } from './labels';
 import type { LabelSink } from './labels';
+import { LABELS_FILE } from './labels';
 import type { MetricRecord } from './marks';
 
 /** Must match `TapSpool.DIRECTORY` and `TapMetrics.DIRECTORY`. */

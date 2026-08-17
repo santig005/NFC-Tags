@@ -1,0 +1,61 @@
+# The gates this repository already had, with something that runs them.
+#
+# docs/status.md §5 lists conventions that must hold before a commit, and until
+# now every one of them was run by a person remembering to. The cheap ones are
+# here in full; the two expensive ones are in native.yml, deliberately kept off
+# the path you wait on.
+#
+# No secrets, and none needed: apps/api/src/env.ts defaults every variable it
+# reads, and the suite drives an in-memory database through createHarness.
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # better-sqlite3 is a native addon, allow-listed to run its install script
+      # in pnpm-workspace.yaml; on ubuntu it fetches a prebuild.
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # Build before typecheck, and that order is the point. Development resolves
+      # workspace packages straight to their sources through `paths`; the build
+      # empties those and resolves through node_modules instead, so a package
+      # importing something it never declared passes typecheck and fails here.
+      - name: Build
+        run: pnpm build
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Lint and format
+        run: pnpm exec biome ci .
+
+      # docs/retiring-the-server.md §1. A ratchet, not a threshold: the count of
+      # server files importing the domain engine may fall and may never rise.
+      - name: Boundaries
+        run: pnpm boundaries

@@ -7,7 +7,7 @@
  * at all on the other days.
  */
 
-import { StyleSheet, ScrollView, Text, View, Pressable } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SyncPanel } from '../SyncPanel';
 import { colour, space } from '../theme';
 

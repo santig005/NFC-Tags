@@ -6,14 +6,14 @@
  * be wrong hours later with nothing running to notice.
  */
 
-import { describe, expect, it, beforeEach } from 'vitest';
-import Database from 'better-sqlite3';
-import { migrate } from './migrations';
-import { importSnapshot } from './snapshot';
-import { couldChangeToday, planToday, reconcile } from './reminders';
-import type { ReminderEntry, ReminderPlan, ReminderScheduler } from './reminders';
-import { NOW, SNAPSHOT } from './__fixtures__/serverDay';
 import type { ExportResponse } from '@nfc-tags/schemas';
+import Database from 'better-sqlite3';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { NOW, SNAPSHOT } from './__fixtures__/serverDay';
+import { migrate } from './migrations';
+import type { ReminderEntry, ReminderPlan, ReminderScheduler } from './reminders';
+import { couldChangeToday, planToday, reconcile } from './reminders';
+import { importSnapshot } from './snapshot';
 import type { SqlDatabase, SqlValue } from './sql';
 
 function inMemory(): SqlDatabase {

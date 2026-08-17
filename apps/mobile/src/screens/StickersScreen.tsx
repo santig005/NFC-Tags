@@ -15,15 +15,15 @@
  * verification.
  */
 
+import type { TagView, TodayResponse } from '@nfc-tags/schemas';
+import * as Clipboard from 'expo-clipboard';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
-import type { TagView, TodayResponse } from '@nfc-tags/schemas';
+import { TagOriginField } from '../components/TagOriginField';
 import { loadTags, loadToday } from '../dashboard';
 import { readTagOrigin, writeTagOrigin } from '../settings';
 import { database } from '../sync';
 import { colour, space, tabular } from '../theme';
-import { TagOriginField } from '../components/TagOriginField';
 
 export function StickersScreen() {
   const [tags, setTags] = useState<TagView[]>([]);

@@ -36,7 +36,9 @@
  * functions. Nothing measurable.
  */
 
+import type { Habit, HabitWindow, LocalDate, WindowPlan } from '@nfc-tags/core';
 import {
+  addDays,
   appliesOnDate,
   applyEvent,
   buildProgressMessage,
@@ -48,18 +50,21 @@ import {
   previousWindowDate,
   resolveLocalDate,
   toInstant,
-  addDays,
   windowDateFor,
 } from '@nfc-tags/core';
-import type { Habit, HabitWindow, LocalDate, WindowPlan } from '@nfc-tags/core';
-import type { EventEntry, TodayHabit, TodayResponse, TodayWindow } from '@nfc-tags/schemas';
-import type { HabitPlan } from '@nfc-tags/schemas';
+import type {
+  EventEntry,
+  HabitPlan,
+  TodayHabit,
+  TodayResponse,
+  TodayWindow,
+} from '@nfc-tags/schemas';
 import { WINDOWS_TABLE } from './migrations';
-import { readEvents, readHabits, readProfile } from './snapshot';
 import type { Profile, StoredHabit } from './snapshot';
-import { planAt, readVersions } from './versions';
-import type { StoredVersion } from './versions';
+import { readEvents, readHabits, readProfile } from './snapshot';
 import type { SqlDatabase } from './sql';
+import type { StoredVersion } from './versions';
+import { planAt, readVersions } from './versions';
 
 /**
  * How long a window stays open past its deadline before it counts as missed.
@@ -181,7 +186,8 @@ async function describeHabit(
       unit: progress.unit,
       behind_by: progress.behind_by,
       remaining: progress.remaining,
-      next_due_at: progress.next_due_at === null ? null : new Date(progress.next_due_at).toISOString(),
+      next_due_at:
+        progress.next_due_at === null ? null : new Date(progress.next_due_at).toISOString(),
       windows_satisfied: progress.windows_satisfied,
       windows_total: progress.windows_total,
     },
@@ -396,7 +402,12 @@ export async function rebuildDay(
     // Only what belongs to this window set. The query is deliberately generous
     // — an instant's local date depends on a timezone and a day boundary, which
     // SQL cannot express — so the exact match is made here.
-    if (windowDateFor(habit, resolveLocalDate(event.occurredAt, profile.timezone, profile.dayStart)) !== windowDate) {
+    if (
+      windowDateFor(
+        habit,
+        resolveLocalDate(event.occurredAt, profile.timezone, profile.dayStart),
+      ) !== windowDate
+    ) {
       continue;
     }
 
@@ -515,8 +526,7 @@ async function computeStreak(
   if (todayHabit === null) return 0;
 
   const todayWindow = windowDateFor(todayHabit, today);
-  let running =
-    applies(todayHabit, todayWindow) && complete.get(todayWindow) === true ? 1 : 0;
+  let running = applies(todayHabit, todayWindow) && complete.get(todayWindow) === true ? 1 : 0;
   let cursor = previousWindowDate(todayHabit, today);
 
   // A unit the habit does not run on is neither a success nor a break, so it is

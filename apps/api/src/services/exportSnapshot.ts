@@ -16,11 +16,11 @@
  * avoid. A client materialises its own.
  */
 
+import type { ExportedEvent, ExportedHabit, ExportResponse } from '@nfc-tags/schemas';
 import { and, asc, eq } from 'drizzle-orm';
-import type { ExportResponse, ExportedEvent, ExportedHabit } from '@nfc-tags/schemas';
 import type { Db } from '../db/client.js';
-import { events, habits } from '../db/schema.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
+import { events, habits } from '../db/schema.js';
 import { toDefinition } from '../domain/mappers.js';
 import { versionsOf } from './habitVersions.js';
 
@@ -61,19 +61,21 @@ export function exportSnapshot(db: Db, user: UserRow, now: number): ExportRespon
     // Archived habits are included. Their history exists, and a client that
     // dropped them would hold events it could not attribute to anything.
     habits: habitRows.map((row) => toExportedHabit(db, row)),
-    events: eventRows.map(({ event, habitKey }): ExportedEvent => ({
-      client_event_id: event.clientEventId,
-      habit_key: habitKey,
-      source: event.source,
-      occurred_at: new Date(event.occurredAt).toISOString(),
-      value: event.value,
-      voided_at: event.voidedAt === null ? null : new Date(event.voidedAt).toISOString(),
-      // A restore has to arrive knowing which days were reconstructed. Dropping
-      // these would launder a hand-made entry into an observed one, and the
-      // export is exactly where that would go unnoticed.
-      corrected_for: event.correctedFor,
-      entered_at: event.enteredAt === null ? null : new Date(event.enteredAt).toISOString(),
-    })),
+    events: eventRows.map(
+      ({ event, habitKey }): ExportedEvent => ({
+        client_event_id: event.clientEventId,
+        habit_key: habitKey,
+        source: event.source,
+        occurred_at: new Date(event.occurredAt).toISOString(),
+        value: event.value,
+        voided_at: event.voidedAt === null ? null : new Date(event.voidedAt).toISOString(),
+        // A restore has to arrive knowing which days were reconstructed. Dropping
+        // these would launder a hand-made entry into an observed one, and the
+        // export is exactly where that would go unnoticed.
+        corrected_for: event.correctedFor,
+        entered_at: event.enteredAt === null ? null : new Date(event.enteredAt).toISOString(),
+      }),
+    ),
   };
 }
 

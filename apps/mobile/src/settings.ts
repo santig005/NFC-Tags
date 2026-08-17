@@ -11,8 +11,8 @@
  * the queue — and the setup screen is the only writer.
  */
 
-import type { SqlDatabase } from './sql';
 import { SETTINGS_TABLE } from './migrations';
+import type { SqlDatabase } from './sql';
 
 export interface Settings {
   /** Origin only, no path. `http://192.168.1.10:8787`. */

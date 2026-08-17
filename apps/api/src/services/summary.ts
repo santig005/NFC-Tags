@@ -12,22 +12,15 @@
  * complete on the heatmap and missed in the summary is worse than either.
  */
 
-import { and, eq, gte, inArray, isNull, lt } from 'drizzle-orm';
-import {
-  addDays,
-  resolveLocalDate,
-  startOfWeek,
-  summariseWeek,
-  toInstant,
-} from '@nfc-tags/core';
 import type { LocalDate, PeriodTotals } from '@nfc-tags/core';
+import { addDays, resolveLocalDate, startOfWeek, summariseWeek, toInstant } from '@nfc-tags/core';
 import type { CalendarDay, SummaryHabit, WeeklySummaryResponse } from '@nfc-tags/schemas';
+import { and, eq, gte, inArray, isNull, lt } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { coreHabitOn } from './habitVersions.js';
-import { events, habits } from '../db/schema.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
-import { toCoreHabit } from '../domain/mappers.js';
+import { events, habits } from '../db/schema.js';
 import { getCalendar } from './calendar.js';
+import { coreHabitOn } from './habitVersions.js';
 import { summariseStreaks } from './streak.js';
 
 const DAYS_PER_WEEK = 7;

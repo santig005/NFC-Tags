@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
 import type { LogEventResponse, TodayWindow } from '@nfc-tags/schemas';
+import { describe, expect, it } from 'vitest';
 import { at, createHarness, nextClientEventId } from './helpers.js';
 
 async function body(response: Response): Promise<LogEventResponse> {

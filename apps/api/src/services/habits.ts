@@ -12,14 +12,14 @@
  * retroactively destroyed — or invented — by an edit.
  */
 
-import { and, eq } from 'drizzle-orm';
-import { applyEvent, generateWindows, resolveLocalDate } from '@nfc-tags/core';
 import type { LocalDate } from '@nfc-tags/core';
-import { toHabitPlan } from '@nfc-tags/schemas';
+import { applyEvent, generateWindows, resolveLocalDate } from '@nfc-tags/core';
 import type { HabitDefinition, UpdateHabitRequest } from '@nfc-tags/schemas';
+import { toHabitPlan } from '@nfc-tags/schemas';
+import { and, eq } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
-import { habits, windows } from '../db/schema.js';
 import type { HabitRow, UserRow } from '../db/schema.js';
+import { habits, windows } from '../db/schema.js';
 import { toCoreWindow, toDefinition } from '../domain/mappers.js';
 import { newId } from '../ids.js';
 import { coreHabitOn, mintInitialVersion, upsertVersion } from './habitVersions.js';
@@ -123,12 +123,7 @@ export function createHabit(
  * listed, simply generating nothing today. Archiving removes it from the account
  * altogether.
  */
-export function archiveHabit(
-  db: Db,
-  user: UserRow,
-  key: string,
-  now: number,
-): ArchiveHabitOutcome {
+export function archiveHabit(db: Db, user: UserRow, key: string, now: number): ArchiveHabitOutcome {
   const habit = db
     .select()
     .from(habits)

@@ -6,8 +6,8 @@
  * needs in order to show the day's entries and remove one of them.
  */
 
-import { describe, it, expect } from 'vitest';
 import type { EventListResponse } from '@nfc-tags/schemas';
+import { describe, expect, it } from 'vitest';
 import { at, createHarness, nextClientEventId } from './helpers.js';
 
 type Harness = ReturnType<typeof createHarness>;

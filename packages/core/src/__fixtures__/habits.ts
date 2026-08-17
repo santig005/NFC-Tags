@@ -58,7 +58,11 @@ export const gym: Habit = {
 };
 
 /** Materialises generated plans into windows with default state. */
-export function materialise(plans: WindowPlan[], habit: Habit, _localDate?: LocalDate): HabitWindow[] {
+export function materialise(
+  plans: WindowPlan[],
+  habit: Habit,
+  _localDate?: LocalDate,
+): HabitWindow[] {
   return plans.map((plan) => ({
     ...plan,
     id: `${habit.id}-${plan.local_date}-${plan.index}`,

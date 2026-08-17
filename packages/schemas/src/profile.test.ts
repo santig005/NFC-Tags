@@ -1,8 +1,8 @@
-import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { profileSchema } from './profile.js';
+import { describe, expect, it } from 'vitest';
 import { habitDefinitionSchema } from './habit.js';
 import type { HabitDefinitionInput, ProfileInput } from './index.js';
+import { profileSchema } from './profile.js';
 
 const exampleProfile: unknown = JSON.parse(
   readFileSync(new URL('../../../profiles/example.json', import.meta.url), 'utf8'),
@@ -63,7 +63,10 @@ describe('timezone validation', () => {
 describe('cross-field habit rules', () => {
   it('rejects a habit whose type and schedule disagree', () => {
     const result = habitDefinitionSchema.safeParse(
-      hydration({ type: 'deadline', schedule: { kind: 'distributed', start: '07:00', end: '20:00' } }),
+      hydration({
+        type: 'deadline',
+        schedule: { kind: 'distributed', start: '07:00', end: '20:00' },
+      }),
     );
     expect(result.success).toBe(false);
     expect(result.error?.issues[0]?.message).toContain('needs a "deadline" schedule');

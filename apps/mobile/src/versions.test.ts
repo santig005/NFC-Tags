@@ -10,14 +10,14 @@
  * that does not speak versions yet, and a server that does.
  */
 
-import { describe, expect, it, beforeEach } from 'vitest';
-import Database from 'better-sqlite3';
 import type { ExportResponse } from '@nfc-tags/schemas';
+import Database from 'better-sqlite3';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { SNAPSHOT } from './__fixtures__/serverDay';
 import { migrate } from './migrations';
 import { importSnapshot, readHabits } from './snapshot';
-import { BACKFILL_EFFECTIVE_FROM, ensureBackfilled, readVersions, versionOn } from './versions';
-import { SNAPSHOT } from './__fixtures__/serverDay';
 import type { SqlDatabase, SqlValue } from './sql';
+import { BACKFILL_EFFECTIVE_FROM, ensureBackfilled, readVersions, versionOn } from './versions';
 
 function inMemory(): SqlDatabase {
   const db = new Database(':memory:');

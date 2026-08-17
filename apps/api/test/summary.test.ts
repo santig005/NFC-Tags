@@ -1,10 +1,10 @@
-import { describe, it, expect } from 'vitest';
-import { eq } from 'drizzle-orm';
-import { addDays, toInstant } from '@nfc-tags/core';
 import type { WindowStatus } from '@nfc-tags/core';
+import { addDays, toInstant } from '@nfc-tags/core';
 import type { SummaryHabit, WeeklySummaryResponse } from '@nfc-tags/schemas';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
 import { events, habits, windows } from '../src/db/schema.js';
-import { TZ, at, createHarness, gymProfile } from './helpers.js';
+import { at, createHarness, gymProfile, TZ } from './helpers.js';
 
 type Harness = ReturnType<typeof createHarness>;
 

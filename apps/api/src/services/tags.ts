@@ -17,9 +17,9 @@
  */
 
 import { and, eq, isNotNull, max } from 'drizzle-orm';
-import { events, habits, tagBindings, tags } from '../db/schema.js';
 import type { Db } from '../db/client.js';
 import type { UserRow } from '../db/schema.js';
+import { events, habits, tagBindings, tags } from '../db/schema.js';
 import { newId, newTagId } from '../ids.js';
 
 export interface TagView {

@@ -6,11 +6,11 @@
  * profile, runs one command, and has a working account with tags to write.
  */
 
-import { newDeviceToken, newId, newTagId, hashToken } from '../ids.js';
-import { devices, habitVersions, habits, tagBindings, tags, users } from '../db/schema.js';
-import type { Db } from '../db/client.js';
-import { toHabitPlan } from '@nfc-tags/schemas';
 import type { Profile } from '@nfc-tags/schemas';
+import { toHabitPlan } from '@nfc-tags/schemas';
+import type { Db } from '../db/client.js';
+import { devices, habits, habitVersions, tagBindings, tags, users } from '../db/schema.js';
+import { hashToken, newDeviceToken, newId, newTagId } from '../ids.js';
 import { FIRST_EFFECTIVE_FROM } from './habitVersions.js';
 
 export interface SeedOptions {
@@ -105,7 +105,12 @@ export function seedProfile(db: Db, profile: Profile, options: SeedOptions = {})
         .run();
     }
 
-    const bind = (tagId: string, habitKey: string, label?: string, valueOverride?: number): void => {
+    const bind = (
+      tagId: string,
+      habitKey: string,
+      label?: string,
+      valueOverride?: number,
+    ): void => {
       const habitId = habitIdByKey.get(habitKey);
       if (!habitId) return;
 

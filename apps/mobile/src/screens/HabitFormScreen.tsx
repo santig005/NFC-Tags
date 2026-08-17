@@ -20,19 +20,12 @@
  * this file is the widgets.
  */
 
+import type { HabitDefinition } from '@nfc-tags/schemas';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
-import type { HabitDefinition } from '@nfc-tags/schemas';
 import { loadHabits, saveHabit, setArchived } from '../dashboard';
-import {
-  HABIT_TYPES,
-  fieldsFor,
-  keyFrom,
-  toDefinition,
-  toDraft,
-  touchesPlan,
-} from '../habitForm';
 import type { HabitDraft, HabitType } from '../habitForm';
+import { fieldsFor, HABIT_TYPES, keyFrom, toDefinition, toDraft, touchesPlan } from '../habitForm';
 import { colour, space } from '../theme';
 
 const WEEKDAYS = [
@@ -170,7 +163,9 @@ export function HabitFormScreen({
         <Field label="Name" value={draft.name} onChange={(value) => set('name', value)} />
         <Field label="Icon" value={draft.icon} onChange={(value) => set('icon', value)} />
         {editing ? (
-          <Text style={styles.note}>A new name applies to its whole history — it is the same habit.</Text>
+          <Text style={styles.note}>
+            A new name applies to its whole history — it is the same habit.
+          </Text>
         ) : null}
       </View>
 
@@ -239,7 +234,9 @@ export function HabitFormScreen({
                       )
                     }
                   >
-                    <Text style={[styles.dayText, on ? styles.dayTextOn : null]}>{entry.label}</Text>
+                    <Text style={[styles.dayText, on ? styles.dayTextOn : null]}>
+                      {entry.label}
+                    </Text>
                   </Pressable>
                 );
               })}
@@ -250,11 +247,7 @@ export function HabitFormScreen({
 
         {asksAboutDates ? (
           <View style={styles.dates}>
-            <Field
-              label="From which day"
-              value={effectiveFrom}
-              onChange={setEffectiveFrom}
-            />
+            <Field label="From which day" value={effectiveFrom} onChange={setEffectiveFrom} />
             <Text style={styles.note}>
               Days before this keep what they were asked for. A date in the past is an assertion
               about the past, and it can change whether those days count as done.

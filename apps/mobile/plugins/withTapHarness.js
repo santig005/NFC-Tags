@@ -67,7 +67,7 @@ function withCleartextForTapHost(config, target) {
 
   const RESOURCE = 'network_security_config';
 
-  let next = withDangerousMod(config, [
+  const next = withDangerousMod(config, [
     'android',
     async (cfg) => {
       const directory = path.join(cfg.modRequest.platformProjectRoot, 'app/src/main/res/xml');

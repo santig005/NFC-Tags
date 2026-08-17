@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
 import type { LogEventResponse } from '@nfc-tags/schemas';
+import { describe, expect, it } from 'vitest';
 import { events, windows } from '../src/db/schema.js';
 import { SESSION_COOKIE } from '../src/session.js';
 import { at, createHarness, nextClientEventId } from './helpers.js';
@@ -11,9 +11,7 @@ type Harness = ReturnType<typeof createHarness>;
  * directly rather than the harness helper, which attaches a bearer token.
  */
 function get(harness: Harness, path: string, cookie?: string): Promise<Response> {
-  return Promise.resolve(
-    harness.app.request(path, { headers: cookie ? { cookie } : {} }),
-  );
+  return Promise.resolve(harness.app.request(path, { headers: cookie ? { cookie } : {} }));
 }
 
 function post(

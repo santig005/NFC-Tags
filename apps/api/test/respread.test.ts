@@ -20,8 +20,8 @@
  * re-spreading them is not a new claim.
  */
 
-import { describe, it, expect } from 'vitest';
 import { and, eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
 import { events, habits, users, windows } from '../src/db/schema.js';
 import { rebuildWindows } from '../src/services/habits.js';
 import { ensureWindows } from '../src/services/windows.js';
@@ -98,7 +98,9 @@ describe('the goal-edit re-spread', () => {
     for (const row of satisfied) {
       // Inside the day it is filed under. Stamped with `now` these would all sit
       // two days later, in the column a calendar would read.
-      expect(row.satisfiedAt).toBeLessThanOrEqual(Math.max(...rowsOf(h, PAST_DATE).map((w) => w.dueAt)));
+      expect(row.satisfiedAt).toBeLessThanOrEqual(
+        Math.max(...rowsOf(h, PAST_DATE).map((w) => w.dueAt)),
+      );
       expect(row.satisfiedAt).toBeLessThan(NOW);
     }
   });

@@ -23,12 +23,11 @@
  */
 
 import { isBouncedRead } from '@nfc-tags/core';
+import type { ExportResponse, HabitDefinition } from '@nfc-tags/schemas';
 import { toHabitPlan } from '@nfc-tags/schemas';
-import type { ExportResponse } from '@nfc-tags/schemas';
-import type { HabitDefinition } from '@nfc-tags/schemas';
 import { EVENTS_TABLE, HABITS_TABLE, SETTINGS_TABLE } from './migrations';
-import { ensureBackfilled, fromWire, upsertVersion } from './versions';
 import type { SqlDatabase } from './sql';
+import { ensureBackfilled, fromWire, upsertVersion } from './versions';
 
 /** The day's shape, as the engine needs it. Mirrors the server's `users` row. */
 export interface Profile {
@@ -269,10 +268,7 @@ export async function voidLocalEvent(
  * is unknown, which is not an error: an entry pruned after a week, or one that
  * arrived from the browser landing, is exactly the kind this is asked about.
  */
-export async function occurredAtOf(
-  db: SqlDatabase,
-  clientEventId: string,
-): Promise<number | null> {
+export async function occurredAtOf(db: SqlDatabase, clientEventId: string): Promise<number | null> {
   const rows = await db.all<{ occurred_at: number }>(
     `SELECT occurred_at FROM ${EVENTS_TABLE} WHERE client_event_id = ? LIMIT 1`,
     [clientEventId],
@@ -369,7 +365,7 @@ async function writeProfile(db: SqlDatabase, profile: ExportResponse['profile'])
   }
 }
 
-async function countEvents(db: SqlDatabase): Promise<number> {
+async function _countEvents(db: SqlDatabase): Promise<number> {
   const rows = await db.all<{ n: number }>(`SELECT COUNT(*) AS n FROM ${EVENTS_TABLE}`);
   return rows[0]?.n ?? 0;
 }
@@ -421,10 +417,10 @@ export async function setLocalArchived(
   habitKey: string,
   archivedAt: number | null,
 ): Promise<void> {
-  await db.run(
-    `UPDATE ${HABITS_TABLE} SET archived_at = ?, pending_push = 1 WHERE key = ?`,
-    [archivedAt, habitKey],
-  );
+  await db.run(`UPDATE ${HABITS_TABLE} SET archived_at = ?, pending_push = 1 WHERE key = ?`, [
+    archivedAt,
+    habitKey,
+  ]);
 }
 
 /**

@@ -11,30 +11,35 @@
  * report "nothing to send" while a tap sat next to it unnoticed.
  */
 
-import * as SQLite from 'expo-sqlite';
-import { isBouncedRead, resolveLocalDate } from '@nfc-tags/core';
-import { ApiClient, EventQueue } from '@nfc-tags/client';
 import type { FetchLike } from '@nfc-tags/client';
+import { ApiClient, EventQueue } from '@nfc-tags/client';
+import { isBouncedRead, resolveLocalDate } from '@nfc-tags/core';
 import type { CreateHabitRequestInput } from '@nfc-tags/schemas';
-import { fromExpoSqlite } from './sql';
-import type { SqlDatabase } from './sql';
-import { importSnapshot } from './snapshot';
-import type { ImportResult } from './snapshot';
-import { HABITS_TABLE, migrate } from './migrations';
-import { ensureBackfilled, versionOn } from './versions';
-import { SqliteQueueStorage } from './queueStorage';
-import { ingestSpool } from './ingest';
-import type { IngestResult } from './ingest';
-import { readSettings } from './settings';
-import type { Settings } from './settings';
-import { fetchTags, writeLabels } from './labels';
-import { labelSink, spoolSource } from './spool';
+import * as SQLite from 'expo-sqlite';
 import { resolveBinding, saveBindings } from './bindings';
-import { recordLocalEvent, readHabits, readProfile, recentEventsFor, repairBouncedReads } from './snapshot';
-import { couldChangeToday, refreshReminders } from './reminders';
+import type { IngestResult, LocalRecorder, SpoolEntry } from './ingest';
+import { ingestSpool } from './ingest';
+import { fetchTags, writeLabels } from './labels';
+import { HABITS_TABLE, migrate } from './migrations';
+import { SqliteQueueStorage } from './queueStorage';
 import type { ReminderRefresh } from './reminders';
-import type { SpoolEntry, LocalRecorder } from './ingest';
+import { couldChangeToday, refreshReminders } from './reminders';
+import type { Settings } from './settings';
+import { readSettings } from './settings';
+import type { ImportResult } from './snapshot';
+import {
+  importSnapshot,
+  readHabits,
+  readProfile,
+  recentEventsFor,
+  recordLocalEvent,
+  repairBouncedReads,
+} from './snapshot';
+import { labelSink, spoolSource } from './spool';
+import type { SqlDatabase } from './sql';
+import { fromExpoSqlite } from './sql';
 import { traced } from './trace';
+import { ensureBackfilled, versionOn } from './versions';
 
 const DATABASE = 'nfc-tags.db';
 
@@ -427,11 +432,7 @@ function localRecorder(db: SqlDatabase): LocalRecorder {
         occurredAt: entry.occurred_at,
         // The sticker's own amount wins over the habit's step — a small glass by
         // the desk and a bottle in the kitchen are one habit at two amounts.
-        value:
-          binding.valueOverride ??
-          plan?.plan.step_value ??
-          habit?.definition.step_value ??
-          1,
+        value: binding.valueOverride ?? plan?.plan.step_value ?? habit?.definition.step_value ?? 1,
       });
 
       return true;

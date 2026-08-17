@@ -23,8 +23,8 @@
  *    instant is. Rebuilding last Tuesday must never schedule anything.
  */
 
-import type { Habit, HabitWindow, Instant, LocalDate, LocalTime } from './types.js';
 import { resolveLocalDate, toInstant } from './time.js';
+import type { Habit, HabitWindow, Instant, LocalDate, LocalTime } from './types.js';
 
 export interface PlannedReminder {
   habit_key: string;

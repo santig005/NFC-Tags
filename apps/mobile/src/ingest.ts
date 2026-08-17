@@ -14,7 +14,7 @@
  * than as a tap still on its way.
  */
 
-import type { QueueStorage, QueuedEvent } from '@nfc-tags/client';
+import type { QueuedEvent, QueueStorage } from '@nfc-tags/client';
 
 /**
  * Reading and removing spool files, as a port.

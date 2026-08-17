@@ -1,9 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { gym, hydration, materialise, TZ_NO_DST, windDown } from './__fixtures__/habits.js';
 import { evaluateReminders } from './reminders.js';
-import { generateWindows } from './windows/generate.js';
-import { toInstant, MINUTE_MS, DAY_MS } from './time.js';
-import { TZ_NO_DST, gym, hydration, materialise, windDown } from './__fixtures__/habits.js';
+import { DAY_MS, MINUTE_MS, toInstant } from './time.js';
 import type { Habit, HabitWindow } from './types.js';
+import { generateWindows } from './windows/generate.js';
 
 const DATE = '2026-07-28';
 const MONDAY = '2026-07-27';
@@ -44,7 +44,11 @@ describe('deadline reminders', () => {
 
   it('fires the pre-deadline nudge', () => {
     const reminder = evaluate(habit, windowsFor(habit), at('21:00'));
-    expect(reminder).toMatchObject({ habit_key: 'wind-down', reason: 'due_soon', urgency: 'normal' });
+    expect(reminder).toMatchObject({
+      habit_key: 'wind-down',
+      reason: 'due_soon',
+      urgency: 'normal',
+    });
   });
 
   it('escalates to the follow-up once the first was sent', () => {
@@ -54,7 +58,10 @@ describe('deadline reminders', () => {
   });
 
   it('says nothing once the window is satisfied', () => {
-    const windows = windowsFor(habit).map((window) => ({ ...window, status: 'satisfied' as const }));
+    const windows = windowsFor(habit).map((window) => ({
+      ...window,
+      status: 'satisfied' as const,
+    }));
     expect(evaluate(habit, windows, at('21:45'))).toBeNull();
   });
 

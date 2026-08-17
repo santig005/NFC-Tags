@@ -1,11 +1,11 @@
-import { describe, it, expect } from 'vitest';
-import { computeQuotaPace, quotaNudgeIntervalDays } from './quota.js';
-import { generateWindows, windowDateFor, periodEndDate } from './windows/generate.js';
+import { describe, expect, it } from 'vitest';
+import { gym, materialise, TZ_NO_DST } from './__fixtures__/habits.js';
 import { applyEvent } from './apply/applyEvent.js';
 import { buildQuotaMessage } from './message.js';
+import { computeQuotaPace, quotaNudgeIntervalDays } from './quota.js';
 import { toInstant } from './time.js';
-import { TZ_NO_DST, gym, materialise } from './__fixtures__/habits.js';
 import type { Habit, HabitWindow } from './types.js';
+import { generateWindows, periodEndDate, windowDateFor } from './windows/generate.js';
 
 // 2026-07-27 is a Monday, so the week runs Mon 27th → Sun 2nd August.
 const MONDAY = '2026-07-27';
@@ -142,7 +142,9 @@ describe('nudge cadence', () => {
 describe('messages', () => {
   it('counts sessions and days rather than shortfall', () => {
     const pace = computeQuotaPace({ habit: gym, window: weekWindow(FRIDAY, 1), today: FRIDAY });
-    expect(buildQuotaMessage({ pace: pace!, period: 'week' })).toBe('1 of 3 this week · 3 days left');
+    expect(buildQuotaMessage({ pace: pace!, period: 'week' })).toBe(
+      '1 of 3 this week · 3 days left',
+    );
   });
 
   it('says plainly when the period is out of reach', () => {

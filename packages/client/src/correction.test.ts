@@ -12,11 +12,11 @@
  * and both were missing for the same reason (docs/editing-a-past-day.md §1, §3).
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
+import { FakeServer } from './__fixtures__/server.js';
 import { ApiClient } from './api.js';
 import { EventQueue } from './queue.js';
 import { InMemoryQueueStorage, voidEntryId } from './storage.js';
-import { FakeServer } from './__fixtures__/server.js';
 
 const CORRECTION = { for_date: '2026-07-28', entered_at: '2026-08-04T10:12:33.000Z' };
 

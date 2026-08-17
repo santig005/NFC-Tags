@@ -90,7 +90,7 @@ export function labelsFrom(tags: TagRow[]): LabelFile {
  */
 export async function fetchTags(api: Pick<ApiClient, 'tags'>): Promise<TagRow[] | null> {
   try {
-    return (await api.tags()) .tags;
+    return (await api.tags()).tags;
   } catch {
     return null;
   }
