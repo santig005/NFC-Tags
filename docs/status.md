@@ -1,14 +1,37 @@
 # Project status
 
-**Updated:** 2026-08-02
-**Branch:** `main`. Everything below is merged.
-**Tests:** 518 passing — core 186, schemas 38, client 40, api 184, mobile 70.
-`pnpm typecheck` and `pnpm build` clean.
+**Updated:** 2026-08-16
+**Branch:** `goals-that-evolve`, **not merged** — it is a long way ahead of
+`main` and most of what follows describes it rather than `main`.
+**Tests:** 765 passing — core 202, schemas 47, client 55, api 225, mobile 236.
+`pnpm typecheck` and `pnpm build` clean. There is no CI, no linter and no
+formatter: every gate in this file is run by hand.
 
 Read [research.md](./research.md) for what NFC can and cannot do,
 [design.md](./design.md) for the domain model and engine, and
 [architecture.md](./architecture.md) for what runs where and who notifies whom.
 This file is the shortest path back into the work.
+
+**The largest decision on the table is
+[retiring-the-server.md](./retiring-the-server.md)** (accepted 2026-08-16,
+unbuilt): the server keeps no domain state, reminders become local, and the
+export becomes a backup. It supersedes the hybrid premise running through
+`moving-the-engine.md` and amends §1 and §3 below.
+
+Three audits ran on 2026-08-16, against the tree and a live database rather than
+against these documents. They are the current backlog, and they are deliberately
+separate piles:
+
+- [what-two-engines-cost.md](./what-two-engines-cost.md) — data, sync and the
+  server. Most of it is resolved by the deletion; each finding is marked
+  **DIES**, **SURVIVES**, **PROMOTED** or **FIXED**.
+- [what-the-engine-gets-wrong.md](./what-the-engine-gets-wrong.md) —
+  `packages/core`, which the deletion keeps. Includes the DST contradiction,
+  verified by execution at last.
+- [what-the-app-looks-like.md](./what-the-app-looks-like.md) — the interface.
+  Untouched by any of the above, largest by count, and not yet started.
+
+Earlier pass: [ui-flow-findings.md](./ui-flow-findings.md).
 
 **That decision is settled: the phone is the engine.**
 [where-the-engine-runs.md](./where-the-engine-runs.md) asked whether the server
