@@ -480,10 +480,30 @@ for the same account without revoking the old ones — but only on the machine
 holding the database.
 
 The phone has to reach `PUBLIC_URL`, so a laptop on the same Wi-Fi means its LAN
-address, and anything beyond that means a real host. A DHCP address is worth
-pinning with a router reservation first: the host is written into the tag, so if
-it changes every sticker has to be rewritten — or, now, the old origin can simply
-stay in `NFC_TAGS_TAP_ORIGIN` beside the new one and nothing needs rewriting.
+address, and anything beyond that means a real host. **Pin it with a router
+reservation** — and note that the reason this document gave for years was the
+wrong one. It said the host is written into the tag, so a moved address means
+rewriting every sticker. It never did: the host in a chip's URI is matched as a
+string by the intent filter and never resolved (§3 above), so a sticker is
+indifferent to where the server actually is.
+
+What a moved address really costs was observed on 2026-08-17, and it is worse for
+being quiet. The phone keeps its own copy of the server address, so when the
+laptop's lease moved the app simply stopped syncing — for a week, with nothing on
+any screen saying so, because being unable to reach the server is this system's
+normal state and looks identical to a laptop being asleep. And correcting the
+address in Settings is **not** enough on a release build: the cleartext exception
+is generated from `NFC_TAGS_TAP_ORIGIN` at prebuild time and names the old host,
+so `fetch` throws and the queue reads it as being offline. That is §3's "the tag
+origin and the cleartext exception are the same value" arriving with no domain
+involved at all — a DHCP defect rather than a migration one, which is why §3
+listing it as a future problem understated it.
+
+The way through is the list: put the new origin in `NFC_TAGS_TAP_ORIGIN` beside
+the old one and rebuild. The old one keeps the written chips dispatching and stays
+first, so new stickers go on carrying it; the new one is there so the cleartext
+exception covers where the server actually is. Nothing is rewritten.
+
 Note that the cookie only gets its `Secure` flag over TLS.
 
 ### The app
