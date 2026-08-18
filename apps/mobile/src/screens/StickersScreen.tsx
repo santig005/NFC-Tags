@@ -124,30 +124,49 @@ export function StickersScreen() {
   const hold = useCallback(
     async (intent: Flow & { step: 'hold' }) => {
       const origins = claimedOrigins();
-      const result = intent.intent === 'read' ? await readChip() : await writeSticker(intent.url);
 
-      if (!result.ok) {
+      const fail = (failure: NfcFailure) =>
         setFlow({
           step: 'result',
-          report: {
-            intent: intent.intent,
-            chip: null,
-            verdict: null,
-            failure: result.failure,
-            boundTo: null,
-          },
+          report: { intent: intent.intent, chip: null, verdict: null, failure, boundTo: null },
         });
-        return;
+
+      // What the chip carried afterwards, or null when it could not be read.
+      //
+      // For a read that is the whole answer. For a write it is the *check*, and
+      // it can legitimately be absent: the records went on and the chip left the
+      // field before it could be read back. Branching rather than using a
+      // ternary because these are two different results that happen to share a
+      // screen, and flattening them is what let the last defect hide.
+      let chip: ChipRead | null;
+
+      if (intent.intent === 'read') {
+        const result = await readChip();
+        if (!result.ok) return fail(result.failure);
+        chip = result.value;
+      } else {
+        const result = await writeSticker(intent.url);
+        if (!result.ok) return fail(result.failure);
+        chip = result.value.verified;
       }
 
-      const verdict = stickerVerdict(result.value.records, origins, applicationId());
+      const verdict = chip === null ? null : stickerVerdict(chip.records, origins, applicationId());
 
-      // The binding is saved here and only here: after the chip has been read
-      // back and found to carry the right id, with the right records, in the
-      // right order. Anything less would put a sticker in the list that no tap
-      // will ever reach.
+      // The binding is saved once the chip has been read back and found to carry
+      // the right id, with the right records, in the right order — and also when
+      // the write landed but could not be checked.
+      //
+      // That second case is the one worth arguing. Refusing to bind there leaves
+      // a chip carrying an id this phone has no meaning for: tapping it logs
+      // nothing, and the sticker does not even appear in the list to be
+      // repaired. Between an unverified binding and an orphaned chip, the
+      // binding is the recoverable one — and the list goes on saying "never
+      // tapped" until a real tap proves it, which is the honest check either way.
       let boundTo: string | null = null;
-      if (intent.intent === 'write' && verdict.kind === 'ready' && verdict.tagId === intent.tagId) {
+      if (
+        intent.intent === 'write' &&
+        (verdict === null || (verdict.kind === 'ready' && verdict.tagId === intent.tagId))
+      ) {
         const outcome = await bindSticker(intent.tagId, intent.habitKey);
         boundTo = outcome.error ? null : intent.habitKey;
         if (outcome.error) notify('error', outcome.error);
@@ -155,7 +174,7 @@ export function StickersScreen() {
 
       setFlow({
         step: 'result',
-        report: { intent: intent.intent, chip: result.value, verdict, failure: null, boundTo },
+        report: { intent: intent.intent, chip, verdict, failure: null, boundTo },
       });
       await refresh();
     },
@@ -564,9 +583,15 @@ function isBad(verdict: StickerVerdict | null): boolean {
 
 function headline(report: Report): string {
   if (report.failure) return 'Nothing happened';
+
   if (report.intent === 'write') {
+    // Three outcomes, not two. A chip that was written and could not be read
+    // back is not a chip that failed to be written, and saying so would send
+    // somebody to rewrite a sticker that is already correct.
+    if (report.chip === null) return 'Written, not checked';
     return report.boundTo !== null ? 'Written and checked' : 'Written, but not right';
   }
+
   return 'What is on it';
 }
 
@@ -578,7 +603,14 @@ function explain(
   if (report.failure) return describeFailure(report.failure);
 
   const verdict = report.verdict;
-  if (verdict === null) return 'The chip did not say.';
+  if (verdict === null) {
+    if (report.intent === 'write') {
+      return report.boundTo === null
+        ? 'The records went on, but the chip left before it could be read back, and the binding did not save.'
+        : 'The records went on and the sticker is bound, but the chip left before it could be read back. Tap it once — that is the real check anyway.';
+    }
+    return 'The chip did not say.';
+  }
 
   switch (verdict.kind) {
     case 'ready': {

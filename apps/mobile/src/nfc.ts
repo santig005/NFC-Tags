@@ -110,6 +110,19 @@ export async function openNfcSettings(): Promise<void> {
   }
 }
 
+/**
+ * The result of a write: it happened, and here is what could be checked.
+ *
+ * `verified` being null does **not** mean the write failed. It means the chip
+ * was written and then could not be read back before it left the field, which is
+ * a real and fairly ordinary outcome on hardware — and one the screen has to say
+ * differently, because "not written" and "written, unchecked" call for opposite
+ * reactions from a person.
+ */
+export interface WriteOutcome {
+  verified: ChipRead | null;
+}
+
 /** What came off a chip. Empty `records` is a blank chip, not a failure. */
 export interface ChipRead {
   records: NdefRecord[];
@@ -138,7 +151,7 @@ export async function readChip(): Promise<NfcResult<ChipRead>> {
  * chip now" — and the caller judges that with `stickerVerdict`, against the same
  * origin and package the phone in your hand actually answers to.
  */
-export async function writeSticker(url: string): Promise<NfcResult<ChipRead>> {
+export async function writeSticker(url: string): Promise<NfcResult<WriteOutcome>> {
   const records = stickerMessage(url, applicationId());
 
   return inSession(async () => {
@@ -150,14 +163,27 @@ export async function writeSticker(url: string): Promise<NfcResult<ChipRead>> {
     );
     if (!bytes) throw new Error('The records could not be encoded.');
 
-    await NfcManager.ndefHandler.writeNdefMessage(bytes);
+    // `reconnectAfterWrite` is what makes the read-back possible at all, and it
+    // is not a tuning knob: the library's own native code closes and reopens the
+    // tag under this flag with the comment "reconnection is needed in order to
+    // be able to read the written ndef". It defaults to false, so writing and
+    // then reading in one hold — the entire point of this function — is exactly
+    // the case the default does not serve.
+    await NfcManager.ndefHandler.writeNdefMessage(bytes, { reconnectAfterWrite: true });
 
-    // From the chip, not from what we just sent. A read-back that returned the
-    // input would confirm nothing at all.
-    const written = await NfcManager.ndefHandler.getNdefMessage();
-    const tag = await NfcManager.getTag();
-
-    return { records: normalise(written?.ndefMessage), uid: tag?.id ?? null };
+    // Past this line the chip has been written. Anything that fails from here is
+    // a failure to *check*, which is a different thing to report and must not be
+    // dressed up as a failure to write — telling somebody their sticker was not
+    // written when it was is how a working chip ends up in the bin.
+    try {
+      const written = await NfcManager.ndefHandler.getNdefMessage();
+      const tag = await NfcManager.getTag();
+      return {
+        verified: { records: normalise(written?.ndefMessage), uid: tag?.id ?? null },
+      };
+    } catch {
+      return { verified: null };
+    }
   });
 }
 
