@@ -21,6 +21,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { NavigationPanel } from '../components/NavigationPanel';
 import { Tappable } from '../components/Tappable';
 import { TracePanel } from '../components/TracePanel';
 import type { MetricRecord, Summary } from '../marks';
@@ -68,6 +69,7 @@ export function DiagnosticsScreen({ onBack }: { onBack: () => void }) {
       </Tappable>
 
       <TracePanel />
+      <NavigationPanel />
 
       <EngineSpikePanel />
 

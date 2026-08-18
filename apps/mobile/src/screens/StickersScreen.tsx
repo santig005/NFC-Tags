@@ -31,6 +31,8 @@ import { TagOriginField } from '../components/TagOriginField';
 import { Tappable } from '../components/Tappable';
 import type { StickerBoard } from '../dashboard';
 import { bindSticker, loadStickers, retireSticker } from '../dashboard';
+import type { Cause } from '../navigation';
+import { moved } from '../navigation';
 import type { StickerVerdict } from '../ndef';
 import { readSticker, stickerUrl, stickerVerdict } from '../ndef';
 import type { ChipRead, NfcFailure } from '../nfc';
@@ -79,8 +81,21 @@ export function StickersScreen() {
   const [board, setBoard] = useState<StickerBoard | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [radio, setRadio] = useState<'ready' | 'disabled' | 'unsupported' | 'unknown'>('unknown');
-  const [flow, setFlow] = useState<Flow>({ step: 'list' });
+  const [rawFlow, setRawFlow] = useState<Flow>({ step: 'list' });
+  const flow = rawFlow;
   const [loading, setLoading] = useState(true);
+
+  /**
+   * Every move this screen makes, with who asked for it.
+   *
+   * One funnel rather than eleven `setRawFlow` call sites, so the journal cannot
+   * drift from the state machine: a transition that forgets to say why is a
+   * transition that does not compile.
+   */
+  const setFlow = useCallback((next: Flow, cause: Cause, note?: string) => {
+    moved(`stickers/${next.step}`, cause, note);
+    setRawFlow(next);
+  }, []);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -126,10 +141,14 @@ export function StickersScreen() {
       const origins = claimedOrigins();
 
       const fail = (failure: NfcFailure) =>
-        setFlow({
-          step: 'result',
-          report: { intent: intent.intent, chip: null, verdict: null, failure, boundTo: null },
-        });
+        setFlow(
+          {
+            step: 'result',
+            report: { intent: intent.intent, chip: null, verdict: null, failure, boundTo: null },
+          },
+          'flow',
+          `${intent.intent} failed: ${failure.kind}`,
+        );
 
       // What the chip carried afterwards, or null when it could not be read.
       //
@@ -172,10 +191,14 @@ export function StickersScreen() {
         if (outcome.error) notify('error', outcome.error);
       }
 
-      setFlow({
-        step: 'result',
-        report: { intent: intent.intent, chip, verdict, failure: null, boundTo },
-      });
+      setFlow(
+        {
+          step: 'result',
+          report: { intent: intent.intent, chip, verdict, failure: null, boundTo },
+        },
+        'flow',
+        `${intent.intent} finished`,
+      );
       await refresh();
     },
     [refresh],
@@ -204,25 +227,23 @@ export function StickersScreen() {
       <HabitPicker
         title={flow.title}
         habits={board?.habits ?? []}
-        onBack={() => setFlow({ step: 'list' })}
+        onBack={() => setFlow({ step: 'list' }, 'press', 'left the habit picker')}
         onPick={async (habitKey) => {
           // An existing sticker is a rebinding, which never touches the chip.
           if (flow.tagId !== null) {
             const outcome = await bindSticker(flow.tagId, habitKey);
             announce(outcome, 'Rebound');
-            setFlow({ step: 'list' });
+            setFlow({ step: 'list' }, 'flow', 'rebound');
             await refresh();
             return;
           }
 
           const tagId = mintTagId();
-          setFlow({
-            step: 'hold',
-            intent: 'write',
-            tagId,
-            habitKey,
-            url: stickerUrl(origin, tagId),
-          });
+          setFlow(
+            { step: 'hold', intent: 'write', tagId, habitKey, url: stickerUrl(origin, tagId) },
+            'press',
+            'habit chosen for a new sticker',
+          );
         }}
       />
     );
@@ -234,7 +255,7 @@ export function StickersScreen() {
         intent={flow.intent}
         onCancel={() => {
           void cancelSession();
-          setFlow({ step: 'list' });
+          setFlow({ step: 'list' }, 'press', 'cancelled the hold');
         }}
       />
     );
@@ -247,16 +268,16 @@ export function StickersScreen() {
         habits={board?.habits ?? []}
         tags={board?.tags ?? []}
         origin={origin}
-        onDone={() => setFlow({ step: 'list' })}
-        onRebind={(tagId) => setFlow({ step: 'habit', tagId, title: 'Point this sticker at' })}
+        onDone={() => setFlow({ step: 'list' }, 'press', 'closed the result')}
+        onRebind={(tagId) =>
+          setFlow({ step: 'habit', tagId, title: 'Point this sticker at' }, 'press', 'rebind')
+        }
         onWriteHere={(tagId, habitKey) =>
-          setFlow({
-            step: 'hold',
-            intent: 'write',
-            tagId,
-            habitKey,
-            url: stickerUrl(origin, tagId),
-          })
+          setFlow(
+            { step: 'hold', intent: 'write', tagId, habitKey, url: stickerUrl(origin, tagId) },
+            'press',
+            'rewrite',
+          )
         }
       />
     );
@@ -286,7 +307,7 @@ export function StickersScreen() {
           style={styles.primary}
           accessibilityRole="button"
           accessibilityLabel="Read a chip"
-          onPress={() => setFlow({ step: 'hold', intent: 'read' })}
+          onPress={() => setFlow({ step: 'hold', intent: 'read' }, 'press', 'read a chip')}
         >
           <Text style={styles.primaryText}>Read a chip</Text>
         </Tappable>
@@ -295,7 +316,13 @@ export function StickersScreen() {
           disabled={origin === ''}
           accessibilityRole="button"
           accessibilityLabel="Write a new sticker"
-          onPress={() => setFlow({ step: 'habit', tagId: null, title: 'This sticker will log' })}
+          onPress={() =>
+            setFlow(
+              { step: 'habit', tagId: null, title: 'This sticker will log' },
+              'press',
+              'write a new one',
+            )
+          }
         >
           <Text style={styles.secondaryText}>Write a new one</Text>
         </Tappable>
@@ -320,7 +347,11 @@ export function StickersScreen() {
           name={nameOf(board?.habits ?? [], tag)}
           url={stickerUrl(origin || '…', tag.tagId)}
           onRebind={() =>
-            setFlow({ step: 'habit', tagId: tag.tagId, title: 'Point this sticker at' })
+            setFlow(
+              { step: 'habit', tagId: tag.tagId, title: 'Point this sticker at' },
+              'press',
+              'rebind from the list',
+            )
           }
           onRetire={async () => {
             await retireSticker(tag.tagId);

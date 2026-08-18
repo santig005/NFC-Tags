@@ -18,6 +18,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AppState, BackHandler, StyleSheet, Text, View } from 'react-native';
 import { Snackbar } from './components/Snackbar';
 import { Tappable } from './components/Tappable';
+import { moved } from './navigation';
 import { prepareNotifications } from './notifications';
 import { ensureNotificationPermission } from './permissions';
 import { DayScreen } from './screens/DayScreen';
@@ -60,8 +61,15 @@ const TABS: { key: Tab; label: string; glyph: string }[] = [
 export function App() {
   const [tab, setTab] = useState<Tab>('today');
   const [stacked, setStacked] = useState<Stacked>(null);
-  // Bumped to make a screen remount and refetch, which is cheaper and more
-  // predictable than threading a refresh callback through every screen.
+  /**
+   * Bumped to make a screen remount and refetch.
+   *
+   * "Cheaper and more predictable than threading a refresh callback through
+   * every screen" is what this used to say, and it is true right up until a
+   * screen holds something a remount destroys. Two of them do — a habit form
+   * holds what is being typed, and Stickers holds an open radio session — so
+   * neither is keyed on this any more. See `renderScreen`.
+   */
   const [generation, setGeneration] = useState(0);
 
   const refresh = useCallback(() => setGeneration((value) => value + 1), []);
@@ -94,6 +102,11 @@ export function App() {
     sync();
 
     const subscription = AppState.addEventListener('change', (state) => {
+      // Recorded whatever it leads to. A foreground transition is the most
+      // common thing that moves this app without anybody touching it — an
+      // activity taking focus, a notification shade, the screen waking — and
+      // until it was written down it was indistinguishable from a bug.
+      moved(`app: ${state}`, 'system');
       if (state === 'active') sync();
     });
     return () => subscription.remove();
@@ -132,6 +145,7 @@ export function App() {
       setStacked(null);
     }
 
+    moved(stacked.screen, 'back', 'unwound one level');
     refresh();
     return true;
   }, [stacked, tab, refresh]);
@@ -158,6 +172,7 @@ export function App() {
             accessibilityLabel={entry.label}
             accessibilityState={{ selected: tab === entry.key }}
             onPress={() => {
+              moved(entry.key, 'press', 'tab bar');
               setStacked(null);
               setTab(entry.key);
               if (entry.key === 'today') refresh();
@@ -204,7 +219,9 @@ export function App() {
     if (stacked?.screen === 'habitForm') {
       return (
         <HabitFormScreen
-          key={`habit-form-${stacked.habitKey ?? 'new'}-${generation}`}
+          // Same reason, different cargo: this one holds what is being typed, and a
+          // sync arriving mid-edit wiped the form.
+          key={`habit-form-${stacked.habitKey ?? 'new'}`}
           habitKey={stacked.habitKey}
           today={stacked.effectiveFrom ?? localToday()}
           onBack={goBack}
@@ -237,7 +254,14 @@ export function App() {
       );
     }
 
-    if (tab === 'stickers') return <StickersScreen key={`stickers-${generation}`} />;
+    if (tab === 'stickers') {
+      // Deliberately not keyed on `generation`. A background sync bumps it, and
+      // remounting this screen mid-flow cancels the NFC session it has open —
+      // so holding a chip while a sync landed aborted the write and dropped the
+      // person back on the list, with an error that named nothing. It refreshes
+      // itself on mount and after every hold, so it never needed the remount.
+      return <StickersScreen key="stickers" />;
+    }
     if (tab === 'settings') {
       return (
         <SettingsScreen
