@@ -16,9 +16,15 @@
  *
  * Two orderings are decisions rather than style:
  *
- * - **Write, verify, then bind.** A binding saved before the chip is confirmed
- *   would accumulate ids that exist on no sticker, and the list is the only
- *   record of what has been made.
+ * - **Write, bind, then check separately.** This was "write, verify, then
+ *   bind", on the reasoning that a binding saved before the chip is confirmed
+ *   would accumulate ids that exist on no sticker. Hardware refuted the premise:
+ *   the in-session read-back reported a correctly written chip as blank, so the
+ *   guard refused to bind a sticker that was perfect, and the person was left
+ *   with a working chip that meant nothing. Verification is now a second hold
+ *   through the read path, which is the one that works — and a tap on the
+ *   sticker was always the real proof, which is why the list says "never
+ *   tapped" until one arrives.
  * - **Rebinding never touches the chip.** Decision 1: the tag carries an opaque
  *   id and all meaning is in the binding, so pointing a sticker at another habit
  *   is a database write. Rewriting the chip to move it would defeat the design,
@@ -70,11 +76,14 @@ type Flow =
 /** What a hold turned up, in the terms the screen has to speak about it. */
 interface Report {
   intent: 'read' | 'write';
+  /** What was on the chip. Null after a write, which no longer reads back. */
   chip: ChipRead | null;
   verdict: StickerVerdict | null;
   failure: NfcFailure | null;
   /** Set when the hold ended with a binding saved. */
   boundTo: string | null;
+  /** The id just written, so the result can offer to go and check it. */
+  wrote: string | null;
 }
 
 export function StickersScreen() {
@@ -138,70 +147,76 @@ export function StickersScreen() {
    */
   const hold = useCallback(
     async (intent: Flow & { step: 'hold' }) => {
-      const origins = claimedOrigins();
-
       const fail = (failure: NfcFailure) =>
         setFlow(
           {
             step: 'result',
-            report: { intent: intent.intent, chip: null, verdict: null, failure, boundTo: null },
+            report: {
+              intent: intent.intent,
+              chip: null,
+              verdict: null,
+              failure,
+              boundTo: null,
+              wrote: null,
+            },
           },
           'flow',
           `${intent.intent} failed: ${failure.kind}`,
         );
 
-      // What the chip carried afterwards, or null when it could not be read.
-      //
-      // For a read that is the whole answer. For a write it is the *check*, and
-      // it can legitimately be absent: the records went on and the chip left the
-      // field before it could be read back. Branching rather than using a
-      // ternary because these are two different results that happen to share a
-      // screen, and flattening them is what let the last defect hide.
-      let chip: ChipRead | null;
-
-      if (intent.intent === 'read') {
-        const result = await readChip();
-        if (!result.ok) return fail(result.failure);
-        chip = result.value;
-      } else {
+      if (intent.intent === 'write') {
         const result = await writeSticker(intent.url);
         if (!result.ok) return fail(result.failure);
-        chip = result.value.verified;
-      }
 
-      const verdict = chip === null ? null : stickerVerdict(chip.records, origins, applicationId());
-
-      // The binding is saved once the chip has been read back and found to carry
-      // the right id, with the right records, in the right order — and also when
-      // the write landed but could not be checked.
-      //
-      // That second case is the one worth arguing. Refusing to bind there leaves
-      // a chip carrying an id this phone has no meaning for: tapping it logs
-      // nothing, and the sticker does not even appear in the list to be
-      // repaired. Between an unverified binding and an orphaned chip, the
-      // binding is the recoverable one — and the list goes on saying "never
-      // tapped" until a real tap proves it, which is the honest check either way.
-      let boundTo: string | null = null;
-      if (
-        intent.intent === 'write' &&
-        (verdict === null || (verdict.kind === 'ready' && verdict.tagId === intent.tagId))
-      ) {
+        // Bound because the write landed, not because a read agreed with it.
+        // The read-back used to gate this and got it wrong on real hardware —
+        // it called a correctly written chip blank, so the binding was refused
+        // and a working sticker was left meaning nothing. The write rejecting
+        // is the real signal, and the records are ones we built.
         const outcome = await bindSticker(intent.tagId, intent.habitKey);
-        boundTo = outcome.error ? null : intent.habitKey;
         if (outcome.error) notify('error', outcome.error);
+
+        setFlow(
+          {
+            step: 'result',
+            report: {
+              intent: 'write',
+              chip: null,
+              verdict: null,
+              failure: null,
+              boundTo: outcome.error ? null : intent.habitKey,
+              wrote: intent.tagId,
+            },
+          },
+          'flow',
+          'write finished',
+        );
+        await refresh();
+        return;
       }
 
+      const result = await readChip();
+      if (!result.ok) return fail(result.failure);
+
+      const verdict = stickerVerdict(result.value.records, claimedOrigins(), applicationId());
       setFlow(
         {
           step: 'result',
-          report: { intent: intent.intent, chip, verdict, failure: null, boundTo },
+          report: {
+            intent: 'read',
+            chip: result.value,
+            verdict,
+            failure: null,
+            boundTo: null,
+            wrote: null,
+          },
         },
         'flow',
-        `${intent.intent} finished`,
+        'read finished',
       );
       await refresh();
     },
-    [refresh],
+    [refresh, setFlow],
   );
 
   useEffect(() => {
@@ -269,6 +284,7 @@ export function StickersScreen() {
         tags={board?.tags ?? []}
         origin={origin}
         onDone={() => setFlow({ step: 'list' }, 'press', 'closed the result')}
+        onCheck={() => setFlow({ step: 'hold', intent: 'read' }, 'press', 'check what was written')}
         onRebind={(tagId) =>
           setFlow({ step: 'habit', tagId, title: 'Point this sticker at' }, 'press', 'rebind')
         }
@@ -521,6 +537,7 @@ function ResultPanel({
   habits,
   tags,
   origin,
+  onCheck,
   onDone,
   onRebind,
   onWriteHere,
@@ -529,6 +546,7 @@ function ResultPanel({
   habits: { key: string; definition: { name: string; icon?: string | undefined } }[];
   tags: LocalTag[];
   origin: string;
+  onCheck: () => void;
   onDone: () => void;
   onRebind: (tagId: string) => void;
   onWriteHere: (tagId: string, habitKey: string) => void;
@@ -566,6 +584,12 @@ function ResultPanel({
           {report.chip?.uid ? <Field name="Chip id" value={report.chip.uid} /> : null}
         </View>
       )}
+
+      {report.wrote !== null ? (
+        <Tappable style={styles.primary} accessibilityRole="button" onPress={onCheck}>
+          <Text style={styles.primaryText}>Hold it again to check</Text>
+        </Tappable>
+      ) : null}
 
       {verdict && 'tagId' in verdict ? (
         <Tappable style={styles.secondary} onPress={() => onRebind(verdict.tagId)}>
@@ -614,15 +638,7 @@ function isBad(verdict: StickerVerdict | null): boolean {
 
 function headline(report: Report): string {
   if (report.failure) return 'Nothing happened';
-
-  if (report.intent === 'write') {
-    // Three outcomes, not two. A chip that was written and could not be read
-    // back is not a chip that failed to be written, and saying so would send
-    // somebody to rewrite a sticker that is already correct.
-    if (report.chip === null) return 'Written, not checked';
-    return report.boundTo !== null ? 'Written and checked' : 'Written, but not right';
-  }
-
+  if (report.intent === 'write') return report.boundTo !== null ? 'Written' : 'Written, not bound';
   return 'What is on it';
 }
 
@@ -636,9 +652,11 @@ function explain(
   const verdict = report.verdict;
   if (verdict === null) {
     if (report.intent === 'write') {
-      return report.boundTo === null
-        ? 'The records went on, but the chip left before it could be read back, and the binding did not save.'
-        : 'The records went on and the sticker is bound, but the chip left before it could be read back. Tap it once — that is the real check anyway.';
+      if (report.boundTo === null) {
+        return 'The records went on, but the binding did not save. Read the chip and bind the id it carries.';
+      }
+      const habit = habits.find((entry) => entry.key === report.boundTo);
+      return `Both records are on it and it will log ${habit?.definition.name ?? report.boundTo}. Check it below, or just tap it — a tap is the proof either way.`;
     }
     return 'The chip did not say.';
   }
