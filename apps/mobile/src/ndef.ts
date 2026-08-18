@@ -136,6 +136,37 @@ export function applicationRecord(applicationId: string): NdefRecord {
   };
 }
 
+/**
+ * The same records, in the shape the library's encoder actually wants.
+ *
+ * Its `encodeMessage` does `util.stringToBytes(record.type)` — it assumes
+ * `type` is a **String**, because its own `Ndef.record` converts an array to one
+ * on the way in and keeps it that way so records are easier to compare. Ours is
+ * bytes, which is what comes *off* a chip, and that asymmetry is why reading
+ * worked on hardware and writing failed with "undefined is not a function":
+ * `stringToBytes` reached for `.charCodeAt` on an array.
+ *
+ * So the conversion is real work rather than a cast, and it lives here where a
+ * test can run our records through the library's own encoder. The cast it
+ * replaces is what hid the mismatch from the compiler in the first place.
+ */
+export interface EncodableRecord {
+  tnf: number;
+  /** US-ASCII by NDEF specification, which is what makes this lossless. */
+  type: string;
+  id: number[];
+  payload: number[];
+}
+
+export function toEncodable(records: readonly NdefRecord[]): EncodableRecord[] {
+  return records.map((record) => ({
+    tnf: record.tnf,
+    type: utf8Decode(record.type),
+    id: [...record.id],
+    payload: [...record.payload],
+  }));
+}
+
 /** What a chip turned out to be carrying. Every field is "or nothing". */
 export interface StickerContents {
   /** The first URI record's URL, expanded back through the prefix table. */

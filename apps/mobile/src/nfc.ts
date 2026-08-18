@@ -27,7 +27,7 @@ import * as Application from 'expo-application';
 import Constants from 'expo-constants';
 import NfcManager, { Ndef, NfcTech } from 'react-native-nfc-manager';
 import type { NdefRecord } from './ndef';
-import { stickerMessage } from './ndef';
+import { stickerMessage, toEncodable } from './ndef';
 
 /** Why a chip operation did not happen, in terms a screen can put on the page. */
 export type NfcFailure =
@@ -142,11 +142,11 @@ export async function writeSticker(url: string): Promise<NfcResult<ChipRead>> {
   const records = stickerMessage(url, applicationId());
 
   return inSession(async () => {
-    // The library's own record type allows `type` to be a string and makes `id`
-    // optional; ours is narrower on both. The cast is at the seam, which is the
-    // only place it can be, and `ndef.ts` stays free of the library's shapes.
+    // Converted, not cast. The encoder does `stringToBytes(record.type)` and so
+    // needs a String; ours is bytes, because bytes are what comes off a chip.
+    // A cast here compiled fine and failed on the first real write.
     const bytes = Ndef.encodeMessage(
-      records as unknown as Parameters<typeof Ndef.encodeMessage>[0],
+      toEncodable(records) as unknown as Parameters<typeof Ndef.encodeMessage>[0],
     );
     if (!bytes) throw new Error('The records could not be encoded.');
 
