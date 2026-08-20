@@ -19,7 +19,7 @@ import * as SQLite from 'expo-sqlite';
 import { resolveBinding } from './bindings';
 import type { IngestResult, LocalRecorder, SpoolEntry } from './ingest';
 import { ingestSpool } from './ingest';
-import { fetchTags, writeLabels } from './labels';
+import { fetchTags, writeLocalLabels } from './labels';
 import { HABITS_TABLE, migrate } from './migrations';
 import { SqliteQueueStorage } from './queueStorage';
 import type { ReminderRefresh } from './reminders';
@@ -38,7 +38,7 @@ import {
 import { labelSink, spoolSource } from './spool';
 import type { SqlDatabase } from './sql';
 import { fromExpoSqlite } from './sql';
-import { clearPendingPush, mergeServerTags, pendingTags } from './tags';
+import { clearPendingPush, listTags, mergeServerTags, pendingTags } from './tags';
 import { traced } from './trace';
 import { ensureBackfilled, versionOn } from './versions';
 
@@ -167,9 +167,11 @@ export async function syncNow(): Promise<SyncOutcome> {
       remaining: await storage.pendingCount(),
       messages: [],
       stalled: 0,
-      // Before the early return, deliberately. Reminders are computed from what
-      // this phone already holds, so an unconfigured server is no reason to stop
-      // nudging — and this is the state the app is heading towards permanently.
+      // Both before the early return, deliberately. Reminders and tap names are
+      // computed from what this phone already holds, so an unconfigured server
+      // is no reason to stop nudging or to start saying "Tap recorded" — and
+      // this is the state the app is heading towards permanently.
+      ...(await labelCount(db)),
       reminders: await planAlarms(db),
       error: 'Not set up yet — enter the server address and a device token.',
     };
@@ -215,19 +217,24 @@ export async function syncNow(): Promise<SyncOutcome> {
   // engine can attribute the tap it just captured. Both are guarded — neither is
   // worth turning a successful drain into a failed sync.
   const fetched = await fetchTags(api);
-  let labelled: number | null = null;
   if (fetched !== null) {
     try {
-      labelled = await writeLabels(fetched, labelSink());
       // A merge rather than a replace. This used to delete every row and write
       // the server's answer back over it, which is right for a cache and would
       // delete a sticker minted on this phone the first time a sync succeeded —
       // hours after the chip went onto a bottle. See `tags.ts`.
       await mergeServerTags(db, fetched, Date.now());
     } catch {
-      labelled = null;
+      // Nothing to recover: the local rows are the ones that matter, and the
+      // names below are written from them either way.
     }
   }
+
+  // After the merge and regardless of it. The names come from this device now,
+  // so a sleeping laptop is no reason for a tap to say "Tap recorded" — which is
+  // exactly what it said for every sticker written on the phone, because this
+  // used to be fed from the server's tag list.
+  const labelled = await refreshTapLabels(db);
 
   const snapshot = await traced('sync: import snapshot', () => pullSnapshot(db, api));
 
@@ -366,6 +373,32 @@ async function pushHabits(db: SqlDatabase, api: ApiClient): Promise<HabitPushRes
   }
 
   return { pushed, holding };
+}
+
+/**
+ * Refreshes the `tag id → name` file the tap's confirmation reads.
+ *
+ * Cheap — a handful of rows and one small write — and called from every point a
+ * sticker can change meaning, because the alternative is a notification naming
+ * the habit a chip used to log.
+ */
+export async function refreshTapLabels(db: SqlDatabase): Promise<number | null> {
+  try {
+    const habits = await readHabits(db);
+    return await writeLocalLabels(
+      await listTags(db),
+      habits.map((habit) => ({ key: habit.key, name: habit.definition.name })),
+      labelSink(),
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** The same refresh, shaped for spreading into a `SyncOutcome`. */
+async function labelCount(db: SqlDatabase): Promise<{ labelled?: number }> {
+  const labelled = await refreshTapLabels(db);
+  return labelled === null ? {} : { labelled };
 }
 
 export interface TagPushResult {

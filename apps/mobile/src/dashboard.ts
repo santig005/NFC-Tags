@@ -29,7 +29,7 @@ import {
   writeLocalHabit,
 } from './snapshot';
 import type { SqlDatabase } from './sql';
-import { buildApi, buildQueue, database, replanReminders, syncNow } from './sync';
+import { buildApi, buildQueue, database, refreshTapLabels, replanReminders, syncNow } from './sync';
 import type { LocalTag } from './tags';
 import { bindTag, listTags, unbindTag } from './tags';
 import { traced } from './trace';
@@ -207,7 +207,13 @@ export async function bindSticker(
   options: { label?: string | null; valueOverride?: number | null } = {},
 ): Promise<LogOutcome> {
   try {
-    await bindTag(await database(), tagId, { habitKey, ...options }, Date.now());
+    const db = await database();
+    await bindTag(db, tagId, { habitKey, ...options }, Date.now());
+    // Immediately, not on the next sync. The chip is in somebody's hand and the
+    // very next thing they do is tap it — a confirmation that says "Tap
+    // recorded" because the name file is a sync behind is the one moment this
+    // whole screen was built to make convincing.
+    await refreshTapLabels(db);
     return { synced: false };
   } catch (cause) {
     return { synced: false, error: describe(cause) };
@@ -217,7 +223,10 @@ export async function bindSticker(
 /** Retires a sticker. Its entries keep naming it; it stops resolving. */
 export async function retireSticker(tagId: string): Promise<LogOutcome> {
   try {
-    await unbindTag(await database(), tagId);
+    const db = await database();
+    await unbindTag(db, tagId);
+    // A retired sticker stops resolving, so it must stop being named too.
+    await refreshTapLabels(db);
     return { synced: false };
   } catch (cause) {
     return { synced: false, error: describe(cause) };

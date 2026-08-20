@@ -1,7 +1,7 @@
 import type { TagView } from '@nfc-tags/schemas';
 import { describe, expect, it } from 'vitest';
-import type { LabelSink } from './labels';
-import { labelsFrom, refreshLabels } from './labels';
+import type { BoundSticker, LabelSink } from './labels';
+import { labelsFrom, localLabels, refreshLabels } from './labels';
 
 // The contract's own shape, so a field added to it shows up here rather than in
 // a fake that quietly drifted away from what the server sends.
@@ -84,5 +84,64 @@ describe('refreshLabels', () => {
     await expect(
       refreshLabels({ tags: async () => ({ tags: [tag()] }) }, failing),
     ).resolves.toBeNull();
+  });
+});
+
+/**
+ * What a tap is called, built from what this phone holds.
+ *
+ * Two days of daily use produced one complaint: every tap said "Tap recorded"
+ * instead of naming the habit. Two defects stacked, and both were the same
+ * omission — the ownership inversion that `tag_bindings` went through had never
+ * reached this file.
+ *
+ * The file was fed from the *server's* tag list, so a sticker written on the
+ * phone had no entry at all and Kotlin fell through to its generic string. And
+ * even a sticker the server knew about would have been named by its `habit_key`
+ * — a slug the engine uses, not the word somebody chose.
+ */
+describe('localLabels', () => {
+  const habits = [
+    { key: 'hydration', name: 'Water' },
+    { key: 'reading', name: 'Read for 5 minutes' },
+  ];
+
+  const sticker = (over: Partial<BoundSticker> = {}): BoundSticker => ({
+    tagId: 'k3n9fj2mq7x1',
+    habitKey: 'hydration',
+    label: null,
+    active: true,
+    ...over,
+  });
+
+  it('names a tap with the habit as it is written, not with its key', () => {
+    // "hydration recorded" is a slug leaking into a notification. The whole
+    // point of the cache is that the confirmation reads like a sentence.
+    expect(localLabels([sticker()], habits).tags).toEqual({ k3n9fj2mq7x1: 'Water' });
+  });
+
+  it('names a sticker the server has never heard of', () => {
+    // The defect exactly. This list comes from the device now, so a chip written
+    // sixty seconds ago and never synced still names itself.
+    const minted = sticker({ tagId: 'fresh2mint99a', habitKey: 'reading' });
+    expect(localLabels([minted], habits).tags).toEqual({ fresh2mint99a: 'Read for 5 minutes' });
+  });
+
+  it('lets a per-sticker label win over the habit name', () => {
+    // Two chips can both log water and be called "kitchen" and "desk".
+    expect(localLabels([sticker({ label: 'kitchen' })], habits).tags).toEqual({
+      k3n9fj2mq7x1: 'kitchen',
+    });
+  });
+
+  it('falls back to the key rather than to nothing', () => {
+    // A slug in a notification is poor; "Tap recorded" is worse.
+    expect(localLabels([sticker({ habitKey: 'gym' })], habits).tags).toEqual({
+      k3n9fj2mq7x1: 'gym',
+    });
+  });
+
+  it('leaves out a retired sticker', () => {
+    expect(localLabels([sticker({ active: false })], habits).tags).toEqual({});
   });
 });

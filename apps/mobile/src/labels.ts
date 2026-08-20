@@ -3,8 +3,20 @@
  *
  * The chip carries an opaque id, so at the moment of a tap the phone knows *which
  * sticker* and nothing else. This is the cache that lets the confirmation say
- * "Water" instead of "Recorded": the server's tag list, flattened to
- * `id → label`, written where the Kotlin can read it in a millisecond.
+ * "Water" instead of "Tap recorded": `id → what to call it`, written where the
+ * Kotlin can read it in a millisecond.
+ *
+ * **Built from the local tables, not from the server**, and that took two goes.
+ * It used to be the server's tag list, which was right while the server minted
+ * every id and became wrong the moment stickers were written on the phone: a
+ * freshly written chip is not on the server, so it got no entry, so every tap on
+ * it said "Tap recorded". The ownership inversion that `tag_bindings` went
+ * through had simply never reached this file.
+ *
+ * The name is the habit's own `name`, not its key. `hydration` is a slug the
+ * engine uses; "Water" is what somebody called it. A per-sticker label still
+ * wins where one exists, because two chips can both log water and be called
+ * "kitchen" and "desk".
  *
  * **Staleness here is cosmetic, never corrupting.** A tap sends the tag id — never
  * a label, never an amount — so the server resolves what it means when it applies
@@ -77,6 +89,44 @@ export function labelsFrom(tags: TagRow[]): LabelFile {
   return { tags: entries };
 }
 
+/** The pieces of a habit a notification needs. Narrower than the definition. */
+export interface NamedHabit {
+  key: string;
+  name: string;
+}
+
+/** A sticker as this file needs it, which is what `listTags` already returns. */
+export interface BoundSticker {
+  tagId: string;
+  habitKey: string;
+  label: string | null;
+  active: boolean;
+}
+
+/**
+ * What every sticker on this phone should be called when it is tapped.
+ *
+ * A sticker whose habit is not in the list still gets an entry, falling back to
+ * the key: a slug in a notification is poor, and "Tap recorded" is worse. The
+ * only sticker with no entry at all is one that means nothing.
+ */
+export function localLabels(
+  tags: readonly BoundSticker[],
+  habits: readonly NamedHabit[],
+): LabelFile {
+  const names = new Map(habits.map((habit) => [habit.key, habit.name]));
+  const entries: Record<string, string> = {};
+
+  for (const tag of tags) {
+    if (!tag.active) continue;
+
+    const name = tag.label ?? names.get(tag.habitKey) ?? tag.habitKey;
+    if (name) entries[tag.tagId] = name;
+  }
+
+  return { tags: entries };
+}
+
 /**
  * The tag list, or null when the server could not be reached.
  *
@@ -126,4 +176,30 @@ export async function writeLabels(tags: TagRow[], sink: LabelSink): Promise<numb
   const file = labelsFrom(tags);
   await sink.write(JSON.stringify(file));
   return Object.keys(file.tags).length;
+}
+
+/**
+ * Writes the cache from what this device holds, and reports how many stickers
+ * the tap can now name.
+ *
+ * Takes the rows rather than a database so it stays testable in Node, and so
+ * the one caller that already has them open does not go and read them again.
+ *
+ * Never throws, for the same reason `refreshLabels` does not: this runs beside
+ * work whose actual job is delivering taps, and failing to write a *name* must
+ * never cost a tap. Being left with the previous file is exactly right — an old
+ * name beats no name.
+ */
+export async function writeLocalLabels(
+  tags: readonly BoundSticker[],
+  habits: readonly NamedHabit[],
+  sink: LabelSink,
+): Promise<number | null> {
+  try {
+    const file = localLabels(tags, habits);
+    await sink.write(JSON.stringify(file));
+    return Object.keys(file.tags).length;
+  } catch {
+    return null;
+  }
 }
