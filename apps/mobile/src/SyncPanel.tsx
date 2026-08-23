@@ -31,30 +31,41 @@ export function SyncPanel({ onChanged }: { onChanged?: () => void }) {
   const [outcome, setOutcome] = useState<SyncOutcome | null>(null);
   const [pending, setPending] = useState(0);
 
-  const sync = useCallback(async () => {
-    setBusy(true);
-    try {
-      const result = await syncNow();
-      setOutcome(result);
-      setPending(result.remaining);
-      onChanged?.();
-    } catch (cause) {
-      // Reaching here means the database itself failed, not the network — the
-      // queue swallows connectivity by design. Worth showing rather than hiding.
-      setOutcome({
-        ingest: { ingested: 0, unreadable: [], unattributed: 0 },
-        sent: 0,
-        rejected: 0,
-        remaining: pending,
-        messages: [],
-        stalled: 0,
-        reminders: { scheduled: 0, cancelled: 0, unchanged: 0 },
-        error: cause instanceof Error ? cause.message : String(cause),
-      });
-    } finally {
-      setBusy(false);
-    }
-  }, [onChanged, pending]);
+  /**
+   * `asked` is true only when a person made this happen.
+   *
+   * It is what lets a run past a backoff the queue is still holding. Opening
+   * the screen and returning to the foreground are not answers to "is the
+   * server up now?", and treating them as one would retry a dead laptop on
+   * every glance at the app.
+   */
+  const sync = useCallback(
+    async (asked = false) => {
+      setBusy(true);
+      try {
+        const result = await syncNow({ asked });
+        setOutcome(result);
+        setPending(result.remaining);
+        onChanged?.();
+      } catch (cause) {
+        // Reaching here means the database itself failed, not the network — the
+        // queue swallows connectivity by design. Worth showing rather than hiding.
+        setOutcome({
+          ingest: { ingested: 0, unreadable: [], unattributed: 0 },
+          sent: 0,
+          rejected: 0,
+          remaining: pending,
+          messages: [],
+          stalled: 0,
+          reminders: { scheduled: 0, cancelled: 0, unchanged: 0 },
+          error: cause instanceof Error ? cause.message : String(cause),
+        });
+      } finally {
+        setBusy(false);
+      }
+    },
+    [onChanged, pending],
+  );
 
   const load = useCallback(async () => {
     // Both are best-effort and neither gates the app: a refused notification
@@ -92,7 +103,9 @@ export function SyncPanel({ onChanged }: { onChanged?: () => void }) {
     const settings: Settings = { baseUrl, token };
     await writeSettings(await database(), settings);
     setPhase('ready');
-    await sync();
+    // Asked, and pointedly so: changing the address is what somebody does when
+    // the reason for the backoff was that the address was wrong.
+    await sync(true);
   }, [baseUrl, token, sync]);
 
   if (phase === 'loading') {
@@ -152,7 +165,7 @@ export function SyncPanel({ onChanged }: { onChanged?: () => void }) {
 
       {outcome ? <Outcome outcome={outcome} /> : null}
 
-      <Tappable style={styles.button} disabled={busy} onPress={() => void sync()}>
+      <Tappable style={styles.button} disabled={busy} onPress={() => void sync(true)}>
         <Text style={styles.buttonText}>{busy ? 'Syncing…' : 'Sync now'}</Text>
       </Tappable>
       <Tappable style={styles.link} onPress={() => setPhase('setup')}>
@@ -251,7 +264,17 @@ function Outcome({ outcome }: { outcome: SyncOutcome }) {
       ) : null}
 
       {outcome.stalledBecause ? (
-        <Text style={styles.warning}>Not moving: {outcome.stalledBecause}</Text>
+        <Text style={styles.warning}>
+          {outcome.retryAt ? 'Last try: ' : 'Not moving: '}
+          {outcome.stalledBecause}
+        </Text>
+      ) : null}
+
+      {outcome.retryAt ? (
+        <Text style={styles.hint}>
+          Nothing was tried this time — waiting until {clockOf(outcome.retryAt)}. "Sync now" does
+          not wait.
+        </Text>
       ) : null}
     </View>
   );
@@ -272,6 +295,11 @@ function Outcome({ outcome }: { outcome: SyncOutcome }) {
  * Not `scheduled`, which counts only what *changed* this run — an unchanged
  * plan would report zero and read as the feature having stopped working.
  */
+/** A wall clock, because "in 27 minutes" is a number nobody can plan around. */
+function clockOf(at: number): string {
+  return new Date(at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+}
+
 function reminderCount(refresh: SyncOutcome['reminders']): number {
   return refresh.scheduled + refresh.unchanged;
 }

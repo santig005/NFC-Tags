@@ -217,6 +217,42 @@ describe('retrying', () => {
     expect(drained.sent).toBe(1);
     expect(await queue.stalledCount()).toBe(0);
   });
+
+  it('does nothing on its own for an entry the ladder is still holding', async () => {
+    const h = harness({ offline: true });
+    await h.queue.tap({ tag_id: 'tag-a' });
+    await h.queue.drain();
+
+    // The server came back, and the queue has no way to know.
+    h.server.offline = false;
+
+    // This is the shape of the complaint: a drain finds nothing due, so it
+    // sends nothing and reports nothing, and the entry is still there.
+    expect((await h.queue.drain()).sent).toBe(0);
+    expect(await h.queue.pendingCount()).toBe(1);
+  });
+
+  it('brings the retry forward when a person asks for one', async () => {
+    const h = harness({ offline: true });
+    await h.queue.tap({ tag_id: 'tag-a' });
+    await h.queue.drain();
+
+    h.server.offline = false;
+
+    expect(await h.queue.retryNow()).toBe(1);
+    expect((await h.queue.drain()).sent).toBe(1);
+    expect(await h.queue.pendingCount()).toBe(0);
+  });
+
+  it('leaves alone an entry whose wait is already over', async () => {
+    // The count is what a screen would report, so it has to mean "brought
+    // forward" rather than "looked at".
+    const h = harness({ offline: true });
+    await h.queue.tap({ tag_id: 'tag-a' });
+    h.advance(120_000);
+
+    expect(await h.queue.retryNow()).toBe(0);
+  });
 });
 
 describe('what must not be retried', () => {

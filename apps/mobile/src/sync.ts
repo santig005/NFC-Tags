@@ -130,6 +130,16 @@ export interface SyncOutcome {
   reminders: ReminderRefresh;
   /** Set when the run could not even start. Never thrown: offline is normal. */
   error?: string;
+  /** Retries a person's button brought forward past their backoff. */
+  hurried?: number;
+  /**
+   * When the queue will try again on its own, when that is still ahead.
+   *
+   * Its absence is what makes `stalledBecause` a report on *this* run. Present,
+   * it says the entries were not attempted at all and the error beside it is
+   * history.
+   */
+  retryAt?: number;
   /**
    * Why the queue is not moving, taken from the entry itself.
    *
@@ -140,13 +150,19 @@ export interface SyncOutcome {
   stalledBecause?: string;
 }
 
+/** Why a sync is running, which decides whether a backoff is honoured. */
+export interface SyncRequest {
+  /** True only when a person pressed something. Never for a timer or a resume. */
+  asked?: boolean;
+}
+
 /**
  * Ingests the spool and sends what is due.
  *
  * Safe to call on any signal — app foregrounded, a button, later a `WorkManager`
  * job — because both halves are idempotent and self-limiting.
  */
-export async function syncNow(): Promise<SyncOutcome> {
+export async function syncNow(options: SyncRequest = {}): Promise<SyncOutcome> {
   const db = await database();
   const storage = new SqliteQueueStorage(db);
 
@@ -196,6 +212,14 @@ export async function syncNow(): Promise<SyncOutcome> {
   // reason to think a stalled entry's outage is over. Cheap when there are none,
   // and the only thing that ever moves them.
   const resumed = await traced('sync: resume stalled', () => queue.resume());
+
+  // And, when a person asked for this, every retry a backoff is still holding.
+  // The ladder is a guess about a server that was not answering; a finger on a
+  // button is better information than the guess. An automatic run leaves it
+  // alone — see `retryNow`.
+  const hurried = options.asked
+    ? await traced('sync: bring retries forward', () => queue.retryNow())
+    : 0;
 
   const habits = await traced('sync: push habits', () => pushHabits(db, api));
   // Stickers next, and for the same reason in the same order. An event addressed
@@ -252,10 +276,11 @@ export async function syncNow(): Promise<SyncOutcome> {
     ...(habits.pushed === 0 ? {} : { habitsPushed: habits.pushed }),
     ...(tags.pushed === 0 ? {} : { tagsPushed: tags.pushed }),
     ...(resumed === 0 ? {} : { resumed }),
+    ...(hurried === 0 ? {} : { hurried }),
     stalled: await queue.stalledCount(),
     ...(labelled === null ? {} : { labelled }),
     ...(snapshot === undefined ? {} : { snapshot }),
-    ...(await stallReason(storage, result.sent)),
+    ...(await stallReason(storage, result.sent, Date.now())),
   };
 }
 
@@ -561,14 +586,27 @@ function localRecorder(db: SqlDatabase): LocalRecorder {
 async function stallReason(
   storage: SqliteQueueStorage,
   sent: number,
-): Promise<{ stalledBecause?: string }> {
+  now: number,
+): Promise<{ stalledBecause?: string; retryAt?: number }> {
   if (sent > 0) return {};
 
-  const stuck = (await storage.all())
-    .filter((entry) => entry.status === 'pending' && entry.last_error)
+  const pending = (await storage.all()).filter((entry) => entry.status === 'pending');
+  if (pending.length === 0) return {};
+
+  const stuck = pending
+    .filter((entry) => entry.last_error)
     .sort((a, b) => b.occurred_at - a.occurred_at)[0];
 
-  return stuck?.last_error ? { stalledBecause: stuck.last_error } : {};
+  // When the soonest retry is still ahead, nothing was attempted this run — so
+  // the stored error describes a past attempt and must not be read as a report
+  // on this one. Saying when the next try is turns "the button did nothing"
+  // into a number.
+  const soonest = Math.min(...pending.map((entry) => entry.next_attempt_at));
+
+  return {
+    ...(stuck?.last_error ? { stalledBecause: stuck.last_error } : {}),
+    ...(soonest > now ? { retryAt: soonest } : {}),
+  };
 }
 
 export function buildApi(settings: Settings): ApiClient {

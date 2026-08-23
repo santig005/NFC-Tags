@@ -544,6 +544,33 @@ export class EventQueue {
     return stalled.length;
   }
 
+  /**
+   * Brings forward every retry a backoff is still holding.
+   *
+   * The counterpart to `resume` for entries that never gave up, and the same
+   * argument: the ladder is a guess about a server that was not answering, and
+   * somebody pressing a button is better information than the guess. Without
+   * this, a queue that backed off to its half-hour ceiling ignores the button
+   * entirely — the drain finds nothing due, sends nothing, and the screen shows
+   * last week's error as though it had just happened.
+   *
+   * Only for a sync a person asked for. An automatic run must keep honouring
+   * the ladder, or a phone whose server is off spends every foreground and every
+   * background wake-up discovering that again.
+   */
+  async retryNow(): Promise<number> {
+    const at = this.now();
+    const held = (await this.storage.all()).filter(
+      (entry) => entry.status === 'pending' && entry.next_attempt_at > at,
+    );
+
+    for (const entry of held) {
+      await this.storage.update(entry.client_event_id, { attempts: 0, next_attempt_at: at });
+    }
+
+    return held.length;
+  }
+
   /** Entries this device stopped retrying. Not refusals — see `resume`. */
   async stalledCount(): Promise<number> {
     return (await this.storage.all()).filter((entry) => entry.status === 'stalled').length;
