@@ -459,3 +459,9 @@ The schema comments say units are written in the singular and pluralised against
 the count, and the form's Unit field says nothing about it. The rule lives where
 only somebody reading the schema will find it, which is the wrong side of the
 screen for a rule the person has to follow.
+
+### 7.9 A settings card that prints one line per delivered tap
+Draining thirty taps rendered thirty lines of server response inside the sync
+card — "500 ml of 2 L · 1.5 L behind" thirty times, pushing everything else off
+the screen. Each line is useful when there is one; as a list it is a log where a
+summary belongs. Worth a count and the last one, with the rest behind a tap.
