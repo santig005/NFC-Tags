@@ -16,7 +16,7 @@ import { DayStrip } from '../components/DayStrip';
 import { Tappable } from '../components/Tappable';
 import type { Fetched } from '../dashboard';
 import { loadToday, logManual } from '../dashboard';
-import type { Axis, DayEntry, DayNotice, HabitState, WindowState } from '../day';
+import type { Axis, DayEntry, DayNotice, HabitState } from '../day';
 import {
   clockOf,
   dayAxis,
@@ -195,18 +195,15 @@ function Headline({
         </Text>
       )}
 
-      {/*
-        One tick per window, matching the headline above it. Per habit they
-        disagreed: the ribbon showed one amber mark for water while the number
-        counted three separate bottles.
-      */}
       <View style={styles.ribbon}>
-        {day.ticks.map((tick, index) => (
-          <View
-            key={`${tick.habitKey}-${index}`}
-            style={[styles.tick, { backgroundColor: tickColour(tick.state) }]}
-          />
-        ))}
+        {day.entries
+          .filter((row) => row.state !== 'none')
+          .map((row) => (
+            <View
+              key={row.entry.habit.key}
+              style={[styles.tick, { backgroundColor: tickColour(row.state) }]}
+            />
+          ))}
       </View>
 
       {notice?.kind === 'copy' ? (
@@ -361,7 +358,7 @@ function longDate(localDate: string): string {
   });
 }
 
-function tickColour(state: WindowState): string {
+function tickColour(state: HabitState): string {
   if (state === 'done') return colour.done;
   if (state === 'behind') return colour.behind;
   if (state === 'missed') return colour.missed;

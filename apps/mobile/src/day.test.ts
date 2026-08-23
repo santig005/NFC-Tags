@@ -124,51 +124,10 @@ describe('summariseDay', () => {
     ]);
   });
 
-  it('counts the windows the day asks for, not the habits', () => {
-    // Five windows across the three habits that apply. Counting habits made a
-    // `count` habit contribute 0 or 1 and nothing between, so two of three
-    // bottles of water read exactly like none.
-    //
-    // The weekly habit that is not due today has no window, so it is in neither
-    // number — it is neither a success nor a failure.
-    expect(day()).toMatchObject({ done: 1, applicable: 5 });
-  });
-
-  it('still counts habits when it says how many are behind', () => {
-    // Deliberately not windows. "3 behind" about one bottle of water would send
-    // somebody looking for three things; being behind is one fact about a pace.
-    expect(day().behind).toBe(1);
-  });
-
-  it('paints one tick per window, in the order of the cards', () => {
-    expect(day().ticks.map((tick) => `${tick.habitKey}:${tick.state}`)).toEqual([
-      // Its deadline passed unfilled, and the habit is behind, so the window
-      // that would fix it is the one marked for attention.
-      'late:missed',
-      'late:behind',
-      // Same shape, but nothing is owed yet: the habit is on pace, so its open
-      // window is simply open.
-      'open:missed',
-      'open:open',
-      'settled:done',
-    ]);
-  });
-
-  it('reads a window past its deadline as missed before the engine closes it', () => {
-    // A window stays `pending` for three hours past its deadline so its own late
-    // nudge can still fire. That grace is about reminders; a ribbon showing it
-    // as still winnable would be a lie about the clock.
-    const late = summariseDay(
-      {
-        local_date: '2026-07-28',
-        timezone: 'America/Bogota',
-        habits: [habit({ key: 'lapsed', windows: [window(0, at(7), at(9))] })],
-      },
-      at(10),
-    );
-
-    expect(late.ticks.map((tick) => tick.state)).toEqual(['missed']);
-    expect(late).toMatchObject({ done: 0, applicable: 1 });
+  it('counts only the habits that apply today', () => {
+    // Three apply; the weekly one that is not due today is neither a success
+    // nor a failure, so it is in neither number.
+    expect(day()).toMatchObject({ done: 1, applicable: 3, behind: 1 });
   });
 
   it('reports the soonest deadline still owed', () => {

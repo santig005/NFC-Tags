@@ -48,40 +48,11 @@ export interface DayEntry {
   state: HabitState;
 }
 
-/**
- * One thing the day asks for, in the order it asks for it.
- *
- * The headline used to count *habits*, and that was the weakest number
- * available. A `count` habit could only ever contribute 0 or 1, so two litres of
- * water drunk out of two and a half read exactly like none; five habits due
- * "before 23:59" cannot be done until they are done, so the number mostly
- * measured what time it was and jumped in the evening. And it duplicated the
- * ribbon under it.
- *
- * Windows are what the day is actually made of — `design.md`'s "the windows are
- * the plan" — so counting them makes the number move when somebody does
- * something, which is the only thing a headline on this screen is for.
- */
-export interface DayTick {
-  habitKey: string;
-  state: WindowState;
-}
-
-/** A window's state, in the same vocabulary the ribbon paints. */
-export type WindowState = 'done' | 'behind' | 'missed' | 'open';
-
 export interface DaySummary {
   entries: DayEntry[];
-  /**
-   * Windows settled today, of the windows today has. A day nothing applies to
-   * is 0 of 0.
-   *
-   * `skipped` counts as done, matching `stateOf` and the streak rule.
-   */
+  /** Of the habits that apply today. A day nothing applies to is 0 of 0. */
   done: number;
   applicable: number;
-  /** Every window today, ordered by the cards, for the ribbon to paint. */
-  ticks: DayTick[];
   behind: number;
   /** The next deadline across every habit still owed something. */
   nextDueAt: number | null;
@@ -101,44 +72,13 @@ export function summariseDay(today: TodayResponse | null, now: number): DaySumma
     )
     .filter((instant): instant is number => instant !== null);
 
-  const ticks = applicable.flatMap((row) =>
-    row.entry.windows.map((window) => ({
-      habitKey: row.entry.habit.key,
-      state: windowStateOf(window, row.state, now),
-    })),
-  );
-
   return {
     entries,
-    done: ticks.filter((tick) => tick.state === 'done').length,
-    applicable: ticks.length,
-    ticks,
-    // Still habits, deliberately. "1 behind" is about a habit needing attention;
-    // counting the windows behind on one habit would say "3 behind" about a
-    // single bottle of water and send somebody looking for three things.
+    done: applicable.filter((row) => row.state === 'done').length,
+    applicable: applicable.length,
     behind: applicable.filter((row) => row.state === 'behind').length,
     nextDueAt: deadlines.length === 0 ? null : Math.min(...deadlines),
   };
-}
-
-/**
- * What one window is, for a ribbon that now has one tick per window.
- *
- * `behind` is taken from the habit, not from the window, because being behind is
- * a fact about a pace and a single window has no pace. What it marks is the
- * windows still open on a habit that is behind — the ones that would fix it —
- * which is what a person scanning the ribbon is looking for.
- *
- * A window whose deadline has passed reads as missed whether or not the engine
- * has closed it yet. It stays `pending` for three hours past its deadline so its
- * own late nudge can still fire, and that grace is a fact about reminders rather
- * than something a ribbon should show as still winnable.
- */
-function windowStateOf(window: TodayWindow, habit: HabitState, now: number): WindowState {
-  if (window.status === 'satisfied' || window.status === 'skipped') return 'done';
-  if (window.status === 'missed') return 'missed';
-  if (Date.parse(window.due_at) <= now) return 'missed';
-  return habit === 'behind' ? 'behind' : 'open';
 }
 
 /**
