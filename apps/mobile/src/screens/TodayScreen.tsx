@@ -249,7 +249,7 @@ function OpenCard({
         //
         // Replacing the ring rather than joining it, deliberately. Two marks for
         // one fact is how a screen stops being scannable.
-        edge === null ? null : { borderLeftWidth: 4, borderLeftColor: edge },
+        edge === null ? null : { borderLeftColor: edge },
       ]}
       accessibilityRole="button"
       accessibilityLabel={`${entry.habit.name}. ${entry.message}`}
@@ -439,6 +439,16 @@ const styles = StyleSheet.create({
     gap: 9,
     borderWidth: 1,
     borderColor: colour.line,
+    /**
+     * Carried by every card, lit by a few.
+     *
+     * Widening the edge only on the cards that have a colour moved their
+     * contents three pixels right, so the urgent cards sat indented from the
+     * calm ones — in a list read down its left side, which is the one thing the
+     * edge exists to make readable. Every card reserves the width instead, and
+     * an unlit one fills it with the colour its border already is.
+     */
+    borderLeftWidth: 4,
   },
   cardAttention: { backgroundColor: colour.cardAttention },
   cardQuiet: { backgroundColor: colour.cardQuiet, paddingVertical: 11, gap: 0 },

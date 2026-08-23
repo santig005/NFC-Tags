@@ -465,3 +465,23 @@ Draining thirty taps rendered thirty lines of server response inside the sync
 card — "500 ml of 2 L · 1.5 L behind" thirty times, pushing everything else off
 the screen. Each line is useful when there is one; as a list it is a log where a
 summary belongs. Worth a count and the last one, with the rest behind a tap.
+
+### 7.10 The headline, and one thing that was tried and rejected
+`1 of 9 done` counts habits whose every window today is settled. It is accurate
+and it is the weakest number available: a `count` habit contributes 0 or 1, so
+progress inside one is invisible, and habits due at end of day cannot move it
+until they move, so for most of the day it measures the clock.
+
+**Counting windows instead was built, run on a phone, and reverted.** It fixed
+the number and broke the screen: water alone has three windows, so the ribbon
+above the cards drew three marks in three colours for one habit beside one mark
+for each of the other eight — describing the shape of one habit's schedule
+rather than the shape of the day. Being behind is one fact about one habit and
+wants to be said once.
+
+What it was reaching for is still unsolved. The state moved onto the card's own
+left edge instead (amber behind, red missed, nothing for a card with nothing to
+say), which costs no extra marks and fixed a separate defect on the way: an
+urgent card used to be drawn with an amber ring whether it was late or already
+lost, so the one distinction worth making was the one the treatment could not
+make.
