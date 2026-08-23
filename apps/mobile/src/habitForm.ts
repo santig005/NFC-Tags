@@ -32,6 +32,42 @@ export const HABIT_TYPES: { type: HabitType; label: string; hint: string }[] = [
   { type: 'quota', label: 'A few times a week', hint: 'Gym three times, any days.' },
 ];
 
+/**
+ * The offsets a form offers, in minutes from a window's own deadline.
+ *
+ * A fixed set rather than a number field, because the schema takes anything from
+ * -1440 to 1440 and almost none of it means anything: what people want is a
+ * warning shortly before, or a nudge shortly after.
+ */
+export const OFFSET_CHOICES = [-60, -30, -15, 0, 15, 30] as const;
+
+/**
+ * Those choices plus whatever this habit already holds.
+ *
+ * The union is the point. A seed file can set `offsets_minutes: [0, 20, 45]`,
+ * which is valid and has no chip — and a value with no chip is a value the
+ * screen shows as unselected and drops on the next save. That is the defect
+ * `EDITED_FIELDS` was written to end, arriving one level down, so the widget
+ * takes the same answer: what is configured is visible, whether or not anyone
+ * anticipated it.
+ */
+export function offsetChoices(selected: readonly number[]): number[] {
+  return [...new Set([...OFFSET_CHOICES, ...selected])].sort((left, right) => left - right);
+}
+
+/** An offset as a person reads it. `0` is the deadline itself, not "no offset". */
+export function offsetLabel(minutes: number): string {
+  if (minutes === 0) return 'When due';
+
+  const size = Math.abs(minutes);
+  const hours = Math.floor(size / 60);
+  const rest = size % 60;
+  const span =
+    hours === 0 ? `${rest} m` : rest === 0 ? `${hours} h` : `${hours} h ${String(rest)} m`;
+
+  return `${span} ${minutes > 0 ? 'after' : 'before'}`;
+}
+
 /** Which inputs a type actually uses. Everything else is hidden, not disabled. */
 export interface FieldSet {
   unit: boolean;

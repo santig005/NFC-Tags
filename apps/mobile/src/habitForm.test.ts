@@ -11,7 +11,16 @@ import type { HabitDefinition } from '@nfc-tags/schemas';
 import { habitDefinitionSchema } from '@nfc-tags/schemas';
 import { describe, expect, it } from 'vitest';
 import type { HabitDraft } from './habitForm';
-import { EDITED_FIELDS, fieldsFor, keyFrom, toDefinition, toDraft, touchesPlan } from './habitForm';
+import {
+  EDITED_FIELDS,
+  fieldsFor,
+  keyFrom,
+  offsetChoices,
+  offsetLabel,
+  toDefinition,
+  toDraft,
+  touchesPlan,
+} from './habitForm';
 
 const draft = (over: Partial<HabitDraft> = {}): HabitDraft => ({
   key: 'water',
@@ -271,5 +280,26 @@ describe('reminders, which the form can now set', () => {
       draft({ remindersOn: true, reminderMode: 'at', reminderTimes: [] }),
     );
     expect(result.ok).toBe(false);
+  });
+});
+
+describe('offsets a form has no chip for', () => {
+  it('shows what is configured beside what is offered', () => {
+    // `offsets_minutes: [0, 20, 45]` is valid, is what a seeded medication habit
+    // carries, and has no chip. Unless the widget grows one, the screen shows
+    // the habit as having no offsets and the next save agrees with the screen.
+    expect(offsetChoices([0, 20, 45])).toEqual([-60, -30, -15, 0, 15, 20, 30, 45]);
+  });
+
+  it('offers the standard set when nothing unusual is configured', () => {
+    expect(offsetChoices([15])).toEqual([-60, -30, -15, 0, 15, 30]);
+  });
+
+  it('names an offset the way it is read out loud', () => {
+    expect(offsetLabel(0)).toBe('When due');
+    expect(offsetLabel(20)).toBe('20 m after');
+    expect(offsetLabel(-30)).toBe('30 m before');
+    expect(offsetLabel(-60)).toBe('1 h before');
+    expect(offsetLabel(90)).toBe('1 h 30 m after');
   });
 });

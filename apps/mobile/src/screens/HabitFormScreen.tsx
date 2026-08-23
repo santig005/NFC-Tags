@@ -28,7 +28,16 @@ import { TimeField } from '../components/TimeField';
 import { TimeListField } from '../components/TimeListField';
 import { loadHabits, saveHabit, setArchived } from '../dashboard';
 import type { HabitDraft, HabitType } from '../habitForm';
-import { fieldsFor, HABIT_TYPES, keyFrom, toDefinition, toDraft, touchesPlan } from '../habitForm';
+import {
+  fieldsFor,
+  HABIT_TYPES,
+  keyFrom,
+  offsetChoices,
+  offsetLabel,
+  toDefinition,
+  toDraft,
+  touchesPlan,
+} from '../habitForm';
 import { formatTimeList, parseTimeList } from '../localTime';
 import { colour, space } from '../theme';
 
@@ -39,22 +48,6 @@ const REMINDER_MODES: { mode: 'at' | 'offsets'; label: string; hint: string }[] 
     label: 'Around each deadline',
     hint: 'Follows the window, so a day split into several is nudged several times.',
   },
-];
-
-/**
- * The offsets worth offering, in minutes from a window's own deadline.
- *
- * A fixed set rather than a number field, because the schema takes anything from
- * -1440 to 1440 and almost none of it means anything: what people actually want
- * is a warning shortly before, or a nudge shortly after.
- */
-const OFFSETS = [
-  { minutes: -60, label: '1 h before' },
-  { minutes: -30, label: '30 m before' },
-  { minutes: -15, label: '15 m before' },
-  { minutes: 0, label: 'When due' },
-  { minutes: 15, label: '15 m after' },
-  { minutes: 30, label: '30 m after' },
 ];
 
 const WEEKDAYS = [
@@ -342,25 +335,25 @@ export function HabitFormScreen({
               <View>
                 <Text style={styles.label}>Relative to when it is due</Text>
                 <View style={styles.offsets}>
-                  {OFFSETS.map((entry) => {
-                    const on = draft.reminderOffsets.includes(entry.minutes);
+                  {offsetChoices(draft.reminderOffsets).map((minutes) => {
+                    const on = draft.reminderOffsets.includes(minutes);
                     return (
                       <Tappable
-                        key={entry.minutes}
+                        key={minutes}
                         style={[styles.offset, on ? styles.dayOn : null]}
                         onPress={() =>
                           set(
                             'reminderOffsets',
                             on
-                              ? draft.reminderOffsets.filter((value) => value !== entry.minutes)
-                              : [...draft.reminderOffsets, entry.minutes].sort(
+                              ? draft.reminderOffsets.filter((value) => value !== minutes)
+                              : [...draft.reminderOffsets, minutes].sort(
                                   (left, right) => left - right,
                                 ),
                           )
                         }
                       >
                         <Text style={[styles.dayText, on ? styles.dayTextOn : null]}>
-                          {entry.label}
+                          {offsetLabel(minutes)}
                         </Text>
                       </Tappable>
                     );
