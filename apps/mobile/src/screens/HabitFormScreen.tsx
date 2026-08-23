@@ -24,10 +24,38 @@ import type { HabitDefinition } from '@nfc-tags/schemas';
 import { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { Tappable } from '../components/Tappable';
+import { TimeField } from '../components/TimeField';
+import { TimeListField } from '../components/TimeListField';
 import { loadHabits, saveHabit, setArchived } from '../dashboard';
 import type { HabitDraft, HabitType } from '../habitForm';
 import { fieldsFor, HABIT_TYPES, keyFrom, toDefinition, toDraft, touchesPlan } from '../habitForm';
+import { formatTimeList, parseTimeList } from '../localTime';
 import { colour, space } from '../theme';
+
+const REMINDER_MODES: { mode: 'at' | 'offsets'; label: string; hint: string }[] = [
+  { mode: 'at', label: 'At set times', hint: 'The same hour every day it applies.' },
+  {
+    mode: 'offsets',
+    label: 'Around each deadline',
+    hint: 'Follows the window, so a day split into several is nudged several times.',
+  },
+];
+
+/**
+ * The offsets worth offering, in minutes from a window's own deadline.
+ *
+ * A fixed set rather than a number field, because the schema takes anything from
+ * -1440 to 1440 and almost none of it means anything: what people actually want
+ * is a warning shortly before, or a nudge shortly after.
+ */
+const OFFSETS = [
+  { minutes: -60, label: '1 h before' },
+  { minutes: -30, label: '30 m before' },
+  { minutes: -15, label: '15 m before' },
+  { minutes: 0, label: 'When due' },
+  { minutes: 15, label: '15 m after' },
+  { minutes: 30, label: '30 m after' },
+];
 
 const WEEKDAYS = [
   { day: 1, label: 'M' },
@@ -54,6 +82,15 @@ const blank = (type: HabitType): HabitDraft => ({
   targetCount: '3',
   daysOfWeek: [],
   active: true,
+  // A new habit nudges by default. The opposite default would make the app a
+  // tally: the reminder is what the product is for, and asking somebody to go
+  // and switch it on is asking them to know that.
+  remindersOn: true,
+  reminderMode: type === 'count' ? 'offsets' : 'at',
+  reminderTimes: ['20:00'],
+  reminderOffsets: [0],
+  reminderMaxPerDay: '',
+  carried: {},
 });
 
 export function HabitFormScreen({
@@ -194,15 +231,24 @@ export function HabitFormScreen({
         ) : null}
         {fields.hours ? (
           <View style={styles.row}>
-            <Field label="From" value={draft.opensAt} onChange={(value) => set('opensAt', value)} />
-            <Field label="Until" value={draft.dueAt} onChange={(value) => set('dueAt', value)} />
+            <TimeField
+              label="From"
+              value={draft.opensAt}
+              onChange={(value) => set('opensAt', value)}
+            />
+            <TimeField
+              label="Until"
+              value={draft.dueAt}
+              onChange={(value) => set('dueAt', value)}
+            />
           </View>
         ) : null}
         {draft.type === 'fixed_times' ? (
-          <Field
+          <TimeListField
             label="At these times"
-            value={draft.times}
-            onChange={(value) => set('times', value)}
+            times={parseTimeList(draft.times)}
+            onChange={(times) => set('times', formatTimeList(times))}
+            empty="A habit at fixed times needs at least one."
           />
         ) : null}
         {fields.interval ? (
@@ -255,6 +301,87 @@ export function HabitFormScreen({
             </Text>
           </View>
         ) : null}
+      </View>
+
+      <View style={styles.group}>
+        <View style={styles.row}>
+          <Text style={styles.groupTitle}>Remind me</Text>
+          <Switch
+            value={draft.remindersOn}
+            onValueChange={(value) => set('remindersOn', value)}
+            accessibilityLabel="Remind me about this habit"
+          />
+        </View>
+
+        {draft.remindersOn ? (
+          <>
+            <View style={styles.modes}>
+              {REMINDER_MODES.map((entry) => (
+                <Tappable
+                  key={entry.mode}
+                  style={[
+                    styles.option,
+                    draft.reminderMode === entry.mode ? styles.optionOn : null,
+                  ]}
+                  onPress={() => set('reminderMode', entry.mode)}
+                >
+                  <Text style={styles.optionLabel}>{entry.label}</Text>
+                  <Text style={styles.optionHint}>{entry.hint}</Text>
+                </Tappable>
+              ))}
+            </View>
+
+            {draft.reminderMode === 'at' ? (
+              <TimeListField
+                label="At"
+                times={draft.reminderTimes}
+                onChange={(times) => set('reminderTimes', times)}
+                empty="Nothing will be sent until there is a time here."
+              />
+            ) : (
+              <View>
+                <Text style={styles.label}>Relative to when it is due</Text>
+                <View style={styles.offsets}>
+                  {OFFSETS.map((entry) => {
+                    const on = draft.reminderOffsets.includes(entry.minutes);
+                    return (
+                      <Tappable
+                        key={entry.minutes}
+                        style={[styles.offset, on ? styles.dayOn : null]}
+                        onPress={() =>
+                          set(
+                            'reminderOffsets',
+                            on
+                              ? draft.reminderOffsets.filter((value) => value !== entry.minutes)
+                              : [...draft.reminderOffsets, entry.minutes].sort(
+                                  (left, right) => left - right,
+                                ),
+                          )
+                        }
+                      >
+                        <Text style={[styles.dayText, on ? styles.dayTextOn : null]}>
+                          {entry.label}
+                        </Text>
+                      </Tappable>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+
+            <Field
+              label="At most, per day (blank for no limit)"
+              value={draft.reminderMaxPerDay}
+              onChange={(value) => set('reminderMaxPerDay', value)}
+              numeric
+            />
+            <Text style={styles.note}>
+              Quiet hours still apply, and a window that is already satisfied is never nudged about.
+            </Text>
+          </>
+        ) : (
+          <Text style={styles.note}>Tracked and never mentioned. The history still counts it.</Text>
+        )}
       </View>
 
       {editing ? (
@@ -387,6 +514,17 @@ const styles = StyleSheet.create({
   optionLabel: { color: colour.text, fontSize: 14, fontWeight: '600' },
   optionHint: { color: colour.dim, fontSize: 11 },
   days: { flexDirection: 'row', gap: 6, marginTop: space.xs },
+  modes: { gap: space.sm },
+  offsets: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: space.xs },
+  offset: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colour.line,
+    paddingHorizontal: space.md,
+    paddingVertical: space.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   day: {
     width: 34,
     height: 34,

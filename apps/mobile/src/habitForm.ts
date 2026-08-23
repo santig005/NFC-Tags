@@ -10,6 +10,7 @@
 
 import type { HabitDefinition, HabitPlan } from '@nfc-tags/schemas';
 import { habitDefinitionSchema } from '@nfc-tags/schemas';
+import { parseTimeList } from './localTime';
 
 export type HabitType = HabitDefinition['type'];
 
@@ -148,6 +149,36 @@ export function keyFrom(name: string, taken: readonly string[] = []): string {
   return `${base}-${Date.now().toString(36)}`;
 }
 
+/**
+ * The keys of a definition this form owns, and therefore rebuilds on every save.
+ *
+ * Everything else is *carried*: read off the definition being edited and put
+ * back untouched. The direction matters. Listing what to keep meant a field
+ * added to the schema was dropped by the next save of any habit, silently, and
+ * that is not hypothetical — `reminders` was lost this way, so raising a goal
+ * from the app switched off the habit's nudges without saying so. Listing what
+ * is *edited* inverts the failure: a new field survives by default, and the
+ * round-trip test below fails the day this list disagrees with the schema.
+ */
+export const EDITED_FIELDS = [
+  'key',
+  'name',
+  'icon',
+  'type',
+  'unit',
+  'target_value',
+  'step_value',
+  'schedule',
+  'days_of_week',
+  'active',
+] as const satisfies readonly (keyof HabitDefinition)[];
+
+/** What a draft carries through an edit without ever showing it. */
+export type CarriedFields = Partial<Omit<HabitDefinition, (typeof EDITED_FIELDS)[number]>>;
+
+/** A reminder config under construction, where every key is still optional. */
+type ReminderDraft = Partial<NonNullable<HabitDefinition['reminders']>>;
+
 export interface HabitDraft {
   key: string;
   name: string;
@@ -165,6 +196,31 @@ export interface HabitDraft {
   targetCount: string;
   daysOfWeek: number[];
   active: boolean;
+  /** Off means the habit is tracked and never nudges about it. */
+  remindersOn: boolean;
+  /**
+   * Which of the two ways of saying *when* is in use.
+   *
+   * They are alternatives in the schema rather than a preference: `at` replaces
+   * `offsets_minutes` entirely when present. A wall clock suits a habit with one
+   * deadline a day — "remind me at 20:00 if I have not read yet". An offset
+   * suits a habit whose windows close at different hours, which is every `count`
+   * habit: water spread across a day wants "fifteen minutes after each one
+   * closes", and there is no fixed time that means that.
+   */
+  reminderMode: 'at' | 'offsets';
+  /** `HH:MM` times for `at`, sorted and de-duplicated on the way out. */
+  reminderTimes: string[];
+  /** Minutes relative to a window's own deadline; negative is before it. */
+  reminderOffsets: number[];
+  /** Blank for no cap. */
+  reminderMaxPerDay: string;
+  /**
+   * Everything the widgets do not touch — reminders, colour, the dedupe and
+   * backfill windows. Opaque here on purpose: a field the form cannot show is
+   * still a field somebody configured.
+   */
+  carried: CarriedFields;
 }
 
 export type DraftResult =
@@ -207,8 +263,14 @@ export function toDefinition(draft: HabitDraft): DraftResult {
   const step = number(draft.stepValue, 'The step');
   const every = number(draft.everyDays, 'The interval');
   const count = number(draft.targetCount, 'The number of times');
+  // Zero is a real answer here — "configured, and never nudge me today" — which
+  // is not the same as no cap at all.
+  const cap = number(draft.reminderMaxPerDay, 'The daily reminder cap', true);
 
   const candidate = {
+    // First, so nothing the form owns can be shadowed by a stale copy of it,
+    // and so a field nobody here has heard of still reaches the schema.
+    ...draft.carried,
     key: draft.key,
     name: draft.name.trim(),
     ...(draft.icon.trim() === '' ? {} : { icon: draft.icon.trim() }),
@@ -219,6 +281,9 @@ export function toDefinition(draft: HabitDraft): DraftResult {
     schedule: scheduleFor(draft, { every, count, ceiling }),
     ...(draft.daysOfWeek.length > 0 ? { days_of_week: draft.daysOfWeek } : {}),
     active: draft.active,
+    // After the spread, because this is the one carried field the form has
+    // opinions about — it edits three keys of it and leaves the rest alone.
+    ...remindersFor(draft, cap, problems),
   };
 
   const parsed = habitDefinitionSchema.safeParse(candidate);
@@ -228,6 +293,48 @@ export function toDefinition(draft: HabitDraft): DraftResult {
 
   if (problems.length > 0) return { ok: false, problems: [...new Set(problems)] };
   return { ok: true, definition: parsed.data as HabitDefinition };
+}
+
+/**
+ * The reminder config a draft describes, on top of the one it came from.
+ *
+ * Partial ownership, stated plainly: the form edits `at`, `offsets_minutes` and
+ * `max_per_day`, and everything else in the config — `max_per_window`,
+ * `escalate`, `respect_quiet_hours`, `auto_mute_after_ignored` — is whatever it
+ * already was. Those have no widget, and a widget is not what decides whether a
+ * setting survives being edited.
+ *
+ * `undefined` rather than an omitted key when reminders are off, because the
+ * carried copy is spread in first and an omitted key would leave it standing.
+ */
+function remindersFor(
+  draft: HabitDraft,
+  cap: number | undefined,
+  problems: string[],
+): { reminders: ReminderDraft | undefined } {
+  if (!draft.remindersOn) return { reminders: undefined };
+
+  const config: ReminderDraft = { ...draft.carried.reminders };
+
+  if (draft.reminderMode === 'at') {
+    if (draft.reminderTimes.length === 0) {
+      problems.push('Add a time to be reminded at, or turn reminders off.');
+    }
+    config.at = parseTimeList(draft.reminderTimes.join(','));
+  } else {
+    // `at` wins over offsets wherever both are present, so choosing offsets has
+    // to actually remove it rather than merely stop writing it.
+    delete config.at;
+    if (draft.reminderOffsets.length === 0) {
+      problems.push('Choose when to be reminded, or turn reminders off.');
+    }
+    config.offsets_minutes = [...draft.reminderOffsets].sort((left, right) => left - right);
+  }
+
+  if (cap === undefined) delete config.max_per_day;
+  else config.max_per_day = cap;
+
+  return { reminders: config };
 }
 
 function scheduleFor(
@@ -264,7 +371,7 @@ function scheduleFor(
   }
 }
 
-/** A definition back into the strings a form edits. */
+/** A definition back into the strings a form edits, plus what it does not. */
 export function toDraft(definition: HabitDefinition): HabitDraft {
   const schedule = definition.schedule as Record<string, unknown>;
   const text = (value: unknown): string =>
@@ -291,7 +398,23 @@ export function toDraft(definition: HabitDefinition): HabitDraft {
     targetCount: text(schedule['target_count']),
     daysOfWeek: definition.days_of_week ?? [],
     active: definition.active,
+    remindersOn: definition.reminders !== undefined,
+    // A config that names times is in `at` mode by the schema's own rule, since
+    // `at` is what would be honoured. Anything else is offsets, including a
+    // habit that has no reminders yet and is about to be given some.
+    reminderMode: definition.reminders?.at === undefined ? 'offsets' : 'at',
+    reminderTimes: [...(definition.reminders?.at ?? [])],
+    reminderOffsets: [...(definition.reminders?.offsets_minutes ?? [0])],
+    reminderMaxPerDay: text(definition.reminders?.max_per_day),
+    carried: carriedFrom(definition),
   };
+}
+
+/** The definition minus everything the widgets rebuild. */
+function carriedFrom(definition: HabitDefinition): CarriedFields {
+  const rest: Record<string, unknown> = { ...definition };
+  for (const field of EDITED_FIELDS) delete rest[field];
+  return rest as CarriedFields;
 }
 
 /** The plan a definition would be versioned as. Mirrors `toHabitPlan`. */
