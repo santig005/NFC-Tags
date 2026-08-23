@@ -380,9 +380,10 @@ the decisions of the one before it.
    errors (§1.3, §1.4), the snackbar (§1.5, §1.6).~~ **Done 2026-08-17.**
 3. ~~**The past-day screen, which is currently wrong twice** — §1.9, §1.10.~~
    **Done 2026-08-17.**
-4. **Navigation correctness** — §1.13 is done; **§1.14 is not**, and it is the
-   one left in this group because it needs something the app still does not have:
-   a dialog primitive. §1.12 waits on the same thing.
+4. **Navigation correctness** — §1.13 is done; **§1.14 is not**, but what it was
+   waiting for now exists: `components/TimeField.tsx` carries the app's first
+   `Modal`, built for the time wheel and reusable as the confirm dialog §1.14 and
+   §1.12 both need.
 5. **Make pending work visible** — §2, and rewrite it as "backup" once
    [retiring-the-server.md](./retiring-the-server.md) step 2 lands.
 6. **The token pass** — §3.1, which makes everything after it cheaper. It has
@@ -398,3 +399,63 @@ the decisions of the one before it.
    sites on the paths touched carry roles and labels, and `DayStrip` — which
    TalkBack previously read as nothing at all — now describes itself. The sweep
    is still owed everywhere else.
+
+---
+
+## 7. A second pass on hardware, 2026-08-23
+
+Found by driving the installed release build on the phone rather than by reading
+the source, which is why none of it appears above. Recorded here as a dated
+addition instead of being folded into §1–§3, so the original audit stays
+readable as the thing it was.
+
+### 7.1 Times were typed, and the data shows it — **FIXED**
+Every time in the habit form was a `TextInput`. `localTimeSchema` accepts `8:00`
+as readily as `08:00`, so the habits list read "Once a day, before 8:00" beside
+"At 05:00" for two habits configured the same way. `TimeField` and
+`TimeListField` replace the inputs with a wheel and a set of chips, and
+`normaliseLocalTime` repairs a stored value as it passes through.
+
+### 7.2 Reminders had no screen at all — **FIXED**
+The form asked for a name, an icon, hours, days and active. Nothing about when
+the habit nudges — which is the product's whole promise, and which
+`retiring-the-server.md` had just made local. Configuring one meant editing a
+seed file and re-seeding, which mints a new account.
+
+### 7.3 The month takes seconds to draw
+`HistoryScreen` was still blank three seconds after the tab was pressed and had
+rendered by twelve. `loadMonth` runs `computeHistory` across the whole range on
+the JS thread every time the tab is opened, with no memo between visits. The
+`RefreshControl` spinner sits over the month title while it waits, so the state
+reads as broken rather than as busy — it needs a `progressViewOffset`, and the
+month needs to not be recomputed from scratch on every visit.
+
+### 7.4 The calendar says the same thing about every day
+Every day with any record draws the same amber pip, so a day that finished 8 of 9
+and a day that finished 1 of 9 are indistinguishable, and the footnote reads
+"0 of N days complete this month" for a month of real work. The pip has three
+states and the middle one absorbs almost everything. It also counts today as
+incomplete before today is over. Gradation — fill, or intensity — is the fix, and
+it belongs with the token pass in §3.1.
+
+### 7.5 "in 1.4 h"
+`TodayScreen` prints hours as a decimal. Nobody reads 1.4 h as an hour and
+twenty-five minutes; four cards showing "in 9.7 h" also say less than one card
+saying "by midnight". Either a clock time or hours and minutes.
+
+### 7.6 Settings says "Everything is on the server"
+It is the header of the sync card, and under `retiring-the-server.md` it is
+false: the phone holds the only authoritative copy, and the server is becoming a
+place backups are kept. The screen is where somebody would go to find that out,
+so it is the worst place for it to be wrong. §2's rewrite covers this.
+
+### 7.7 The spike's notification channel ships in release
+`reminder.spike` appears in the app's Android notification settings beside
+`habit-reminders` and `tap.v2`. A channel cannot be deleted once created, only
+hidden, so the fix is for the spike not to create one in a release build.
+
+### 7.8 A unit stored in the plural reads "+ 1 sessions"
+The schema comments say units are written in the singular and pluralised against
+the count, and the form's Unit field says nothing about it. The rule lives where
+only somebody reading the schema will find it, which is the wrong side of the
+screen for a rule the person has to follow.
