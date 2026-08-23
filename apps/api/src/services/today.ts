@@ -42,6 +42,7 @@ export function getToday(db: Db, user: UserRow, now: number): TodayResponse {
         habit: {
           key: habit.key,
           name: habit.name,
+          type: habit.type,
           ...(habit.icon ? { icon: habit.icon } : {}),
           ...(habit.color ? { color: habit.color } : {}),
         },

@@ -4,6 +4,7 @@ import {
   axisReference,
   dayAxis,
   editabilityOf,
+  fillOf,
   freshnessOf,
   noticeFor,
   noticeShape,
@@ -522,5 +523,54 @@ describe('noticeShape', () => {
 
   it('has nothing to say about a day with no habits on it', () => {
     expect(noticeShape([])).toEqual({ perCard: true, shared: null });
+  });
+});
+
+describe('fillOf', () => {
+  const withProgress = (over: Record<string, unknown>, type?: string) =>
+    fillOf({
+      ...habit(),
+      habit: { key: 'k', name: 'k', ...(type === undefined ? {} : { type }) },
+      progress: { ...habit().progress, ...over },
+    } as never);
+
+  it('shows a quantity as the fraction of it that is done', () => {
+    // The number the card is already saying out loud: "800 ml of 2 L".
+    expect(withProgress({ done: 800, target: 2000 })).toBeCloseTo(0.4);
+  });
+
+  it('shows a weekly quota as sessions done of sessions wanted', () => {
+    // Its one window is not satisfied until the third session, so counting
+    // windows would draw two thirds of a week's work as nothing.
+    expect(
+      withProgress({ done: 2, target: 3, windows_satisfied: 0, windows_total: 1 }),
+    ).toBeCloseTo(2 / 3);
+  });
+
+  it('refuses to fill a ceiling as it is approached', () => {
+    // The reason `type` is on the summary at all. Two of three permitted coffees
+    // is not two thirds of an achievement, and a bar filling toward the limit
+    // would draw the worst version of the day as the most complete one.
+    expect(
+      withProgress({ done: 2, target: 3, windows_satisfied: 0, windows_total: 1 }, 'limit'),
+    ).toBe(0);
+  });
+
+  it('falls back to windows for a habit with no quantity', () => {
+    expect(withProgress({ done: 0, target: null, windows_satisfied: 1, windows_total: 2 })).toBe(
+      0.5,
+    );
+  });
+
+  it('falls back to windows for a payload from a build that predates the type', () => {
+    // `type` is optional so an older cached answer still parses, and its absence
+    // has to read as "count windows" rather than as an error.
+    expect(withProgress({ done: 0, target: null, windows_satisfied: 1, windows_total: 1 })).toBe(1);
+  });
+
+  it('never leaves the bar, however the numbers arrive', () => {
+    expect(withProgress({ done: 3000, target: 2000 })).toBe(1);
+    expect(withProgress({ done: -5, target: 2000 })).toBe(0);
+    expect(withProgress({ done: 1, target: 0, windows_satisfied: 0, windows_total: 0 })).toBe(0);
   });
 });

@@ -43,6 +43,38 @@ export function stateOf(entry: TodayHabit, now: number): HabitState {
   return winnable ? 'open' : 'missed';
 }
 
+/**
+ * How far through today this habit is, as 0..1, for a mark that can be partly
+ * filled.
+ *
+ * The headline counts habits and a habit is done or it is not, which is right
+ * for a number and leaves two litres of water drunk out of two and a half
+ * reading exactly like none. Counting windows instead was tried and reverted —
+ * §7.10 — because it put three marks in three colours on the screen for one
+ * habit. A single mark that is *part full* says the same thing without spending
+ * another mark: one habit, one tick, and the tick knows how far along it is.
+ *
+ * `limit` is the reason this takes the type. A ceiling's `target` is the most
+ * you may have, so filling toward it would draw a coffee curfew as an
+ * achievement — the fuller the bar the worse the day. A ceiling has no progress
+ * to show, only whether it still holds, so it is all or nothing.
+ *
+ * Everything else prefers `done / target`, which is the sentence the card is
+ * already showing ("800 ml of 2 L", "2 of 3 this week"). Windows are the
+ * fallback for habits with no quantity at all, and for a payload from a build
+ * that predates the type.
+ */
+export function fillOf(entry: TodayHabit): number {
+  const { progress } = entry;
+  const byWindow =
+    progress.windows_total === 0 ? 0 : progress.windows_satisfied / progress.windows_total;
+
+  if (entry.habit.type === 'limit') return byWindow;
+  if (progress.target === null || progress.target <= 0) return byWindow;
+
+  return Math.max(0, Math.min(1, progress.done / progress.target));
+}
+
 export interface DayEntry {
   entry: TodayHabit;
   state: HabitState;

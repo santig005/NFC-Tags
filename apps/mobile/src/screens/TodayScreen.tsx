@@ -20,6 +20,7 @@ import type { Axis, DayEntry, DayNotice, HabitState } from '../day';
 import {
   clockOf,
   dayAxis,
+  fillOf,
   freshnessOf,
   noticeFor,
   paceOf,
@@ -195,6 +196,16 @@ function Headline({
         </Text>
       )}
 
+      {/*
+        One tick per habit — and the tick is that habit's day. The part that is
+        done is green; what is left carries the colour of how it is going.
+
+        Which is what lets a mark show progress without spending a second mark on
+        it. The headline can only say done or not done about a whole habit, so
+        eight hundred millilitres of two litres read as nothing; here it is a
+        tick that is two fifths green and three fifths amber. A habit with
+        nothing to divide is 0% or 100% green and looks exactly as it did.
+      */}
       <View style={styles.ribbon}>
         {day.entries
           .filter((row) => row.state !== 'none')
@@ -202,7 +213,9 @@ function Headline({
             <View
               key={row.entry.habit.key}
               style={[styles.tick, { backgroundColor: tickColour(row.state) }]}
-            />
+            >
+              <View style={[styles.tickDone, { width: `${fillOf(row.entry) * 100}%` }]} />
+            </View>
           ))}
       </View>
 
@@ -416,7 +429,8 @@ const styles = StyleSheet.create({
   subline: { color: colour.muted, fontSize: 13 },
   sublineHot: { color: colour.behind, fontWeight: '600' },
   ribbon: { flexDirection: 'row', gap: 3, marginTop: space.xs },
-  tick: { flex: 1, height: 4, borderRadius: 2 },
+  tick: { flex: 1, height: 4, borderRadius: 2, overflow: 'hidden' },
+  tickDone: { height: '100%', backgroundColor: colour.done },
   stale: { color: colour.dim, fontSize: 11, marginTop: space.xs },
   // Loud on purpose. The previous version of this was a dim footnote, and a dim
   // footnote is exactly how eighteen hours of wrong numbers went unnoticed.

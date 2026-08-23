@@ -177,6 +177,7 @@ async function describeHabit(
     habit: {
       key: stored.key,
       name: stored.definition.name,
+      type: stored.definition.type,
       ...(stored.definition.icon ? { icon: stored.definition.icon } : {}),
       ...(stored.definition.color ? { color: stored.definition.color } : {}),
     },
@@ -211,6 +212,7 @@ function unplanned(stored: StoredHabit, localDate: LocalDate): TodayHabit {
     habit: {
       key: stored.key,
       name: stored.definition.name,
+      type: stored.definition.type,
       ...(stored.definition.icon ? { icon: stored.definition.icon } : {}),
       ...(stored.definition.color ? { color: stored.definition.color } : {}),
     },

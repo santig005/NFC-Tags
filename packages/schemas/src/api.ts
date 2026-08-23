@@ -93,6 +93,19 @@ export const habitSummarySchema = z.object({
   name: z.string(),
   icon: z.string().optional(),
   color: z.string().optional(),
+  /**
+   * What kind of habit this is, for a client deciding how to *draw* progress.
+   *
+   * The numbers beside it are not enough on their own, and a ceiling is why: a
+   * `limit` habit's `target` is the most you may have, so `done / target`
+   * approaching 1 means approaching failure, and anything that fills a bar with
+   * it draws hitting your coffee limit as an achievement. Nothing else in
+   * `progress` distinguishes that case.
+   *
+   * Optional so a payload cached by an older build still parses, and so the
+   * absence reads as "fall back to counting windows" rather than as an error.
+   */
+  type: habitTypeSchema.optional(),
 });
 
 export const achievementSchema = z.object({
