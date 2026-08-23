@@ -232,11 +232,25 @@ function OpenCard({
 }) {
   const { entry, state } = row;
   const attention = state === 'behind' || state === 'missed';
+  const edge = edgeColour(state);
   const pace = paceOf(entry, now);
 
   return (
     <Tappable
-      style={[styles.card, attention ? styles.cardAttention : null]}
+      style={[
+        styles.card,
+        attention ? styles.cardAttention : null,
+        // The state, on the card that owns it. An outline said "this one" and
+        // nothing more — `behind` and `missed` drew the same amber ring, so the
+        // one distinction worth making on this screen was the one it could not
+        // make. An edge can hold a colour, and the edge is where the eye already
+        // is: down the left of a list it reads as a column without anybody
+        // reading a word of it.
+        //
+        // Replacing the ring rather than joining it, deliberately. Two marks for
+        // one fact is how a screen stops being scannable.
+        edge === null ? null : { borderLeftWidth: 4, borderLeftColor: edge },
+      ]}
       accessibilityRole="button"
       accessibilityLabel={`${entry.habit.name}. ${entry.message}`}
       onPress={onOpen}
@@ -358,6 +372,27 @@ function longDate(localDate: string): string {
   });
 }
 
+/**
+ * The colour of a card's left edge, or null for a card with nothing to say.
+ *
+ * `open` gets no edge on purpose. Most cards are open most of the day, and a
+ * column of grey bars would add weight to the screen while carrying no
+ * information — the same rule the calendar follows when it draws a day with no
+ * record as neither a success nor a failure.
+ *
+ * `done` never reaches here: a settled habit is rendered by the quiet card in
+ * the section below, which is already grey.
+ *
+ * The colour is never the only thing saying this. Every card whose edge is lit
+ * also says it in words — "800 ml behind", "0 logged" in red — because a 4dp bar
+ * is not a signal somebody who cannot separate amber from red can read.
+ */
+function edgeColour(state: HabitState): string | null {
+  if (state === 'behind') return colour.behind;
+  if (state === 'missed') return colour.missed;
+  return null;
+}
+
 function tickColour(state: HabitState): string {
   if (state === 'done') return colour.done;
   if (state === 'behind') return colour.behind;
@@ -405,7 +440,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colour.line,
   },
-  cardAttention: { backgroundColor: colour.cardAttention, borderColor: colour.lineAttention },
+  cardAttention: { backgroundColor: colour.cardAttention },
   cardQuiet: { backgroundColor: colour.cardQuiet, paddingVertical: 11, gap: 0 },
 
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: 9 },
