@@ -10,6 +10,7 @@
 
 import type { HabitDefinition, HabitPlan } from '@nfc-tags/schemas';
 import { habitDefinitionSchema } from '@nfc-tags/schemas';
+import { canMirror } from './health';
 import { parseTimeList } from './localTime';
 
 export type HabitType = HabitDefinition['type'];
@@ -207,6 +208,7 @@ export const EDITED_FIELDS = [
   'schedule',
   'days_of_week',
   'active',
+  'health_record',
 ] as const satisfies readonly (keyof HabitDefinition)[];
 
 /** What a draft carries through an edit without ever showing it. */
@@ -251,6 +253,8 @@ export interface HabitDraft {
   reminderOffsets: number[];
   /** Blank for no cap. */
   reminderMaxPerDay: string;
+  /** Whether this habit also writes into Health Connect, and as what. */
+  healthRecord: 'none' | 'hydration';
   /**
    * Everything the widgets do not touch — reminders, colour, the dedupe and
    * backfill windows. Opaque here on purpose: a field the form cannot show is
@@ -315,6 +319,7 @@ export function toDefinition(draft: HabitDraft): DraftResult {
     ...(target === undefined ? {} : { target_value: target }),
     ...(step === undefined ? {} : { step_value: step }),
     schedule: scheduleFor(draft, { every, count, ceiling }),
+    ...(draft.healthRecord === 'none' ? {} : { health_record: draft.healthRecord }),
     ...(draft.daysOfWeek.length > 0 ? { days_of_week: draft.daysOfWeek } : {}),
     active: draft.active,
     // After the spread, because this is the one carried field the form has
@@ -325,6 +330,13 @@ export function toDefinition(draft: HabitDraft): DraftResult {
   const parsed = habitDefinitionSchema.safeParse(candidate);
   if (!parsed.success) {
     for (const issue of parsed.error.issues) problems.push(issue.message);
+  }
+
+  // Refused at save rather than discovered later. A habit that says it mirrors
+  // and whose unit cannot be converted writes nothing, silently, forever — which
+  // is how somebody believes their water is in Health Connect for a month.
+  if (parsed.success && !canMirror(parsed.data as HabitDefinition)) {
+    problems.push('Health Connect needs a unit it can measure: use ml or L.');
   }
 
   if (problems.length > 0) return { ok: false, problems: [...new Set(problems)] };
@@ -442,6 +454,7 @@ export function toDraft(definition: HabitDefinition): HabitDraft {
     reminderTimes: [...(definition.reminders?.at ?? [])],
     reminderOffsets: [...(definition.reminders?.offsets_minutes ?? [0])],
     reminderMaxPerDay: text(definition.reminders?.max_per_day),
+    healthRecord: definition.health_record ?? 'none',
     carried: carriedFrom(definition),
   };
 }

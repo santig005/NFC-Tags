@@ -1,6 +1,7 @@
 const {
   withAndroidManifest,
   withAppBuildGradle,
+  withMainApplication,
   withProjectBuildGradle,
 } = require('expo/config-plugins');
 
@@ -22,7 +23,47 @@ function withSpikes(config) {
   let next = withMinSdkForHealthConnect(config);
   next = withSpikeDependencies(next);
   next = withSpikeManifest(next);
+  next = withHealthConnectPackage(next);
   return next;
+}
+
+/**
+ * Registers `HealthConnectPackage` with React Native.
+ *
+ * By patching the generated `MainApplication.kt`, which is the same technique
+ * every other native edit here uses and for the same reason: that file is build
+ * output, and its package list is a `by lazy` on the base class, so
+ * `InstrumentedApplication` cannot append to it without re-declaring the whole
+ * React host — the one thing that subclass exists to avoid re-declaring.
+ *
+ * The anchor is Expo's own placeholder comment, which is there precisely for
+ * this. Failing loudly when it moves is deliberate: silently not registering the
+ * package would show up as `NativeModules.NfcTagsHealth` being undefined at
+ * runtime, on a device, hours later.
+ */
+function withHealthConnectPackage(config) {
+  const anchor = '// add(MyReactNativePackage())';
+  const line = 'add(HealthConnectPackage())';
+
+  return withMainApplication(config, (cfg) => {
+    if (cfg.modResults.contents.includes(line)) return cfg;
+
+    if (!cfg.modResults.contents.includes(anchor)) {
+      throw new Error(
+        `[withSpikes] could not find the package-list anchor in MainApplication.kt. ` +
+          `Health Connect would build and then be missing at runtime.`,
+      );
+    }
+
+    cfg.modResults.contents = cfg.modResults.contents.replace(
+      anchor,
+      `${anchor}
+          // Added by plugins/withSpikes.js.
+          ${line}`,
+    );
+
+    return cfg;
+  });
 }
 
 /**

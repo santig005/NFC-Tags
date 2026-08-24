@@ -42,6 +42,7 @@ const draft = (over: Partial<HabitDraft> = {}): HabitDraft => ({
   reminderTimes: [],
   reminderOffsets: [0],
   reminderMaxPerDay: '',
+  healthRecord: 'none',
   carried: {},
   ...over,
 });
@@ -185,6 +186,7 @@ describe('what an edit must not destroy', () => {
     backfill_hours: 12,
     days_of_week: [1, 2, 3, 4, 5, 6, 7],
     active: true,
+    health_record: 'hydration',
   });
 
   const rebuild = (over: Partial<HabitDraft> = {}): HabitDefinition => {

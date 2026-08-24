@@ -112,6 +112,18 @@ export async function traced<T>(name: string, run: () => Promise<T>): Promise<T>
   }
 }
 
+/**
+ * Something that went wrong without anything throwing.
+ *
+ * For a path that is deliberately allowed to fail — a mirror, a best-effort
+ * refresh — where swallowing the error is right and losing it is not. It lands
+ * in Diagnostics beside the timings, in the colour a failure gets, which is the
+ * one place somebody goes when a number on a screen disagrees with reality.
+ */
+export function note(name: string, detail: string): void {
+  record({ name, ms: 0, at: Date.now(), depth: 0, failed: detail });
+}
+
 /** For work that is not a single call — a screen's whole render pass. */
 export function mark(name: string, ms: number): void {
   record({ name, ms, at: Date.now() - ms, depth: 0 });

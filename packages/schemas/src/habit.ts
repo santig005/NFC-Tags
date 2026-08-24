@@ -130,6 +130,22 @@ export const habitDefinitionSchema = z
     schedule: scheduleSchema,
     reminders: reminderConfigSchema.optional(),
     /**
+     * Which Health Connect record this habit also writes, when it writes one.
+     *
+     * Opt-in per habit and never inferred. Guessing from `unit` would be free
+     * and wrong the day somebody measures a dose of medicine in millilitres:
+     * that is a habit whose unit is a volume and which has nothing to do with
+     * hydration, and the cost of being wrong is silently putting it in somebody's
+     * health record.
+     *
+     * An enum with one member on purpose. Sleep and exercise are *readable* from
+     * Health Connect, which would let a window close with no tap behind it — a
+     * different feature needing a new `health` event source and a decision about
+     * whether a sensor carries the authority a deliberate gesture does. Writing
+     * is the half that is only ever additive.
+     */
+    health_record: z.enum(['hydration']).optional(),
+    /**
      * How long after a hardware tap another tap of the same habit is treated as
      * a bounced read rather than a second entry.
      *

@@ -83,6 +83,7 @@ const blank = (type: HabitType): HabitDraft => ({
   reminderTimes: ['20:00'],
   reminderOffsets: [0],
   reminderMaxPerDay: '',
+  healthRecord: 'none',
   carried: {},
 });
 
@@ -376,6 +377,24 @@ export function HabitFormScreen({
           <Text style={styles.note}>Tracked and never mentioned. The history still counts it.</Text>
         )}
       </View>
+
+      {fields.unit ? (
+        <View style={styles.group}>
+          <View style={styles.row}>
+            <Text style={styles.groupTitle}>Also record in Health Connect</Text>
+            <Switch
+              value={draft.healthRecord === 'hydration'}
+              onValueChange={(on) => set('healthRecord', on ? 'hydration' : 'none')}
+              accessibilityLabel="Also record this habit in Health Connect"
+            />
+          </View>
+          <Text style={styles.note}>
+            {draft.healthRecord === 'hydration'
+              ? 'Each entry is written as water, in millilitres, and removed again if you undo it. Needs a unit of ml or L.'
+              : 'Off. Nothing about this habit leaves the phone for Health Connect.'}
+          </Text>
+        </View>
+      ) : null}
 
       {editing ? (
         <View style={styles.group}>

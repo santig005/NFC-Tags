@@ -17,6 +17,7 @@ import { isBouncedRead, resolveLocalDate } from '@nfc-tags/core';
 import type { CreateHabitRequestInput } from '@nfc-tags/schemas';
 import * as SQLite from 'expo-sqlite';
 import { resolveBinding } from './bindings';
+import { mirrorRecent } from './healthSync';
 import type { IngestResult, LocalRecorder, SpoolEntry } from './ingest';
 import { ingestSpool } from './ingest';
 import { fetchTags, writeLocalLabels } from './labels';
@@ -132,6 +133,8 @@ export interface SyncOutcome {
   error?: string;
   /** Retries a person's button brought forward past their backoff. */
   hurried?: number;
+  /** Entries offered to Health Connect this run, of the last two days. */
+  mirrored?: number;
   /**
    * When the queue will try again on its own, when that is still ahead.
    *
@@ -260,6 +263,13 @@ export async function syncNow(options: SyncRequest = {}): Promise<SyncOutcome> {
   // used to be fed from the server's tag list.
   const labelled = await refreshTapLabels(db);
 
+  // Re-offers the last two days to Health Connect. Not a retry queue: the same
+  // entries, deduplicated by the key that wrote them, so a permission granted
+  // this morning back-fills yesterday and nothing is ever written twice.
+  const mirrored = await traced('sync: mirror to health', () =>
+    mirrorRecent(db, Date.now()).catch(() => ({ written: 0, unconvertible: 0, blocked: null })),
+  );
+
   const snapshot = await traced('sync: import snapshot', () => pullSnapshot(db, api));
 
   // Last, because the plan is computed from the day and the day just changed:
@@ -277,6 +287,7 @@ export async function syncNow(options: SyncRequest = {}): Promise<SyncOutcome> {
     ...(tags.pushed === 0 ? {} : { tagsPushed: tags.pushed }),
     ...(resumed === 0 ? {} : { resumed }),
     ...(hurried === 0 ? {} : { hurried }),
+    ...(mirrored.written === 0 ? {} : { mirrored: mirrored.written }),
     stalled: await queue.stalledCount(),
     ...(labelled === null ? {} : { labelled }),
     ...(snapshot === undefined ? {} : { snapshot }),

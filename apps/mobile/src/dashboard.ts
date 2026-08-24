@@ -14,6 +14,7 @@ import { readCache, writeCache } from './cache';
 import type { BackfillPolicy } from './day';
 import type { DayRollup } from './engine';
 import { computeDay, computeHistory, computeToday, listEntries } from './engine';
+import { mirrorOne, unmirrorOne } from './healthSync';
 import { rangeFor } from './month';
 import { SqliteQueueStorage } from './queueStorage';
 import type { Settings } from './settings';
@@ -336,6 +337,12 @@ export async function logManual(habitKey: string, value?: number): Promise<LogOu
     value: value ?? (await stepValueOf(db, habitKey, stored.occurred_at)),
   });
 
+  // After the local write and never before it: Health Connect is a mirror, and
+  // a mirror is not allowed to fail a log. Guarded again here because the entry
+  // is already stored, so there is nothing a caller could usefully do about it —
+  // and every sync re-offers the last two days, so a failure here repairs itself.
+  await mirrorOne(db, stored.client_event_id).catch(() => undefined);
+
   // The day just changed, so the nudges about it may have stopped being
   // deserved. Unguarded: a manual log is stamped now, so it is always today.
   await replanReminders(db);
@@ -388,6 +395,11 @@ export async function undoEntry(clientEventId: string): Promise<LogOutcome> {
     // happened and the row is what says which day this touched.
     const occurredAt = await occurredAtOf(db, clientEventId);
     await voidLocalEvent(db, clientEventId, Date.now());
+
+    // And out of Health Connect, by the same key that put it there. An entry
+    // that was never mirrored — made before this existed, or while the
+    // permission was refused — has nothing to remove and has still succeeded.
+    await unmirrorOne(clientEventId).catch(() => undefined);
 
     // Taking back today's water re-opens the window it filled, so the nudge it
     // retired has to come back. Guarded: undoing something from March cannot.
