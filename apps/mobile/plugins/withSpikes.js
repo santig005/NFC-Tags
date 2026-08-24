@@ -147,6 +147,11 @@ function withSpikeManifest(config) {
       // Spike 3.
       'android.permission.health.WRITE_HYDRATION',
       'android.permission.health.READ_HYDRATION',
+      // Spike 4 asks whether anything on this phone writes sleep at all, which
+      // decides whether a habit fed by a watch is a feature or a wish. Read
+      // only, and deliberately without `WRITE_SLEEP`: nothing here may alter a
+      // sleep history, so the permission to do it is not requested.
+      'android.permission.health.READ_SLEEP',
     ]);
 
     application.receiver = (application.receiver ?? []).filter(
@@ -185,18 +190,22 @@ function withSpikeManifest(config) {
       },
     );
 
+    const spikeActivities = ['.HealthSpikeActivity', '.SleepProbeActivity'];
+
     application.activity = (application.activity ?? []).filter(
-      (entry) => entry.$?.['android:name'] !== '.HealthSpikeActivity',
+      (entry) => !spikeActivities.includes(String(entry.$?.['android:name'] ?? '')),
     );
 
-    application.activity.push({
-      $: {
-        'android:name': '.HealthSpikeActivity',
-        'android:exported': 'true',
-        'android:theme': '@android:style/Theme.Translucent.NoTitleBar',
-        'android:excludeFromRecents': 'true',
-      },
-    });
+    for (const name of spikeActivities) {
+      application.activity.push({
+        $: {
+          'android:name': name,
+          'android:exported': 'true',
+          'android:theme': '@android:style/Theme.Translucent.NoTitleBar',
+          'android:excludeFromRecents': 'true',
+        },
+      });
+    }
 
     // Health Connect requires an entry point that explains why the app wants
     // health data. Without it the permission sheet can refuse to appear at all.
