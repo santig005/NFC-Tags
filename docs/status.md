@@ -3,7 +3,7 @@
 **Updated:** 2026-08-23
 **Branch:** `goals-that-evolve`, **not merged** — it is a long way ahead of
 `main` and most of what follows describes it rather than `main`.
-**Tests:** 907 passing — core 235, schemas 47, client 61, api 225, mobile 339.
+**Tests:** 924 passing — core 235, schemas 47, client 61, api 225, mobile 356.
 **`pnpm verify` is the gate**: build, typecheck, test, lint, and the boundary
 check that holds `apps/api`'s imports of `@nfc-tags/core` to a falling budget. It
 runs in CI and takes about a minute locally. `pnpm --filter @nfc-tags/mobile
@@ -348,6 +348,9 @@ These are load-bearing. Change them deliberately, not by accident.
 | **A failing sync costs about half a minute of serial timeouts, every foreground** | Measured 2026-08-23 from *Settings → Diagnostics* on a phone whose server had moved. Each dead request costs ~2.3 s of connect timeout, and `pushTags` issues one `GET /v1/tags/:id/bind` per sticker in sequence — 13.8 s at worst for eight stickers, against ~96 s total across seven attempts. `pushHabits`, the drain and the snapshot each add one more. It runs on mount, on foreground and every 15 minutes, which makes being unable to reach the server expensive rather than merely quiet. Most of it dies with the server (retiring-the-server §4), so this is an argument for the deletion rather than for a concurrency fix. |
 | **Health Connect is a spike, not an integration** | Worth stating because the phone carries granted `READ_HYDRATION` and `WRITE_HYDRATION` permissions and a few hundred millilitres of real-looking data, and both are the spike's own doing. `HealthSpikeActivity` is launched by `adb` and wired to nothing: no tap and no manual entry reaches Health Connect. What the spike settled — it works, it costs 84.7 ms cold and 4.8 ms warm, and it deduplicates on `clientRecordId`, which is the tap's own `client_event_id` — is in [where-the-engine-runs.md](./where-the-engine-runs.md) §3.3. The work left is wiring, not discovery. |
 | ~~**A person's sync could not outrun the backoff**~~ | **Fixed 2026-08-23.** After an outage long enough to reach the ladder's half-hour ceiling, "Sync now" found nothing due and sent nothing, three times in a row, against a server answering in 40 ms. `resume()` moved only `stalled` entries; `retryNow()` now brings held retries forward and `syncNow` takes `{ asked }` so only a person triggers it — an automatic run keeps honouring the ladder, since each dead request costs 2.3 s. The panel also stopped reading a stored `last_error` as a report on the run that just happened, and says when the queue will try by itself. |
+| **The phone cannot skip a day at all** | `skipped` is written by `POST /v1/windows/:id/skip` and by the server's surplus-window trim, and by nothing on the device. So §2.2's "the backup must carry skips" is currently vacuous here: there is nothing to carry. It is a missing feature before it is an export defect, and the escape hatch the streak rules already respect does not exist where the writer is about to be. When it arrives it belongs in the log as `source: 'skip'`, keyed to a habit and a day rather than to a window id — a window id is derived and moves when a goal changes. |
+| **Achievements exist only on the server** | No table on the phone, so §2.2's second property is vacuous here too, for the same reason. `achievements` and `summariseWeek` are the two engine pieces whose only caller is the server (§4 step 7): each needs a phone consumer or an explicit decision to shelve it, and the backup cannot carry what nothing produces. |
+| **A backup taken on the phone loses the correction envelope** | `exportedEventSchema` carries `corrected_for` and `entered_at` — [editing-a-past-day.md](./editing-a-past-day.md) §1's audit mark, saying an entry was placed on a past day by hand and when the claim was made. The server stores them on the event row; the phone's `events` table has no such columns, and the envelope lives only on the queue entry that carried the edit outward, which is pruned once sent. `buildBackup` emits null so the shape stays honest, which means a restore cannot tell a tap from a correction. Two columns and a write in `logPastDay`. |
 | **SQLite, not Postgres** | Deliberate, to start without infrastructure. All SQL is in the service layer and instants are integers, so the move is a schema swap. |
 
 ---
@@ -365,7 +368,17 @@ writer is what dissolves it. The moment stickers go onto bottles and the app
 enters daily use, this phone holds the only copy of a log worth having, and there
 is no off-device copy today. Nothing else in this list should be started first.
 
-1. **Backup and restore.** §2.2, and the one thing everything after it waits on:
+1. **Backup and restore.** §2.2, and the one thing everything after it waits on.
+   **Half of it landed 2026-08-23**: `apps/mobile/src/backup.ts` builds a
+   versioned blob — the export plus `tag_bindings` — and puts one back, tested by
+   restoring into a database that has never seen it and round-tripping. What is
+   left is the part that makes it a backup rather than a function: **an upload
+   destination, append-only and retained** (decision 3), **a run that does not
+   need the app to be opened** (§2.2 property 3), and **a failure that is
+   visible** — the silence that cost a week of sync is the same silence a backup
+   uploader would have, and there it costs the only copy. The original wording
+   follows, and two of its four properties turned out to be missing features
+   rather than export defects (§3):
    the deletion is what makes the phone the only copy, so this has to land first.
    Three properties the current export lacks — it must carry skips (preferably by
    making a skip a row in the log, `source: 'skip'`, which also settles
