@@ -637,6 +637,62 @@ export const exportResponseSchema = z.object({
   events: z.array(exportedEventSchema),
 });
 
+/**
+ * The version stamped inside a backup, by the phone that wrote it.
+ *
+ * `retiring-the-server.md` decision 2: the snapshot is opaque to the server and
+ * versioned by the phone. A server that cannot read a snapshot must never be the
+ * reason a restore fails, which means the only thing that ever needs to
+ * understand this number is the code doing the restoring.
+ *
+ * Raise it when a restore would read an older blob wrongly — not when a field is
+ * added that an older reader can ignore.
+ */
+export const BACKUP_SCHEMA_VERSION = 1;
+
+/**
+ * Which chip means what, which is the difference between restoring a log and
+ * restoring a system.
+ *
+ * Absent from the export, and invisible while `GET /v1/tags` refills the table
+ * on the next sync — but that endpoint is the server acting as an authority over
+ * what a sticker means, which is the role §1 removes. Without it a restore onto
+ * a wiped phone brings back the history and the goals and leaves every chip
+ * already stuck to a bottle resolving to nothing.
+ */
+export const backupBindingSchema = z.object({
+  tag_id: tagIdSchema,
+  habit_key: slugSchema,
+  /** What this sticker is called, when it is called anything. */
+  label: z.string().nullable(),
+  /** What this sticker is worth, when it differs from the habit's step. */
+  value_override: z.number().nullable(),
+  /** A retired sticker is kept: its taps are in the log and must resolve. */
+  active: z.boolean(),
+  bound_at: isoDateTimeSchema,
+});
+
+/**
+ * Everything a wiped phone needs to become this phone again.
+ *
+ * A superset of the export rather than a replacement, so `importSnapshot` keeps
+ * taking what it always took and a restore is the same code path as a sync's
+ * pull. What the export does not carry is here.
+ *
+ * Two of `retiring-the-server.md` §2.2's four properties are not fields at all,
+ * and one that is — skips — has nothing to carry yet: `skipped` is written only
+ * by the server, so a phone that is about to become the only writer cannot
+ * produce one. Achievements are the same story. Both are recorded in §2.2 as
+ * export defects, and on the phone they are missing features first.
+ */
+export const backupSnapshotSchema = exportResponseSchema.extend({
+  schema_version: z.number().int().positive(),
+  tag_bindings: z.array(backupBindingSchema).default([]),
+});
+
+export type BackupBinding = z.infer<typeof backupBindingSchema>;
+export type BackupSnapshot = z.infer<typeof backupSnapshotSchema>;
+
 export type HabitPlan = z.infer<typeof habitPlanSchema>;
 export type HabitVersion = z.infer<typeof habitVersionSchema>;
 export type ExportedHabit = z.infer<typeof exportedHabitSchema>;
