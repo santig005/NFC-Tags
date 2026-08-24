@@ -22,6 +22,7 @@ import {
   dayAxis,
   fillOf,
   freshnessOf,
+  logStepOf,
   noticeFor,
   paceOf,
   stripSaysSomething,
@@ -82,10 +83,10 @@ export function TodayScreen({ onOpenHabit }: { onOpenHabit: (habitKey: string) =
    * changed — a failure with no symptom at all.
    */
   const log = useCallback(
-    async (entry: TodayHabit) => {
+    async (entry: TodayHabit, value?: number) => {
       setBusy(entry.habit.key);
       try {
-        announce(await logManual(entry.habit.key), `${entry.habit.name} recorded`);
+        announce(await logManual(entry.habit.key, value), `${entry.habit.name} recorded`);
         await refresh();
       } catch (cause) {
         notify('error', cause instanceof Error ? cause.message : String(cause));
@@ -140,7 +141,10 @@ export function TodayScreen({ onOpenHabit }: { onOpenHabit: (habitKey: string) =
             now={now}
             axis={axis}
             busy={busy === row.entry.habit.key}
-            onLog={() => void log(row.entry)}
+            // The amount the button is offering, not the habit's step. Passing
+            // nothing let `logManual` fall back to the step, so a button reading
+            // "+ 400 ml" recorded 800.
+            onLog={() => void log(row.entry, logStepOf(row.entry) ?? undefined)}
             onOpen={() => onOpenHabit(row.entry.habit.key)}
           />
         ))}
@@ -348,7 +352,7 @@ function NotToday({ rows }: { rows: DayEntry[] }) {
 
 /** The action says what it will record, so pressing it is never a guess. */
 function logLabel(entry: TodayHabit): string {
-  const step = stepOf(entry);
+  const step = logStepOf(entry);
   if (step === null) return 'Log it';
   return `+ ${formatQuantity(step, entry.progress.unit)}`;
 }
@@ -358,12 +362,6 @@ function logLabel(entry: TodayHabit): string {
  * from the windows rather than from a habit field the dashboard is not given,
  * which also makes it right for a habit whose portions are not uniform.
  */
-function stepOf(entry: TodayHabit): number | null {
-  const pending = entry.windows.find((window) => window.status === 'pending');
-  if (!pending || pending.expected_value === null) return null;
-  return Math.round((pending.expected_value - pending.filled_value) * 1e6) / 1e6;
-}
-
 function formatQuantity(value: number, unit: string | null): string {
   if (unit === 'ml' && value >= 1000) return `${trim(value / 1000)} L`;
   return unit ? `${trim(value)} ${unit}` : trim(value);

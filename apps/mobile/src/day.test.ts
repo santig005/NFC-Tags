@@ -6,6 +6,7 @@ import {
   editabilityOf,
   fillOf,
   freshnessOf,
+  logStepOf,
   noticeFor,
   noticeShape,
   paceOf,
@@ -572,5 +573,53 @@ describe('fillOf', () => {
     expect(withProgress({ done: 3000, target: 2000 })).toBe(1);
     expect(withProgress({ done: -5, target: 2000 })).toBe(0);
     expect(withProgress({ done: 1, target: 0, windows_satisfied: 0, windows_total: 0 })).toBe(0);
+  });
+});
+
+describe('logStepOf', () => {
+  it('offers what the current window still wants, not the habit step', () => {
+    // 2 L in steps of 800 is 800, 800, 400. The last window is the one nobody
+    // notices until the number recorded is wrong.
+    const last = habit({
+      windows: [
+        window(0, at(7), at(11), { status: 'satisfied', expected_value: 800, filled_value: 800 }),
+        window(1, at(11), at(16), { status: 'satisfied', expected_value: 800, filled_value: 800 }),
+        window(2, at(16), at(20), { expected_value: 400, filled_value: 0 }),
+      ],
+    });
+
+    expect(logStepOf(last)).toBe(400);
+  });
+
+  it('offers only the remainder of a window already part filled', () => {
+    const part = habit({
+      windows: [window(0, at(7), at(20), { expected_value: 800, filled_value: 300 })],
+    });
+
+    expect(logStepOf(part)).toBe(500);
+  });
+
+  it('does not offer a number for a habit that has no quantity', () => {
+    const deadline = habit({
+      windows: [window(0, at(7), at(20), { expected_value: null })],
+    });
+
+    expect(logStepOf(deadline)).toBeNull();
+  });
+
+  it('does not offer a number when nothing is owed', () => {
+    const over = habit({
+      windows: [window(0, at(7), at(20), { expected_value: 800, filled_value: 900 })],
+    });
+
+    expect(logStepOf(over)).toBeNull();
+  });
+
+  it('does not leave a floating-point tail in something bound for a health record', () => {
+    const awkward = habit({
+      windows: [window(0, at(7), at(20), { expected_value: 0.3, filled_value: 0.1 })],
+    });
+
+    expect(logStepOf(awkward)).toBe(0.2);
   });
 });

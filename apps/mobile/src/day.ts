@@ -75,6 +75,33 @@ export function fillOf(entry: TodayHabit): number {
   return Math.max(0, Math.min(1, progress.done / progress.target));
 }
 
+/**
+ * What one press of a habit's log button is worth, or null when it is not a
+ * quantity at all.
+ *
+ * Here rather than in the screen because it decides what gets *recorded*, and
+ * what gets recorded is not a widget's business. It moved after the button was
+ * found to promise one number and store another: the label was built from this
+ * and the call was made without it, so `logManual` fell back to the habit's
+ * step — a card reading "1.6 L of 2 L" with a button saying "+ 400 ml" recorded
+ * 800, finished the day, and said nothing.
+ *
+ * It is what the current window still wants, not the habit's step. Those differ
+ * whenever a goal does not divide evenly — 2 L in steps of 800 is 800, 800, 400
+ * — and the last one is the case nobody notices until the number is wrong.
+ */
+export function logStepOf(entry: TodayHabit): number | null {
+  const pending = entry.windows.find((window) => window.status === 'pending');
+  if (!pending || pending.expected_value === null) return null;
+
+  const owed = pending.expected_value - pending.filled_value;
+  if (owed <= 0) return null;
+
+  // Rounded because these are floating-point subtractions of decimal amounts,
+  // and 399.99999999999994 ml is not a thing to put in a health record.
+  return Math.round(owed * 1e6) / 1e6;
+}
+
 export interface DayEntry {
   entry: TodayHabit;
   state: HabitState;
