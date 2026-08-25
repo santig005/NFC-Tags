@@ -36,7 +36,7 @@
  * functions. Nothing measurable.
  */
 
-import type { Habit, HabitWindow, LocalDate, WindowPlan } from '@nfc-tags/core';
+import type { Habit, HabitWindow, LocalDate, WindowPlan, WindowStatus } from '@nfc-tags/core';
 import {
   addDays,
   appliesOnDate,
@@ -310,6 +310,38 @@ export async function rebuildDay(
   now: number,
   supplied?: StoredVersion[],
 ): Promise<HabitWindow[]> {
+  const windows = await projectDay(db, profile, stored, localDate, now, supplied);
+  await persist(db, stored.key, windows);
+  return windows;
+}
+
+/**
+ * The same day, worked out and handed back without being written down.
+ *
+ * The split exists for readers that must not author what they report. A grid
+ * over a range asks about days nobody has opened, and `closeIfExpired` settles
+ * an expired window as `missed` — so a read that persisted would record a
+ * failure for every day the phone was merely asleep, at the moment somebody
+ * scrolled past it. `grid.ts` states the case at length.
+ *
+ * It is one function rather than two implementations because the alternative is
+ * two opinions about what a day was, which is the failure this whole project is
+ * unwinding. Everything about how a day is decided lives here; `rebuildDay`
+ * adds only the write.
+ *
+ * The one thing a caller gives up by coming through here is the cache: nothing
+ * it computes is kept, so a screen that asks repeatedly pays repeatedly. That is
+ * the right trade for a reader and the wrong one for the app's own hot path,
+ * which is why `computeDay` still goes through `rebuildDay`.
+ */
+export async function projectDay(
+  db: SqlDatabase,
+  profile: Profile,
+  stored: StoredHabit,
+  localDate: LocalDate,
+  now: number,
+  supplied?: StoredVersion[],
+): Promise<HabitWindow[]> {
   const versions = supplied ?? (await readVersions(db, stored.key));
 
   // Resolved on `localDate`, not on the window date, and that order is forced:
@@ -431,15 +463,39 @@ export async function rebuildDay(
     if (result.status === 'applied') windows = result.windows;
   }
 
-  windows = windows.map((window) => closeIfExpired(window, habit, now));
-  await persist(db, stored.key, windows);
-  return windows;
+  return windows.map((window) => closeIfExpired(window, habit, now));
 }
 
 /** A window whose moment has fully passed is settled, one way or the other. */
 function closeIfExpired(window: HabitWindow, habit: Habit, now: number): HabitWindow {
-  if (window.status !== 'pending') return window;
-  if (window.due_at >= now - CLOSE_GRACE_MS) return window;
+  const status = settleStatus(window, habit, now);
+  if (status === window.status) return window;
+
+  return status === 'satisfied'
+    ? { ...window, status, satisfied_at: window.due_at }
+    : { ...window, status };
+}
+
+/**
+ * What a window's status *is*, as opposed to what was last written down.
+ *
+ * The two differ, and the gap is a bug a screenshot found. A day materialised
+ * before its windows closed is stored `pending`, and nothing re-closes it until
+ * something asks about that day again — so a stored `pending` on a day long past
+ * is not a promise, it is a stale row. Every path through the engine re-closes
+ * as a matter of course; a reader that trusts the column does not, and drew a
+ * month of a ceiling habit as a wall of misses.
+ *
+ * Exported so that reader can apply the same rule rather than its own. There is
+ * one answer to "was this kept", and this is it.
+ */
+export function settleStatus(
+  window: Pick<HabitWindow, 'status' | 'due_at' | 'expected_value' | 'filled_value'>,
+  habit: Pick<Habit, 'type'>,
+  now: number,
+): WindowStatus {
+  if (window.status !== 'pending') return window.status;
+  if (window.due_at >= now - CLOSE_GRACE_MS) return 'pending';
 
   // A ceiling inverts the meaning of an unfilled window: ending the day under
   // the limit is the success. Closing it as missed would destroy the streak of
@@ -448,9 +504,7 @@ function closeIfExpired(window: HabitWindow, habit: Habit, now: number): HabitWi
     habit.type === 'limit' &&
     (window.expected_value === null || window.filled_value <= window.expected_value);
 
-  return stayedUnderLimit
-    ? { ...window, status: 'satisfied', satisfied_at: window.due_at }
-    : { ...window, status: 'missed' };
+  return stayedUnderLimit ? 'satisfied' : 'missed';
 }
 
 async function persist(db: SqlDatabase, habitKey: string, windows: HabitWindow[]): Promise<void> {
