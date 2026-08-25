@@ -346,6 +346,15 @@ export async function refreshReminders(
  * without opening anything is the difference between a reminder and an
  * interruption. Never says how far behind you are — a reminder is an invitation,
  * and arithmetic about failure is not.
+ *
+ * The amount is the *window's* share and never the day's shortfall, and the
+ * wording has to carry that or it states something false. A distributed goal
+ * splits into slices — 2 L in steps of 800 is 800, 800, 400 — so a nudge that
+ * said "800 ml still to go today" on a day with nothing logged was naming one
+ * slice while claiming the whole day, and was off by 1.2 L at the very moment
+ * it was most confident. The number is what one tap would log (the same
+ * `logStepOf` the card's button offers); an invitation to drink that much now
+ * is the only claim it can support, so that is the only claim it makes.
  */
 function describe(entry: PlannedReminder, habit: Habit, unit: string | null): string {
   // A quota's nudge is about the period, not about today, and its suggested
@@ -362,7 +371,7 @@ function describe(entry: PlannedReminder, habit: Habit, unit: string | null): st
   }
 
   const amount = unit ? `${entry.suggested_value} ${unit}` : String(entry.suggested_value);
-  return entry.reason === 'overdue' ? `${amount} still to go today.` : `${amount} to go.`;
+  return entry.reason === 'overdue' ? `Still time for ${amount}.` : `Time for ${amount}.`;
 }
 
 function windowsOf(today: TodayResponse, habit: Habit) {

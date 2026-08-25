@@ -158,7 +158,40 @@ describe('planning today', () => {
     await importSnapshot(db, withHydration, NOW);
     const plan = await planToday(db, NOW);
 
-    expect(plan.entries.find((row) => row.habit_key === 'hydration')?.body).toContain('ml');
+    expect(plan.entries.find((row) => row.habit_key === 'hydration')?.body).toBe(
+      'Still time for 500 ml.',
+    );
+  });
+
+  it('offers the amount without claiming it is all the day is missing', async () => {
+    // The day's goal is 2 L in steps of 800, which splits 800, 800, 400, and
+    // nothing has been logged. The last window's nudge can invite 400 ml — that
+    // is what one tap records — but the day is missing 2000, so wording it as
+    // what is left of today would be off by 1.6 L.
+    const uneven = {
+      ...SNAPSHOT,
+      habits: SNAPSHOT.habits.map((habit) =>
+        habit.definition.key === 'hydration'
+          ? {
+              ...habit,
+              definition: {
+                ...habit.definition,
+                target_value: 2000,
+                step_value: 800,
+                reminders: { offsets_minutes: [15] },
+              },
+            }
+          : habit,
+      ),
+      events: SNAPSHOT.events.filter((event) => event.habit_key !== 'hydration'),
+    } as ExportResponse;
+
+    await importSnapshot(db, uneven, NOW);
+    const plan = await planToday(db, NOW);
+
+    const entry = plan.entries.find((row) => row.habit_key === 'hydration');
+    expect(entry?.body).toBe('Still time for 400 ml.');
+    expect(entry?.body).not.toContain('today');
   });
 
   it('plans nothing at all before a first sync', async () => {
