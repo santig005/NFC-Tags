@@ -21,6 +21,7 @@
 
 import { StyleSheet, Text, View } from 'react-native';
 import type { Cadence, CellState, Grid, GridCell, GridHabit } from '../grid';
+import { completionOf } from '../grid';
 import { addDays, weekdayOf } from '../month';
 import { colour, space, tabular } from '../theme';
 import { Tappable } from './Tappable';
@@ -72,6 +73,24 @@ export function HabitGrid({ grid, cadence, today, onOpenDay }: HabitGridProps) {
           onOpen={cadence === 'day' ? () => onOpenDay(date) : undefined}
         />
       ))}
+
+      <View style={styles.footerRow}>
+        <Text style={[styles.dateLabel, styles.footerLabel]}>done</Text>
+        {habits.map((habit) => {
+          const { percent } = completionOf(habit);
+          return (
+            <View key={habit.key} style={styles.column}>
+              {/* An em dash, not 0%: nothing to divide is not total failure. */}
+              <Text style={styles.percent}>{percent === null ? '—' : `${percent}%`}</Text>
+            </View>
+          );
+        })}
+      </View>
+
+      <Text style={styles.footnote}>
+        Complete {cadence === 'day' ? 'days' : 'weeks'} out of the ones there is a verdict for.
+        Anything with no record is left out of both halves.
+      </Text>
     </View>
   );
 }
@@ -239,6 +258,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   keyLabel: { color: colour.dim, fontSize: 11 },
+
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: space.xs,
+    paddingTop: space.sm,
+    borderTopWidth: 1,
+    borderTopColor: colour.line,
+  },
+  footerLabel: { color: colour.dim, fontSize: 11 },
+  percent: { color: colour.muted, fontSize: 11, ...tabular },
+  footnote: { color: colour.dim, fontSize: 11, lineHeight: 16, marginTop: space.sm },
 
   empty: { color: colour.muted, fontSize: 13, marginTop: space.lg },
 });

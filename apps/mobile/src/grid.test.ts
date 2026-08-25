@@ -17,8 +17,8 @@ import type { ExportResponse } from '@nfc-tags/schemas';
 import Database from 'better-sqlite3';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { computeHistory } from './engine';
-import type { CellState, Grid } from './grid';
-import { readGrid } from './grid';
+import type { CellState, Grid, GridHabit } from './grid';
+import { completionOf, readGrid } from './grid';
 import { migrate, WINDOWS_TABLE } from './migrations';
 import { importSnapshot } from './snapshot';
 import type { SqlDatabase, SqlValue } from './sql';
@@ -330,6 +330,62 @@ describe('a range nothing has ever cached', () => {
     const materialised = await readGrid(db, FROM, TO, NOW);
 
     expect(projected).toEqual(materialised);
+  });
+});
+
+describe('how much of what was asked for was done', () => {
+  const row = (...states: CellState[]) =>
+    ({
+      key: 'x',
+      name: 'X',
+      icon: null,
+      unit: null,
+      cadence: 'day',
+      cells: states.map((state, index) => ({
+        localDate: `2026-07-${String(index + 1).padStart(2, '0')}`,
+        state,
+        filled: 0,
+        expected: null,
+      })),
+    }) as GridHabit;
+
+  it('is complete days over the days there is a verdict for', () => {
+    expect(completionOf(row('satisfied', 'satisfied', 'missed', 'missed'))).toEqual({
+      done: 2,
+      judged: 4,
+      percent: 50,
+    });
+  });
+
+  it('does not count a day the phone was off against you', () => {
+    // The exclusion the whole figure rests on. With `unknown` in the
+    // denominator this would be 50%, and the number would be reporting how often
+    // the app ran rather than how often the habit was kept.
+    expect(completionOf(row('satisfied', 'unknown', 'unknown', 'unknown')).percent).toBe(100);
+  });
+
+  it('does not count a day the habit was never asked for', () => {
+    expect(completionOf(row('satisfied', 'off', 'off')).percent).toBe(100);
+  });
+
+  it('does not count today, which is not over', () => {
+    // Otherwise every habit's figure dips at midnight and climbs back by
+    // evening, for reasons that are nothing to do with the person.
+    expect(completionOf(row('satisfied', 'pending'))).toEqual({
+      done: 1,
+      judged: 1,
+      percent: 100,
+    });
+  });
+
+  it('counts a part-filled day against, because the question is complete days', () => {
+    expect(completionOf(row('satisfied', 'partial')).percent).toBe(50);
+  });
+
+  it('has no figure at all rather than a zero it cannot support', () => {
+    // Nothing judged. Zero percent would read as total failure; there is simply
+    // nothing to divide.
+    expect(completionOf(row('unknown', 'off'))).toEqual({ done: 0, judged: 0, percent: null });
   });
 });
 

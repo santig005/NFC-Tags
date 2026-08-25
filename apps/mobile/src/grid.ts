@@ -102,6 +102,54 @@ export interface Grid {
   habits: GridHabit[];
 }
 
+export interface Completion {
+  /** Dates that ended met. */
+  done: number;
+  /** Dates there is a verdict for at all. The denominator, and it can be zero. */
+  judged: number;
+  /** Whole percent, or null when there is nothing to divide. */
+  percent: number | null;
+}
+
+/**
+ * How many of the days that can be judged were complete.
+ *
+ * The denominator is the whole design of this number, and it is three
+ * exclusions:
+ *
+ *  - **`unknown` is not counted.** A day the phone was off is not a day you
+ *    failed, and this file says so everywhere else; letting those days into the
+ *    denominator would quietly make the figure a measure of how often the app
+ *    ran rather than of how often the habit was kept.
+ *  - **`off` is not counted.** Nothing was asked for, so nothing was missed.
+ *  - **`pending` is not counted.** Today is not over. Counting it would make
+ *    every percentage dip at midnight and climb back by evening, which is a
+ *    number that moves for reasons that are not about you.
+ *
+ * `partial` counts against, because the question is complete days: 1.2 L of 2 L
+ * is a day the goal was not met, and a figure that gave part marks would be
+ * higher than the tracker it is drawn beside.
+ *
+ * A skipped date counts as done, which is not a new opinion — `computeHistory`
+ * has always counted satisfied or skipped as done, and a deliberate skip is the
+ * habit working rather than the habit failing.
+ */
+export function completionOf(habit: GridHabit): Completion {
+  let done = 0;
+  let judged = 0;
+
+  for (const cell of habit.cells) {
+    if (cell.state === 'satisfied') {
+      done += 1;
+      judged += 1;
+      continue;
+    }
+    if (cell.state === 'partial' || cell.state === 'missed') judged += 1;
+  }
+
+  return { done, judged, percent: judged === 0 ? null : Math.round((done / judged) * 100) };
+}
+
 /**
  * How far below `from` to look for a window row.
  *
