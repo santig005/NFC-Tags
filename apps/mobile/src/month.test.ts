@@ -64,8 +64,8 @@ describe('laying out a month', () => {
 });
 
 describe('how far the grid may be walked', () => {
-  it('reaches back to the earliest habit and no further', () => {
-    const bounds = boundsFor(['2026-07-30', '2026-03-14'], '2026-08-06');
+  it('reaches back to the first thing recorded and no further', () => {
+    const bounds = boundsFor('2026-03-14', '2026-08-06');
 
     expect(bounds.earliest).toBe('2026-03');
     expect(canGoBack('2026-03', bounds)).toBe(false);
@@ -73,24 +73,25 @@ describe('how far the grid may be walked', () => {
   });
 
   it('never goes past the month today is in', () => {
-    const bounds = boundsFor(['2026-03-14'], '2026-08-06');
+    const bounds = boundsFor('2026-03-14', '2026-08-06');
 
     expect(canGoForward('2026-08', bounds)).toBe(false);
     expect(canGoForward('2026-07', bounds)).toBe(true);
   });
 
-  it('shows this month alone when there are no habits', () => {
-    // Nothing to walk into: no habit means no day that was ever asked anything.
-    const bounds = boundsFor([], '2026-08-06');
+  it('shows this month alone when nothing has been recorded', () => {
+    // Nothing to walk into. A phone that has never logged anything has no
+    // history, whatever its habits claim about when they were created.
+    const bounds = boundsFor(null, '2026-08-06');
 
     expect(bounds).toEqual({ earliest: '2026-08', latest: '2026-08' });
     expect(canGoBack('2026-08', bounds)).toBe(false);
     expect(canGoForward('2026-08', bounds)).toBe(false);
   });
 
-  it('does not let a habit created in the future open a month ahead', () => {
+  it('does not let an entry dated in the future open a month ahead', () => {
     // A clock that ran fast, or a snapshot from a machine whose clock did.
-    const bounds = boundsFor(['2027-01-01'], '2026-08-06');
+    const bounds = boundsFor('2027-01-01', '2026-08-06');
     expect(bounds.earliest).toBe('2026-08');
     expect(canGoForward('2026-08', bounds)).toBe(false);
   });

@@ -82,18 +82,27 @@ export interface MonthBounds {
 }
 
 /**
- * How far the grid may be walked, from what the habits themselves say.
+ * How far the grid may be walked, from the first thing ever recorded.
  *
- * No arbitrary horizon: the reachable set is exactly the days that have a plan
- * behind them, which begins at the earliest habit creation. With no habits at
- * all it is this month alone — there is no history to walk into.
+ * No arbitrary horizon, and anchored on the log rather than on when the habits
+ * were created. A creation date is not a fixed datum: `importSnapshot` rewrites
+ * `created_at` on every sync and the seed stamps it with seed time — the same
+ * instability that made `BACKFILL_EFFECTIVE_FROM` a sentinel instead of a
+ * derived date. Anchoring the reachable range on it meant the left edge of
+ * somebody's history could move on its own, by months, because a sync happened.
+ *
+ * An entry's `occurred_at` is a fact about a moment that was lived and nothing
+ * rewrites it. It is also the more useful floor: months before anything was ever
+ * recorded hold nothing to look at.
+ *
+ * Null — nothing recorded yet — is this month alone. A habit made today still
+ * has today, and there is no history to walk into behind it.
  */
-export function boundsFor(createdDates: readonly string[], today: string): MonthBounds {
+export function boundsFor(recordedFrom: string | null, today: string): MonthBounds {
   const latest = monthOf(today);
-  if (createdDates.length === 0) return { earliest: latest, latest };
+  if (recordedFrom === null) return { earliest: latest, latest };
 
-  const earliest = createdDates.reduce((lowest, date) => (date < lowest ? date : lowest));
-  return { earliest: monthOf(earliest > today ? today : earliest), latest };
+  return { earliest: monthOf(recordedFrom > today ? today : recordedFrom), latest };
 }
 
 export function canGoBack(month: string, bounds: MonthBounds): boolean {

@@ -359,6 +359,24 @@ export async function readEvents(
   }));
 }
 
+/**
+ * When the log begins, or null if nothing has ever been recorded.
+ *
+ * The anchor `boundsFor` walks the calendar back to, and it is deliberately not
+ * the earliest habit creation: `importSnapshot` overwrites `created_at` on every
+ * sync, so a history anchored there can have its left edge moved by a sync that
+ * changed nothing a person did.
+ *
+ * Voided entries count. Retracting a log does not unmake the fact that the app
+ * was recording then, and this is only ever asked where the history starts.
+ */
+export async function firstRecordedAt(db: SqlDatabase): Promise<number | null> {
+  const rows = await db.all<{ occurred_at: number }>(
+    `SELECT occurred_at FROM ${EVENTS_TABLE} ORDER BY occurred_at LIMIT 1`,
+  );
+  return rows[0]?.occurred_at ?? null;
+}
+
 async function writeProfile(db: SqlDatabase, profile: ExportResponse['profile']): Promise<void> {
   const entries: [string, string | null][] = [
     [PROFILE_KEYS.timezone, profile.timezone],

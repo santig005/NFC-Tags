@@ -17,13 +17,30 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { GridLegend, HabitGrid } from '../components/HabitGrid';
 import { Tappable } from '../components/Tappable';
-import type { Fetched, MonthView } from '../dashboard';
-import { loadMonth } from '../dashboard';
+import type { Fetched, GridView, MonthView } from '../dashboard';
+import { loadGrid, loadMonth } from '../dashboard';
 import { addMonths, boundsFor, canGoBack, canGoForward, monthCells, monthOf } from '../month';
 import { colour, space, tabular } from '../theme';
 
 const WEEKDAYS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+/**
+ * The three ways to look at the same month.
+ *
+ * One screen rather than a fourth tab: these answer one question — how did it
+ * go — in three shapes, and splitting them would make somebody navigate to
+ * compare. The calendar is the day at a glance, the two grids are habit by
+ * habit, and the month being shown survives switching between them.
+ */
+type Mode = 'calendar' | 'daily' | 'weekly';
+
+const MODES: { key: Mode; label: string }[] = [
+  { key: 'calendar', label: 'Calendar' },
+  { key: 'daily', label: 'Daily' },
+  { key: 'weekly', label: 'Weekly' },
+];
 
 export function HistoryScreen({ onOpenDay }: { onOpenDay: (localDate: string) => void }) {
   const [month, setMonth] = useState<string | null>(null);
@@ -32,6 +49,12 @@ export function HistoryScreen({ onOpenDay }: { onOpenDay: (localDate: string) =>
     fetchedAt: null,
     stale: false,
   });
+  const [grid, setGrid] = useState<Fetched<GridView>>({
+    value: null,
+    fetchedAt: null,
+    stale: false,
+  });
+  const [mode, setMode] = useState<Mode>('calendar');
   const [loading, setLoading] = useState(true);
 
   const refresh = useCallback(async () => {
@@ -40,22 +63,34 @@ export function HistoryScreen({ onOpenDay }: { onOpenDay: (localDate: string) =>
       // The first load has no month yet, so it asks for the one today is in and
       // learns which that is from the answer.
       const asked = month ?? monthOf(isoToday());
-      const result = await loadMonth(asked);
-      setState(result);
+
+      // Only the shape being shown. Loading both would compute a month twice for
+      // a screen that can only draw one of them.
+      const result = mode === 'calendar' ? await loadMonth(asked) : await loadGrid(asked);
+      if (mode === 'calendar') setState(result as Fetched<MonthView>);
+      else setGrid(result as Fetched<GridView>);
+
       if (month === null && result.value) setMonth(monthOf(result.value.today));
     } finally {
       setLoading(false);
     }
-  }, [month]);
+  }, [month, mode]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
   const view = state.value;
-  const shown = month ?? (view ? monthOf(view.today) : monthOf(isoToday()));
-  const bounds = boundsFor(view?.createdOn ?? [], view?.today ?? isoToday());
+  const gridView = grid.value;
+
+  // From whichever half has answered. Both carry the same two facts, so the
+  // header does not change when the body does — a month that jumped back to
+  // today on every switch would be the screen losing your place.
+  const today = view?.today ?? gridView?.today ?? isoToday();
+  const shown = month ?? monthOf(today);
+  const bounds = boundsFor(view?.recordedFrom ?? gridView?.recordedFrom ?? null, today);
   const byDate = new Map((view?.days ?? []).map((day) => [day.localDate, day]));
+  const error = mode === 'calendar' ? state.error : grid.error;
 
   return (
     <ScrollView
@@ -87,46 +122,43 @@ export function HistoryScreen({ onOpenDay }: { onOpenDay: (localDate: string) =>
         </Tappable>
       </View>
 
-      <Text style={styles.subtitle}>Tap a day to see it, or to correct it.</Text>
-
-      {state.error ? <Text style={styles.warning}>{state.error}</Text> : null}
-
-      <View style={styles.weekdays}>
-        {WEEKDAYS.map((label, index) => (
-          <Text key={`${label}-${index}`} style={styles.weekday}>
-            {label}
-          </Text>
+      <View style={styles.modes}>
+        {MODES.map((entry) => (
+          <Tappable
+            key={entry.key}
+            style={[styles.mode, mode === entry.key ? styles.modeOn : null]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: mode === entry.key }}
+            onPress={() => setMode(entry.key)}
+          >
+            <Text style={[styles.modeLabel, mode === entry.key ? styles.modeLabelOn : null]}>
+              {entry.label}
+            </Text>
+          </Tappable>
         ))}
       </View>
 
-      <View style={styles.grid}>
-        {monthCells(shown).map((cell, index) => {
-          if (cell.localDate === null) return <View key={`blank-${index}`} style={styles.cell} />;
+      <Text style={styles.subtitle}>
+        {mode === 'weekly'
+          ? 'One cell per week, because a weekly target is not owed on any one day.'
+          : 'Tap a day to see it, or to correct it.'}
+      </Text>
 
-          const day = byDate.get(cell.localDate);
-          const isToday = cell.localDate === view?.today;
+      {error ? <Text style={styles.warning}>{error}</Text> : null}
 
-          return (
-            <Tappable
-              key={cell.localDate}
-              style={[styles.cell, styles.day, isToday ? styles.today : null]}
-              onPress={() => onOpenDay(cell.localDate!)}
-            >
-              <Text style={[styles.dayNumber, isToday ? styles.todayText : null]}>
-                {Number(cell.localDate.slice(8))}
-              </Text>
-              <View style={[styles.pip, { backgroundColor: pipColour(day) }]} />
-            </Tappable>
-          );
-        })}
-      </View>
-
-      {view && view.days.length > 0 ? (
-        <Text style={styles.footnote}>
-          {view.days.filter((day) => day.applicable > 0 && day.done === day.applicable).length} of{' '}
-          {view.days.filter((day) => day.applicable > 0).length} days complete this month.
-        </Text>
-      ) : null}
+      {mode === 'calendar' ? (
+        calendarBody()
+      ) : (
+        <>
+          <HabitGrid
+            grid={gridView?.grid ?? null}
+            cadence={mode === 'weekly' ? 'week' : 'day'}
+            today={today}
+            onOpenDay={onOpenDay}
+          />
+          <GridLegend />
+        </>
+      )}
 
       <Text style={styles.note}>
         A day with no record is not a day you failed — it is a day nothing was written down, and it
@@ -134,6 +166,51 @@ export function HistoryScreen({ onOpenDay }: { onOpenDay: (localDate: string) =>
       </Text>
     </ScrollView>
   );
+
+  // A plain call, not a nested component: declaring a component inside a render
+  // gives it a new identity every pass, which remounts the whole subtree.
+  function calendarBody() {
+    return (
+      <>
+        <View style={styles.weekdays}>
+          {WEEKDAYS.map((label, index) => (
+            <Text key={`${label}-${index}`} style={styles.weekday}>
+              {label}
+            </Text>
+          ))}
+        </View>
+
+        <View style={styles.grid}>
+          {monthCells(shown).map((cell, index) => {
+            if (cell.localDate === null) return <View key={`blank-${index}`} style={styles.cell} />;
+
+            const day = byDate.get(cell.localDate);
+            const isToday = cell.localDate === view?.today;
+
+            return (
+              <Tappable
+                key={cell.localDate}
+                style={[styles.cell, styles.day, isToday ? styles.today : null]}
+                onPress={() => onOpenDay(cell.localDate!)}
+              >
+                <Text style={[styles.dayNumber, isToday ? styles.todayText : null]}>
+                  {Number(cell.localDate.slice(8))}
+                </Text>
+                <View style={[styles.pip, { backgroundColor: pipColour(day) }]} />
+              </Tappable>
+            );
+          })}
+        </View>
+
+        {view && view.days.length > 0 ? (
+          <Text style={styles.footnote}>
+            {view.days.filter((day) => day.applicable > 0 && day.done === day.applicable).length} of{' '}
+            {view.days.filter((day) => day.applicable > 0).length} days complete this month.
+          </Text>
+        ) : null}
+      </>
+    );
+  }
 }
 
 /**
@@ -176,6 +253,17 @@ const styles = StyleSheet.create({
   arrowOff: { color: colour.line },
   title: { color: colour.text, fontSize: 20, fontWeight: '600' },
   subtitle: { color: colour.muted, fontSize: 13 },
+  modes: { flexDirection: 'row', gap: space.xs, marginTop: space.xs },
+  mode: {
+    paddingHorizontal: space.md,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: colour.line,
+  },
+  modeOn: { backgroundColor: colour.card, borderColor: colour.accent },
+  modeLabel: { color: colour.muted, fontSize: 12 },
+  modeLabelOn: { color: colour.text, fontWeight: '600' },
   warning: { color: colour.missed, fontSize: 12 },
   weekdays: { flexDirection: 'row', marginTop: space.sm },
   weekday: { flex: 1, textAlign: 'center', color: colour.dim, fontSize: 11 },

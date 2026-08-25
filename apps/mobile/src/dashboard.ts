@@ -14,6 +14,8 @@ import { readCache, writeCache } from './cache';
 import type { BackfillPolicy } from './day';
 import type { DayRollup } from './engine';
 import { computeDay, computeHistory, computeToday, listEntries } from './engine';
+import type { Grid } from './grid';
+import { readGrid } from './grid';
 import { mirrorOne, unmirrorOne } from './healthSync';
 import { rangeFor } from './month';
 import { SqliteQueueStorage } from './queueStorage';
@@ -21,6 +23,7 @@ import type { Settings } from './settings';
 import { readSettings, readTagOrigin } from './settings';
 import type { StoredHabit } from './snapshot';
 import {
+  firstRecordedAt,
   occurredAtOf,
   readHabits,
   readProfile,
@@ -575,12 +578,25 @@ export async function setArchived(habitKey: string, archived: boolean): Promise<
   }
 }
 
+/**
+ * Where the calendar's left edge sits, in local dates.
+ *
+ * Shared by both month views so they cannot drift: a grid that could be walked
+ * further back than the calendar would be two answers to one question.
+ */
+async function recordedFromOf(db: SqlDatabase): Promise<string | null> {
+  const profile = await readProfile(db);
+  const firstAt = await firstRecordedAt(db);
+  if (firstAt === null || profile === null) return null;
+  return resolveLocalDate(firstAt, profile.timezone, profile.dayStart);
+}
+
 /** A month of rollups, plus how far the grid may be walked from here. */
 export interface MonthView {
   days: DayRollup[];
   today: string;
-  /** Local dates the habits came into existence on, for the grid's bounds. */
-  createdOn: string[];
+  /** Where the log begins, for the grid's bounds. Null until anything is logged. */
+  recordedFrom: string | null;
 }
 
 /**
@@ -601,8 +617,6 @@ export async function loadMonth(month: string): Promise<Fetched<MonthView>> {
       return { value: null, fetchedAt: null, stale: false, error: NOT_SYNCED };
     }
 
-    const profile = await readProfile(db);
-    const habits = await readHabits(db);
     const range = rangeFor(month, today.local_date);
 
     // A month entirely ahead of today has nothing to roll up, and asking for it
@@ -613,11 +627,50 @@ export async function loadMonth(month: string): Promise<Fetched<MonthView>> {
       value: {
         days,
         today: today.local_date,
-        createdOn: habits.map((habit) =>
-          profile
-            ? resolveLocalDate(habit.createdAt, profile.timezone, profile.dayStart)
-            : today.local_date,
-        ),
+        recordedFrom: await recordedFromOf(db),
+      },
+      fetchedAt: now,
+      stale: false,
+    };
+  } catch (cause) {
+    return { value: null, fetchedAt: null, stale: false, error: describe(cause) };
+  }
+}
+
+/** A month as a habit-by-date grid, plus the same bounds the calendar uses. */
+export interface GridView {
+  /** Null for a month entirely ahead of today, which has nothing in it. */
+  grid: Grid | null;
+  today: string;
+  recordedFrom: string | null;
+}
+
+/**
+ * The same month the calendar draws, as a grid.
+ *
+ * A second loader rather than a flag on `loadMonth`, because the two want
+ * genuinely different shapes: the calendar wants one rollup per day across every
+ * habit, and the grid wants every habit kept apart. Folding them together would
+ * mean one call that computes both and every caller throwing half of it away.
+ *
+ * What they do share is the bounds, through `recordedFromOf` — see there.
+ */
+export async function loadGrid(month: string): Promise<Fetched<GridView>> {
+  try {
+    const db = await database();
+    const now = Date.now();
+    const today = await computeToday(db, now);
+    if (today === null) {
+      return { value: null, fetchedAt: null, stale: false, error: NOT_SYNCED };
+    }
+
+    const range = rangeFor(month, today.local_date);
+
+    return {
+      value: {
+        grid: range.from > range.to ? null : await readGrid(db, range.from, range.to, now),
+        today: today.local_date,
+        recordedFrom: await recordedFromOf(db),
       },
       fetchedAt: now,
       stale: false,
