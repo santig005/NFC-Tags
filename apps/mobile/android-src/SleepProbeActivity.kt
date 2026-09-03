@@ -14,7 +14,9 @@ import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 
 /**
  * Does anything actually put sleep into Health Connect on this phone?
@@ -103,15 +105,46 @@ class SleepProbeActivity : ComponentActivity() {
       val writers = response.records.map { it.metadata.dataOrigin.packageName }.distinct()
       record("written by = $writers")
 
-      for (session in response.records) {
+      // Sorted so two sessions the same night — a real nap plus the overnight
+      // sleep, or a provider re-logging a partial record — sit next to each
+      // other and an overlap is visible by eye rather than by cross-referencing
+      // eight lines.
+      val sorted = response.records.sortedBy { it.startTime }
+
+      // The watermark has to be the furthest end seen so far, not the end of
+      // whichever session was last in start order. A nap that starts and ends
+      // entirely inside the overnight session that came before it still sorts
+      // after that session, and if we just recorded its own (earlier) end
+      // we'd let the watermark retreat — which clears the overlap flag on the
+      // very next record even though it is still nested inside the overnight
+      // one. A contained session is exactly the case this probe is for: it is
+      // the one a naive "compare to the previous record" check misses.
+      var latestEndSoFar: Instant? = null
+
+      for (session in sorted) {
         val hours = Duration.between(session.startTime, session.endTime).toMinutes() / 60.0
-        val startedOn = session.startTime.atZone(zone).toLocalDate()
-        val endedOn = session.endTime.atZone(zone).toLocalDate()
+        val startedAt = session.startTime.atZone(zone)
+        val endedAt = session.endTime.atZone(zone)
+        val overlapsSomethingEarlier = latestEndSoFar?.let { it > session.startTime } ?: false
+
+        val startText = startedAt.format(LOG_DATE_TIME)
+        val endText =
+          if (endedAt.toLocalDate() == startedAt.toLocalDate()) {
+            endedAt.format(LOG_TIME_ONLY)
+          } else {
+            endedAt.format(LOG_DATE_TIME)
+          }
 
         record(
-          "· ${"%.2f".format(hours)} h · started $startedOn · ended $endedOn · " +
-            "stages=${session.stages.size} · from ${session.metadata.dataOrigin.packageName}",
+          "· $startText -> $endText · ${"%.2f".format(hours)} h · " +
+            "stages=${session.stages.size} · from ${session.metadata.dataOrigin.packageName}" +
+            // "an earlier record" rather than "the previous one": the watermark
+            // is the furthest end so far, so what this overlaps may be several
+            // lines up. Naming the wrong record would send somebody looking at
+            // the wrong one.
+            (if (overlapsSomethingEarlier) " · OVERLAPS AN EARLIER RECORD" else ""),
         )
+        latestEndSoFar = latestEndSoFar?.let { maxOf(it, session.endTime) } ?: session.endTime
       }
 
       finishWith("read-only probe done")
@@ -131,5 +164,19 @@ class SleepProbeActivity : ComponentActivity() {
     const val LOG_FILE = "spike-sleep.log"
     const val TAG = "SleepProbe"
     const val DAYS = 8L
+
+    // Fixed pattern and Locale.US rather than a locale-default formatter: this
+    // line gets read by eye off a device that could be set to any locale, and
+    // a probe whose timestamps reshuffle by phone is not something you can
+    // compare across runs or hand to someone else to read.
+    //
+    // A weekday and no year, because the window is DAYS long: "which night was
+    // this" is the question being asked of a sleep session, and 2026 answers
+    // nothing. Twenty-four hours for the same reason — a session that starts at
+    // 11:10 PM and ends at 6:45 AM is easier to read as 23:10 to 06:45, and it
+    // sorts the way it reads.
+    val LOG_DATE_TIME: DateTimeFormatter =
+      DateTimeFormatter.ofPattern("EEE d MMM HH:mm", Locale.US)
+    val LOG_TIME_ONLY: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.US)
   }
 }
