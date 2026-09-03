@@ -40,7 +40,24 @@ const config: ExpoConfig = {
   name: 'NFC Tags',
   slug: 'nfc-tags',
   version: '0.1.0',
-  orientation: 'portrait',
+  /**
+   * Both, rather than portrait alone.
+   *
+   * The tracker grid is the reason. Everything else in the app is a column of
+   * cards and gains nothing from a wide screen, but a grid is two axes, and
+   * which axis is which is decided by the shape of the glass: portrait puts the
+   * dates down the side, landscape puts them across the top the way the paper
+   * tracker this copies does. Locking the app portrait meant the second layout
+   * could not exist.
+   *
+   * Safe because `MainActivity` already declares `orientation|screenSize|
+   * screenLayout|smallestScreenSize` in `configChanges`, so a rotation is a
+   * relayout rather than a destroy and recreate. Without that this would remount
+   * the whole app every time the phone turned — the `remount` cause in
+   * `navigation.ts`, which exists because that failure is invisible from the
+   * outside.
+   */
+  orientation: 'default',
   // No `userInterfaceStyle`: it needs `expo-system-ui`, and every extra module is
   // more work in `Application.onCreate` — which is the thing being measured.
   android: {

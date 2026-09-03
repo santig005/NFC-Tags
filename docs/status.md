@@ -260,6 +260,21 @@ nothing to divide. The range's left edge comes from the log — the earliest
 `importSnapshot` rewrites on every sync and would have moved somebody's history
 by months because a sync happened.
 
+The grid is also the reason **the app is no longer locked to portrait**. Every
+other screen is a column of cards and gains nothing from a wide phone, but a
+grid is two axes and the glass decides which is which: portrait puts the dates
+down the side, landscape puts them across the top the way the paper tracker
+does. Sideways is a read and not a target — a row is tappable, a single cell at
+those widths is about twenty-five points and would fail the same hit-target
+guideline the app already audited itself against — so `HistoryScreen`'s subtitle
+asks the grid which layout is in force rather than promising a tap that is not
+there. And the paper arrangement is offered only when a month of dates actually
+fits it, because `dateColumn` has a `minWidth` and would otherwise overflow the
+frame and lose the last days off the right edge with no scroll and nothing
+saying so. Rotation is free rather than a remount only because `MainActivity`
+already declares `orientation|screenSize|screenLayout|smallestScreenSize` in
+`configChanges` — without that, turning the phone would restart the app.
+
 **Sending no longer needs the app opened.** `expo-background-task` is
 `WorkManager` underneath, so stage one of §8.1 costs no native code. Android's
 floor is 15 minutes and it treats that as a suggestion, which is the honest shape

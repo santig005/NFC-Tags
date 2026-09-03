@@ -16,8 +16,15 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { GridLegend, HabitGrid } from '../components/HabitGrid';
+import {
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { GridLegend, HabitGrid, isDatesAcross } from '../components/HabitGrid';
 import { Tappable } from '../components/Tappable';
 import type { Fetched, GridView, MonthView } from '../dashboard';
 import { loadGrid, loadMonth } from '../dashboard';
@@ -56,6 +63,7 @@ export function HistoryScreen({ onOpenDay }: { onOpenDay: (localDate: string) =>
   });
   const [mode, setMode] = useState<Mode>('calendar');
   const [loading, setLoading] = useState(true);
+  const { width, height } = useWindowDimensions();
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -91,6 +99,12 @@ export function HistoryScreen({ onOpenDay }: { onOpenDay: (localDate: string) =>
   const bounds = boundsFor(view?.recordedFrom ?? gridView?.recordedFrom ?? null, today);
   const byDate = new Map((view?.days ?? []).map((day) => [day.localDate, day]));
   const error = mode === 'calendar' ? state.error : grid.error;
+
+  // Only the daily grid can lose its tap to the fallback in `isDatesAcross` —
+  // weekly rows never open a day regardless of layout, and the calendar always
+  // does — so this is the one case the subtitle has to hedge on.
+  const dailyAcross =
+    mode === 'daily' && isDatesAcross(gridView?.grid ?? null, 'day', width, height);
 
   return (
     <ScrollView
@@ -141,7 +155,9 @@ export function HistoryScreen({ onOpenDay }: { onOpenDay: (localDate: string) =>
       <Text style={styles.subtitle}>
         {mode === 'weekly'
           ? 'One cell per week, because a weekly target is not owed on any one day.'
-          : 'Tap a day to see it, or to correct it.'}
+          : dailyAcross
+            ? 'Turn the phone upright to open a day.'
+            : 'Tap a day to see it, or to correct it.'}
       </Text>
 
       {error ? <Text style={styles.warning}>{error}</Text> : null}
