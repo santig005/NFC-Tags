@@ -1,9 +1,10 @@
 # Project status
 
-**Updated:** 2026-08-23
-**Branch:** `goals-that-evolve`, **not merged** — it is a long way ahead of
-`main` and most of what follows describes it rather than `main`.
-**Tests:** 924 passing — core 235, schemas 47, client 61, api 225, mobile 356.
+**Updated:** 2026-09-02
+**Branch:** `goals-that-evolve`, **merged into `main` on 2026-09-02** by
+fast-forward, so the two are the same commit and this file describes both. Work
+continues on the branch; `main` is where it lands.
+**Tests:** 973 passing — core 235, schemas 47, client 61, api 225, mobile 405.
 **`pnpm verify` is the gate**: build, typecheck, test, lint, and the boundary
 check that holds `apps/api`'s imports of `@nfc-tags/core` to a falling budget. It
 runs in CI and takes about a minute locally. `pnpm --filter @nfc-tags/mobile
@@ -236,6 +237,29 @@ not exceed 1 until somebody opened History. The walk now rebuilds any past date 
 rows cannot settle, which generates it from the version in effect, replays the log
 and closes what expired.
 
+**History is three views of one month, and none of the new ones writes.** The
+screen keeps the calendar it had and gains two grids, daily and weekly, with the
+month being looked at surviving a switch between them — one screen rather than a
+fourth tab, because they answer one question in three shapes and splitting them
+would make somebody navigate to compare. The grids are read by `grid.ts`, which
+is two queries against the windows table for the whole screen rather than
+`computeHistory`'s loop of `computeDay`: a month of a dozen habits was some four
+hundred streak walks to draw thirty-one dots. It also **refuses to materialise**,
+and that refusal is the point — `rebuildDay` closes an expired window as `missed`
+and persists it, so *asking about* a day the phone never saw would record it as
+failed, a habit at a time. The cost is paid in the open rather than hidden: a
+cell has six states where paper has two, and `unknown` — nothing recorded, no
+grounds to call it a failure — is drawn differently from `off`, a date the habit
+was not being asked for. `partial` is drawn as the share of the cell that was
+filled, because a cross cannot hold 1.2 of 2 L. A quota's period is one cell,
+since `windowDateFor` already files its window under the period's first day, so
+the weekly grid is the same component with a different label. Each column says
+what share of its *judged* days were complete, and an em dash where there is
+nothing to divide. The range's left edge comes from the log — the earliest
+`occurred_at` — rather than from the earliest habit `created_at`, which
+`importSnapshot` rewrites on every sync and would have moved somebody's history
+by months because a sync happened.
+
 **Sending no longer needs the app opened.** `expo-background-task` is
 `WorkManager` underneath, so stage one of §8.1 costs no native code. Android's
 floor is 15 minutes and it treats that as a suggestion, which is the honest shape
@@ -336,7 +360,7 @@ These are load-bearing. Change them deliberately, not by accident.
 | **A chip cannot be read back in the hold that wrote it** | Measured 2026-08-17 on a Pixel 9a. `writeNdefMessage` resolves, an immediate `getNdefMessage` in the same session reports the chip as **blank**, and the same chip read two minutes later in a fresh session carries both records in the right order — same chip id. `reconnectAfterWrite` did not change it. So the in-session read-back was not describing the chip, and it was worse than no check: it called a perfect sticker blank and the screen then refused to bind it. Verification is a second hold through the read path, which works. The write rejecting is the signal that a write failed. |
 | ~~**The tap stopwatch has not been re-run since the NFC library landed**~~ | **Re-run 2026-08-23, and the library costs nothing measurable.** Cold, release, shared process: `process start → toast` is **91 ms** against a 300 ms budget, with `Application.onCreate` at 30 ms of it — beside the 109 ms recorded before `react-native-nfc-manager` was autolinked. Read from *Settings → Diagnostics* on the same phone, from real taps rather than a synthetic launch. |
 | **The chip half of the writer is unverified on hardware** | `ndef.ts` is tested at the byte level and `nfc.ts` builds and bundles, but no chip has been held to a phone. What is untested is everything the emulator cannot have: the reader session taking precedence over tag dispatch (so writing a sticker does not also log a phantom tap), the read-back inside one hold, and how the library words the failures `classify` matches on. |
-| **Calendar shape for quotas** | A weekly habit shows its window on the period's first day and `none` for the other six. Streaks now count periods, so the numbers are right, but a heatmap drawn cell-per-day will still look sparse. Decide the rendering at the client. |
+| ~~**Calendar shape for quotas**~~ | **Decided 2026-08-25, and the answer was a second view rather than a different pip.** The weekly grid draws one cell per period, which is what the windows table already holds — `windowDateFor` files a quota's window under the period's first day, so the period row *is* the aggregate and there was never anything to aggregate. The calendar mode is untouched and still draws cell-per-day, so a quota still looks sparse *there*; that is now a choice about one of three views rather than the only rendering there is. |
 | **A quota created mid-period has no window for that period at all** | `rebuildDay`'s creation guard refuses to materialise a window date earlier than the habit's creation date, which is right for a day and wrong for a period: a quota's window is filed under the period's *first* day, so a gym habit created on a Wednesday has no window, no progress and no nudges until the following Monday. Found while merging the reminder rule sets, where it is the reason the phone's quota test has to pre-date its own period. |
 | **`max_per_day` starts its allowance again on every replan** | The plan applies the cap to its own front (`planReminders`) because nothing will be awake to count as they fire, and it never registers an instant that has passed. So a habit capped at two nudges gets two more every time the day is replanned after some have fired — an app opened three times in an afternoon can be nudged six times. Counting honestly needs to know how many fired today, which means replaying the day's window states against the log the way `lastQuotaNudge` replays a period. Pre-existing; it became visible when the two rule sets were merged and the cap was written down as one rule counted two ways. |
 | **`auto_mute_after_ignored` is computed and never fed** | The merged rule set honours an `ignoredStreak`, and the phone passes none, because it has no record of which nudges produced an event. No habit configures the field today. See what-the-engine-gets-wrong §2.4. |
@@ -409,7 +433,12 @@ Then the product work, in the order that maximises what can actually be felt:
    [what-the-app-looks-like.md](./what-the-app-looks-like.md) §6 has the order and
    its own marks. Steps 1 to 3 are done. What is left starts with the thing the
    app has never had — a dialog primitive, which §1.12 and §1.14 both wait on —
-   and then the token pass, which has grown by one screen. The engine defects in
+   and then the token pass, which has grown by one screen. **The tracker grid
+   landed 2026-08-25**, out of order and deliberately: it is what §7.4 asked for
+   — gradation, and a day with no record drawn as neither a success nor a failure
+   — in the shape of a second view rather than a repainted pip, and it is the
+   first screen the app has that reads the log without also writing it. The
+   engine defects in
    [what-the-engine-gets-wrong.md](./what-the-engine-gets-wrong.md) — DST, the
    `limit` shortfall, the `MAX_WINDOWS_PER_DAY` overflow — are independent of
    everything above and pickable at any time.

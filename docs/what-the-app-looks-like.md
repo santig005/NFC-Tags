@@ -398,7 +398,14 @@ the decisions of the one before it.
 8. **The accessibility label sweep** — §3.5. Partly started: `Tappable` call
    sites on the paths touched carry roles and labels, and `DayStrip` — which
    TalkBack previously read as nothing at all — now describes itself. The sweep
-   is still owed everywhere else.
+   is still owed everywhere else. The tracker grid arrived after this list was
+   written and is owed it too: a grid of marks with no text in it is the worst
+   case for a screen reader, and each cell knows exactly what it means.
+
+Out of that order, and deliberately: **the tracker grid, 2026-08-25**. It is
+§7.4's answer, and it jumped the queue because it is what the app was for — the
+paper tracker it was copied from — and because it could be built without the
+dialog primitive steps 4 and 5 are both waiting on.
 
 ---
 
@@ -422,7 +429,7 @@ the habit nudges — which is the product's whole promise, and which
 `retiring-the-server.md` had just made local. Configuring one meant editing a
 seed file and re-seeding, which mints a new account.
 
-### 7.3 The month takes seconds to draw
+### 7.3 The month takes seconds to draw — **ROUTED AROUND** (2026-08-25)
 `HistoryScreen` was still blank three seconds after the tab was pressed and had
 rendered by twelve. `loadMonth` runs `computeHistory` across the whole range on
 the JS thread every time the tab is opened, with no memo between visits. The
@@ -430,13 +437,31 @@ the JS thread every time the tab is opened, with no memo between visits. The
 reads as broken rather than as busy — it needs a `progressViewOffset`, and the
 month needs to not be recomputed from scratch on every visit.
 
-### 7.4 The calendar says the same thing about every day
+The two grid modes do not go through `computeHistory` at all: `grid.ts` is two
+queries against the windows table for the whole screen, whatever the range and
+however many habits are in it, because a cell wants four columns and not a
+streak walk. **The calendar mode is untouched** — it still calls `loadMonth`,
+still recomputes on every visit, and still puts the spinner over the title. So
+the tab has a fast shape now and its default one is still the slow one, which is
+a smaller defect than it was and the same defect.
+
+### 7.4 The calendar says the same thing about every day — **ANSWERED, in a different shape** (2026-08-25)
 Every day with any record draws the same amber pip, so a day that finished 8 of 9
 and a day that finished 1 of 9 are indistinguishable, and the footnote reads
 "0 of N days complete this month" for a month of real work. The pip has three
 states and the middle one absorbs almost everything. It also counts today as
 incomplete before today is over. Gradation — fill, or intensity — is the fix, and
 it belongs with the token pass in §3.1.
+
+The gradation exists, in the daily grid rather than in the pip. A cell has six
+states, `partial` is drawn as the share of it that was filled, `pending` is a
+date not over yet rather than a failure, and `unknown` — nothing recorded — is
+drawn differently from `off`, a date the habit was not being asked for. The
+column footers say what share of the *judged* dates were complete and print an
+em dash where there is nothing to divide, which is the "0 of N" complaint
+answered at its root: the denominator was the bug, not the numerator. **The
+calendar's own pip is unchanged and still has three states**, and is still owed
+the token pass — what landed was a second view beside it, not a repaint of it.
 
 ### 7.5 "in 1.4 h"
 `TodayScreen` prints hours as a decimal. Nobody reads 1.4 h as an hour and
