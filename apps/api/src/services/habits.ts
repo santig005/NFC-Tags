@@ -94,6 +94,7 @@ export function createHabit(
       backfillHours: definition.backfill_hours,
       daysOfWeek: definition.days_of_week ?? null,
       active: definition.active,
+      healthRecord: definition.health_record ?? null,
       archivedAt: null,
       createdAt: now,
     })
@@ -198,6 +199,7 @@ export function updateHabit(
   if (patch.backfill_hours !== undefined) updated.backfillHours = patch.backfill_hours;
   if (patch.days_of_week !== undefined) updated.daysOfWeek = patch.days_of_week;
   if (patch.active !== undefined) updated.active = patch.active;
+  if (patch.health_record !== undefined) updated.healthRecord = patch.health_record;
 
   db.update(habits).set(updated).where(eq(habits.id, habit.id)).run();
 

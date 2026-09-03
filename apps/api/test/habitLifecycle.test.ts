@@ -7,7 +7,8 @@
  * old id, unreachable. Goals are meant to grow, and the seed cannot grow them.
  */
 
-import type { CreateHabitRequestInput } from '@nfc-tags/schemas';
+import type { CreateHabitRequestInput, ExportResponse } from '@nfc-tags/schemas';
+import { exportResponseSchema } from '@nfc-tags/schemas';
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { events } from '../src/db/schema.js';
@@ -102,6 +103,75 @@ describe('POST /v1/habits', () => {
     });
 
     expect(response.status).toBe(400);
+  });
+});
+
+/**
+ * `health_record` names where a habit's entries are mirrored beyond this
+ * server — Health Connect today. It has to survive the exact round trip a
+ * phone's sync depends on: pushed on create or edit, then read back by
+ * `GET /v1/export`, which is what the next sync re-imports as the phone's own
+ * definition. A server that accepts the field and quietly fails to store it
+ * would report success while erasing the setting on the phone's own next sync
+ * — which is what happened before this table had a column for it.
+ */
+describe('health_record', () => {
+  it('comes back from GET /v1/export exactly as it was created', async () => {
+    const harness = createHarness();
+    const created = await harness.post(
+      '/v1/habits',
+      definition({ key: 'water-bottle', health_record: 'hydration' }),
+    );
+    expect(created.status).toBe(201);
+
+    const response = await harness.request('/v1/export');
+    const snapshot = exportResponseSchema.parse(await response.json()) as ExportResponse;
+    const habit = snapshot.habits.find((entry) => entry.definition.key === 'water-bottle');
+
+    expect(habit?.definition.health_record).toBe('hydration');
+  });
+
+  it('also comes back from GET /v1/habits', async () => {
+    const harness = createHarness();
+    const created = await harness.post(
+      '/v1/habits',
+      definition({ key: 'water-bottle', health_record: 'hydration' }),
+    );
+    expect(created.status).toBe(201);
+
+    const response = await harness.request('/v1/habits');
+    const payload = (await response.json()) as {
+      habits: { key: string; health_record?: string }[];
+    };
+    const habit = payload.habits.find((entry) => entry.key === 'water-bottle');
+
+    expect(habit?.health_record).toBe('hydration');
+  });
+
+  it('turns on over a PATCH, and survives an edit to an unrelated field', async () => {
+    const harness = createHarness();
+
+    await harness.request('/v1/habits/hydration', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ health_record: 'hydration' }),
+    });
+
+    // A later edit to a field this test does not touch must not carry the flag
+    // away — the exact failure mode `updateHabit` copying fields one at a time
+    // is meant to prevent.
+    await harness.request('/v1/habits/hydration', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ target_value: 2500 }),
+    });
+
+    const response = await harness.request('/v1/export');
+    const snapshot = exportResponseSchema.parse(await response.json()) as ExportResponse;
+    const habit = snapshot.habits.find((entry) => entry.definition.key === 'hydration');
+
+    expect(habit?.definition.health_record).toBe('hydration');
+    expect(habit?.definition.target_value).toBe(2500);
   });
 });
 

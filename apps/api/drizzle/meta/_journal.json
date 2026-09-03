@@ -43,6 +43,13 @@
       "when": 1785979864275,
       "tag": "0005_rainy_synch",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1788447837244,
+      "tag": "0006_fresh_sleepwalker",
+      "breakpoints": true
     }
   ]
 }

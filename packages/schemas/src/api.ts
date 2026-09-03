@@ -283,6 +283,7 @@ export const habitListResponseSchema = z.object({
       reminders: reminderConfigSchema.nullish(),
       days_of_week: z.array(weekdaySchema).nullish(),
       active: z.boolean(),
+      health_record: z.enum(['hydration']).nullish(),
     }),
   ),
 });
@@ -314,6 +315,7 @@ export const updateHabitRequestSchema = z
       .optional(),
     days_of_week: z.array(weekdaySchema).min(1).max(7).nullish(),
     active: z.boolean().optional(),
+    health_record: z.enum(['hydration']).nullish(),
   })
   .refine((patch) => Object.values(patch).some((value) => value !== undefined), {
     message: 'Provide at least one field to change',

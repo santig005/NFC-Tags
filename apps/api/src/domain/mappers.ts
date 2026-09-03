@@ -34,6 +34,7 @@ export function toDefinition(row: HabitRow): HabitDefinition {
     backfill_hours: row.backfillHours,
     ...(row.daysOfWeek ? { days_of_week: row.daysOfWeek } : {}),
     active: row.active,
+    ...(row.healthRecord ? { health_record: row.healthRecord } : {}),
   };
 }
 

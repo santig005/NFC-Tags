@@ -61,6 +61,7 @@ export function habitsRoute(db: Db, clock: Clock) {
         reminders: habit.reminders,
         days_of_week: habit.daysOfWeek,
         active: habit.active,
+        health_record: habit.healthRecord,
       })),
     });
   });

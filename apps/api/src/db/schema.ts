@@ -75,6 +75,14 @@ export const habits = sqliteTable(
     backfillHours: integer('backfill_hours').notNull().default(36),
     daysOfWeek: text('days_of_week', { mode: 'json' }).$type<Weekday[]>(),
     active: integer('active', { mode: 'boolean' }).notNull().default(true),
+    /**
+     * Where this habit's entries are mirrored beyond this server. `'hydration'`
+     * is the only value today, and it exists here — not just on the wire type —
+     * because a field this server does not store is a field an export cannot
+     * carry back out, and a phone that turns mirroring on has that fact erased
+     * by its own next sync.
+     */
+    healthRecord: text('health_record').$type<'hydration'>(),
     /** Archived rather than deleted: removing a habit would break its history. */
     archivedAt: integer('archived_at'),
     createdAt: integer('created_at').notNull(),
