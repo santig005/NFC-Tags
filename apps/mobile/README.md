@@ -2,38 +2,41 @@
 
 Three things live here, and they are deliberately separate.
 
-**The app**, which is what a person opens. Three tabs — Today, Stickers,
-Settings — plus a habit's own screen stacked over the first. No navigation
+**The app**, which is what a person opens. Four tabs — Today, History,
+Stickers, Settings — with a habit, a past day, the habit list and its form stacked
+over them. No navigation
 library: `react-navigation` brings two native dependencies, and every one of
 those costs a `prebuild`, a Gradle build, and another startup `ContentProvider`
-on the path the tap is measured against. For five destinations a discriminated
+on the path the tap is measured against. For this few destinations a discriminated
 union in `useState` is the whole feature.
 
 | Screen | What it is for |
 |---|---|
 | Today | The day at a glance, ordered by what needs attention. One press logs an entry with the amount already filled in |
 | A habit | Its day drawn as windows, the entries behind it, and an × on each one. This is where undo finally has a surface |
-| Stickers | Each tag's id and the URL to write on it, ready to copy, and whether it has ever been tapped |
-| Settings | Server, token, tag origin — and Diagnostics, where the stopwatch now lives |
+| History | A month as a calendar, or as a daily or weekly grid. Opening a day is how it gets corrected |
+| Stickers | Writes a sticker, reads it back to check it, and shows whether each one has ever been tapped |
+| Settings | Server, token, tag origin, habits and goals — and Diagnostics, where the stopwatch now lives |
 
 The day is drawn as a **strip** rather than a bar, because that is the shape the
 engine has always had: a habit is a handful of concrete opportunities laid out in
 time, and the useful questions are which one was missed and how much day is left.
-Windows are positioned by the server's own instants, so a habit type the
+Windows are positioned by the engine's own instants, so a habit type the
 component has never heard of still renders — a deadline is one long window near
 the end of its day, a weekly quota is a week with sessions where they happened.
 
-The last `/v1/today` is cached in the app's database and shown with the time it
-arrived. The server is a laptop on the same Wi-Fi, so "unreachable" is this app's
-normal state rather than its failure mode, and logging keeps working throughout
-because logging goes through the queue rather than the network.
+The day is computed on the phone from its own database. The server is a laptop on the
+same Wi-Fi, so "unreachable" is this app's normal state rather than its failure mode.
+What a new install does need is one successful sync: the profile — timezone, day
+start, quiet hours — only arrives that way, and until it does Today has nothing to
+compute from.
 
 **The tap path**, which is real: `TapActivity` captures a tap into a spool file,
 and JS ingests it into a SQLite queue and sends it. Nothing about a tap touches
-the network at the moment it happens. Sync runs when the app opens and when it
-returns to the foreground — stage one of the drain triggers in
-[architecture.md](../../docs/architecture.md) §8.1; the periodic job is not built
-yet, so **a tap only leaves the phone once the app has been opened.**
+the network at the moment it happens. Ingest and sync run when the app opens, when it
+returns to the foreground, and in a periodic background job
+([background.ts](src/background.ts)). Android runs that job every 15 minutes at best,
+so **a tap can take that long to count if the app is not opened.**
 
 Point it at a server the first time it runs: the origin (`http://…:8787`, no
 path) and a device token from `pnpm seed` or `pnpm pair`. Both are typed in and
@@ -56,11 +59,12 @@ medians and `attachBaseContext` are the right thing to show an engineer holding 
 phone against a sticker and the wrong thing to show someone who opened the app to
 find out about their day. Everything below is about that.
 
-> **A sticker carrying an `http://` URL will always cost two taps.** Confirmed on
+> **A sticker carrying only an `http://` URL costs two taps.** Confirmed on
 > a Pixel 9a: `NfcDispatcher` logs `matched Web link - prompting user` and shows a
 > confirmation even with this app installed and matching the URI exactly, because
-> every browser also claims `NDEF_DISCOVERED` for `http`. One tap needs a chip
-> that carries something app-specific instead. See
+> every browser also claims `NDEF_DISCOVERED` for `http`. The Stickers screen
+> therefore writes a second record, an Android Application Record, which sends the
+> tap straight to this app. See
 > [research.md](../../docs/research.md) §3.
 
 **The question.** A tap has to land in milliseconds. The plan is a plain Kotlin
@@ -259,8 +263,8 @@ the default process. The samples record which branch produced them.
 
 ## What this number under-measures
 
-`expo-notifications` and `WorkManager` are not installed yet, and both bring
-startup `ContentProvider`s. So today's `attachBaseContext → onCreate` gap is a
-**floor** for the shared-process branch, not its final cost. A result that is
-comfortably inside budget today can drift out of it later; a result that is
-already tight is a result that has already decided.
+The 109 ms was taken before `react-native-nfc-manager` was added. The cold release
+build was measured again on 2026-08-23, on the same phone: 91 ms from process start
+to the confirmation, 30 ms of it in `Application.onCreate`. Every native dependency
+can bring another startup `ContentProvider`, so a result that is comfortably inside
+budget today can drift out of it later. Measure again after adding one.

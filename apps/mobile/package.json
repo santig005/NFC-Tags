@@ -1,7 +1,7 @@
 {
   "name": "@nfc-tags/mobile",
   "version": "0.1.0",
-  "description": "Android app: the instant tap. Currently a measurement harness for the native/JS seam.",
+  "description": "Android app: NFC tap capture in Kotlin, with the habit engine, reminders and history on the phone.",
   "license": "MIT",
   "private": true,
   "main": "index.ts",
